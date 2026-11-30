@@ -144,8 +144,10 @@ clear proposals served for the old one.
 **Upgrading from 0.19.1 to 0.20.0: policy modules, batched Guardian execution and
 delta metadata encryption.** The Miden pins, the `auth_tx` procedure root and stored
 account data are unchanged, so accounts and stores carry over, and 0.19.1 SDKs keep
-working against a 0.20.0 server for every call they already make. Each new feature is
-off until it is configured:
+working against a 0.20.0 server for every call they already make. The exception is
+the operator client: a 0.19.1 operator client fails to parse a session that holds the
+new `modules:disable` or `policies:write_global` permission, so upgrade it before
+granting either. Each new feature is off until it is configured:
 
 - **Policy modules (#602).** Off unless the operator sets a module catalog
   (`GUARDIAN_MODULES_CONFIG`); without one no module runs. New client calls, error
@@ -180,6 +182,13 @@ off until it is configured:
   `guardian_modules_disabled`, `guardian_module_secret_names`,
   `alarm_module_fail_open_threshold`, `guardian_execution_max_txs_per_batch` and
   `guardian_execution_batch_window_ms`. Their defaults keep the previous behaviour.
+- **Rolling back to 0.19.x.** A 0.19.x server refuses to start with an operator
+  allowlist that grants `policies:write_global` or `modules:disable`. Before
+  rolling back, remove both from the allowlist (the file, the Secrets Manager
+  secret or `GUARDIAN_OPERATOR_PUBLIC_KEYS_JSON`); the entries keep their other
+  permissions. An allowlist that never granted them needs no change. With a module
+  catalog set, also follow [Rolling back with a
+  catalog](#policy-modules-0200).
 
 **Upgrading from 0.19.0 to 0.19.1: startup account recovery.** The Miden pins, the
 `auth_tx` procedure root, stored account data, existing contracts and the wire contract
@@ -1013,8 +1022,12 @@ deployment without one behaves as before. With one:
   proposals (`GET /delta/proposal/execution`) fails with a storage error. To
   roll back, first restart the new release without a catalog
   (`GUARDIAN_MODULES_DISABLED=true` in production) or with
-  `GUARDIAN_PROVING_ENABLED=false`, so no new refusal is stored, then roll back
-  as usual. Outcomes stored before that stay unreadable to the older server.
+  `GUARDIAN_PROVING_ENABLED=false`, so no new refusal is stored, and remove
+  `policies:write_global` and `modules:disable` from the operator allowlist,
+  which a 0.19.x server refuses to load otherwise. Then roll back as usual.
+  Outcomes stored before that stay unreadable to the older server. The full
+  procedure is in the [policy modules
+  runbook](./runbooks/policy-modules.md#rolling-back-to-a-build-without-modules).
 - **Breaking for Rust callers.**
   - `ExecutionFailureCode` is no longer `Copy`, and has the two new variants
     `ModuleDenied(ModuleDenial)` and `ModuleUnavailable { module }`.
