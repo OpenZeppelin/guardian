@@ -643,10 +643,10 @@ plus:
 
 ## Upgrading within the Miden 0.17 line
 
-Releases after 0.18.0 on the Miden 0.17 line (0.18.x patches and 0.19.x) keep stored data, the `auth_tx` procedure
+Releases after 0.18.0 on the Miden 0.17 line (0.18.x patches, 0.19.x, 0.20.0 and 0.21.0) keep stored data, the `auth_tx` procedure
 root, and existing accounts; no reset runs. From 0.19.0 the server itself
-builds on Miden 0.18 and needs a node on 0.18; accounts keep the same contract
-code, which is why that release is listed here. Each one still has operator-visible
+builds on Miden 0.18, and from 0.21.0 on Miden 0.19; both need a node on 0.18.
+Accounts keep the same contract code, which is why those releases are listed here. Each one still has operator-visible
 changes. The SDK and Miden-side ones are in
 [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#guardian-018x-and-019x-on-miden-017),
 and each release's notes on GitHub carry the full list, including server
@@ -755,6 +755,19 @@ behavior:
     the node's committed blocks to detect guardian switches; check the node
     it reads from against the [production checklist](#production-checklist)
     before the rollout.
+- **0.21.0** builds the server and both SDKs on Miden 0.19.0. It adds no
+  Postgres migration, no configuration and no Terraform variable; stored data,
+  accounts and client stores carry over, and the node stays on the 0.18 line
+  (the release was qualified against node 0.18.4). Deploy the server first if
+  GUARDIAN executes proposals: the new SDKs seal Guardian-executable requests
+  with protocol line `0.19`, which a server up to 0.20.0 refuses with
+  `GUARDIAN_EXECUTION_PROTOCOL_MISMATCH`, so such a proposal stays pending
+  until the server is upgraded or an SDK executes it. Nothing else depends on
+  the order. Rolling the server back to 0.20.0 needs no data step, but brings
+  that refusal back for proposals the new SDKs created. Browser stores are
+  migrated one way on first open, so a TypeScript client cannot go back to an
+  earlier SDK with the same store. Builds from source need Rust 1.100.1 (see
+  [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#miden-019-on-both-sdks-0210)).
 
 ## Upgrading to Miden 0.16
 

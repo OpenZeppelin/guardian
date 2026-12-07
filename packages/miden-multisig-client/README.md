@@ -17,13 +17,16 @@ Miden multisig accounts store their authentication logic on-chain, but **their s
 ## Installation
 
 ```bash
-npm install @openzeppelin/miden-multisig-client@0.20.0 @miden-sdk/miden-sdk@0.17.8
+npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.0
 ```
 
-Miden 0.17 requires a new client database: a store created under 0.16 does not
-open. Pass a fresh `storeName` when creating the `MidenClient`, or delete the
-existing IndexedDB database first. Accounts and pending proposals from the 0.16
-line do not carry over. See the compatibility document below.
+A browser store written by `@miden-sdk/miden-sdk` 0.17.8 (this package through
+0.20.0) is migrated in place the first time 0.19.0 opens it, and accounts and
+notes are kept. The migration is one way: an earlier SDK refuses the store
+afterwards. A store created under Miden 0.16 does not open: pass a fresh
+`storeName` when creating the `MidenClient`, or delete the existing IndexedDB
+database first. Accounts and pending proposals from the 0.16 line do not carry
+over. See the compatibility document below.
 
 > **Why the peer version is exact**: the transaction-summary layout and the
 > guarded-multisig procedure roots are only byte-compatible between one
@@ -37,14 +40,16 @@ matches your Miden node:
 
 | This package | Miden protocol |
 |---|---|
-| 0.19.x (pre-release) | 0.17.x |
+| 0.21.x | 0.19.x |
+| 0.19.x, 0.20.x | 0.17.x |
 | 0.18.x | 0.17.x |
 | 0.17.x | 0.16.x |
 | 0.16.x | 0.15.x |
 | 0.15.x | 0.15.x |
 
-Adopting a new Miden line has twice required an irreversible reset of
-Guardian-stored account data, so an upgrade is not a drop-in. Full matrix, the
+Releases from 0.19.x on run against a Miden node on 0.18. Adopting a new Miden
+line has twice required an irreversible reset of Guardian-stored account data,
+so an upgrade is not a drop-in. Full matrix, the
 breaking changes per line, and what each upgrade does to stored data:
 [MIDEN_COMPATIBILITY.md](https://github.com/OpenZeppelin/guardian/blob/main/docs/MIDEN_COMPATIBILITY.md).
 
@@ -990,7 +995,7 @@ the preimage in its advice map, and declares the bound block with
 auth args bind a block it does not declare is refused with
 `BoundBlockNotDeclaredError`. An integration that assembles a request itself
 must start from that builder for a multisig account, and must not call
-`withFeeConversionSalt` or `withAuthArg` on it: the two setters clear each other
+`withFeeConversionSalt` or `withAuthArgs` on it: the two setters clear each other
 and either one discards the auth args. The approval never expires unless the
 integration asks for one through `approvalExpirationDelta`, which the
 `create*Proposal` methods forward from their options.

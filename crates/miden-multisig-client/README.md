@@ -22,14 +22,16 @@ matches your Miden node:
 
 | This package | Miden protocol |
 |---|---|
-| 0.19.x (pre-release) | 0.17.x |
+| 0.21.x | 0.19.x |
+| 0.19.x, 0.20.x | 0.18.x |
 | 0.18.x | 0.17.x |
 | 0.17.x | 0.16.x |
 | 0.16.x | 0.15.x |
 | 0.15.x | 0.15.x |
 
-Adopting a new Miden line has twice required an irreversible reset of
-Guardian-stored account data, so an upgrade is not a drop-in. Full matrix, the
+Releases from 0.19.x on run against a Miden node on 0.18. Adopting a new Miden
+line has twice required an irreversible reset of Guardian-stored account data,
+so an upgrade is not a drop-in. Full matrix, the
 breaking changes per line, and what each upgrade does to stored data:
 [MIDEN_COMPATIBILITY.md](https://github.com/OpenZeppelin/guardian/blob/main/docs/MIDEN_COMPATIBILITY.md).
 
