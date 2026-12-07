@@ -9,7 +9,7 @@ describe('sealTransactionRequest', () => {
     const envelope = await sealTransactionRequest(new TextEncoder().encode('abc'));
     expect(envelope).toEqual({
       format_version: 1,
-      protocol_line: '0.17',
+      protocol_line: '0.19',
       checksum: '0xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
       bytes: 'YWJj',
     });

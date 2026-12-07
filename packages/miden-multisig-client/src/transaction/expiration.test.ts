@@ -50,7 +50,7 @@ describe('execution modes', () => {
     expect(approvalExpirationDeltaFor('guardian_executable', 500)).toBe(500);
     expect(transactionExpirationDeltaFor('guardian_executable')).toBe(256);
     const envelope = await attachmentFor('guardian_executable', () => new TextEncoder().encode('abc'));
-    expect(envelope?.protocol_line).toBe('0.17');
+    expect(envelope?.protocol_line).toBe('0.19');
     expect(envelope?.checksum).toBe('0xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   });
 

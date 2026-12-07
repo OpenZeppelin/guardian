@@ -353,6 +353,18 @@ impl NodeRpcClient for RetryingNodeRpcClient {
             .await
     }
 
+    async fn sync_chain_mmr_v2(
+        &self,
+        current_block_height: BlockNumber,
+        upper_bound: SyncTarget,
+    ) -> std::result::Result<ChainMmrInfo, RpcError> {
+        self.execute(|| {
+            self.inner
+                .sync_chain_mmr_v2(current_block_height, upper_bound)
+        })
+        .await
+    }
+
     async fn sync_notes(
         &self,
         block_from: BlockNumber,
@@ -801,6 +813,13 @@ mod tests {
             unimplemented!()
         }
         async fn sync_chain_mmr(
+            &self,
+            _: BlockNumber,
+            _: SyncTarget,
+        ) -> std::result::Result<ChainMmrInfo, RpcError> {
+            unimplemented!()
+        }
+        async fn sync_chain_mmr_v2(
             &self,
             _: BlockNumber,
             _: SyncTarget,

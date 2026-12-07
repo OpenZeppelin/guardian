@@ -176,6 +176,20 @@ impl NodeRpcClient for TestNode {
             .sync_chain_mmr(current_block_height, upper_bound)
             .await
     }
+    async fn sync_chain_mmr_v2(
+        &self,
+        current_block_height: BlockNumber,
+        upper_bound: SyncTarget,
+    ) -> Result<ChainMmrInfo, RpcError> {
+        let latency = *self
+            .sync_latency
+            .lock()
+            .expect("the test node's lock is never poisoned");
+        tokio::time::sleep(latency).await;
+        self.inner
+            .sync_chain_mmr_v2(current_block_height, upper_bound)
+            .await
+    }
     async fn sync_notes(
         &self,
         block_from: BlockNumber,

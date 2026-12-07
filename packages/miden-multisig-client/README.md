@@ -97,7 +97,7 @@ Node.js has no worker and is unaffected.
 
 ### Cedar
 
-`@miden-sdk/miden-sdk` 0.17.8 has no Cedar preset and no `'cedar'` shorthand,
+`@miden-sdk/miden-sdk` 0.19.0 has no Cedar preset and no `'cedar'` shorthand,
 so a Cedar client names its endpoints explicitly:
 
 ```typescript
@@ -120,9 +120,9 @@ Cedar addresses use the `mm` prefix, today the same as mainnet's. In Rust,
 
 ### Mainnet
 
-`@miden-sdk/miden-sdk` 0.17.8 has no `createMainnet()` preset and no
-`'mainnet'` shorthand for `rpcUrl`, `proverUrl`, or `noteTransportUrl` either,
-so a mainnet client names its endpoints the same way:
+`@miden-sdk/miden-sdk` 0.19.0 has a `createMainnet()` preset and a `'mainnet'`
+shorthand for `rpcUrl`, `proverUrl`, and `noteTransportUrl`. A client that names
+its endpoints, as for Cedar, works the same way:
 
 ```typescript
 const midenClient = await MidenClient.create({
@@ -1113,8 +1113,9 @@ flow, and `retryable: true` means rerunning the flow — which is idempotent —
 can plausibly recover more. In brief:
 
 - **Transport drain** — fetches the private-note transport backlog for
-  every tracked tag until a fetch moves no tag's cursor. A recovered account's
-  tag has no transport cursor yet, so its whole retained backlog is fetched.
+  every tracked tag up to the transport's head. A recovered account's tag is
+  not covered by the transport cursor yet, so its whole retained backlog is
+  fetched.
   Bounded by the transport service's retention: a best-effort rescan,
   **not** a backup.
 - **Proposal import** — rebuilds importable notes from the bytes v2

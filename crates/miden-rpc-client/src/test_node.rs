@@ -570,6 +570,13 @@ impl rpc::node_service_server::NodeService for ScriptedNode {
         Err(tonic::Status::unimplemented("scripted node"))
     }
 
+    async fn sync_chain_mmr_v2(
+        &self,
+        _: tonic::Request<rpc::SyncChainMmrV2Request>,
+    ) -> std::result::Result<tonic::Response<rpc::SyncChainMmrV2Response>, tonic::Status> {
+        Err(tonic::Status::unimplemented("scripted node"))
+    }
+
     async fn get_network_note_status(
         &self,
         _: tonic::Request<rpc::GetNetworkNoteStatusRequest>,

@@ -7,7 +7,7 @@
 export const ENVELOPE_FORMAT_VERSION = 1;
 
 /** The Miden protocol line this SDK serializes requests for, as `MAJOR.MINOR`: that of its web SDK pin. */
-export const PROTOCOL_LINE = '0.17';
+export const PROTOCOL_LINE = '0.19';
 
 /** Wire form: snake_case, exactly as the server stores it. */
 export interface TransactionRequestEnvelope {
