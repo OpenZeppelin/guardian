@@ -20,7 +20,6 @@ elsewhere and link here:
 
 | Guardian | Miden protocol | `miden-protocol` / `miden-standards` | `miden-client` (Rust) | `@miden-sdk/miden-sdk` (npm) |
 |---|---|---|---|---|
-| Unreleased (`main`) | 0.19 | `=0.19.0` | `=0.19.0` | `0.19.0` (exact) |
 | 0.20.0 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
 | 0.19.1 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
 | 0.19.0 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
@@ -34,10 +33,6 @@ elsewhere and link here:
 | 0.14.x | 0.14 | n/a | `0.14.x` | `^0.14.0` |
 | 0.13.x | 0.13 | n/a | `0.13.0` | `^0.13.0` |
 | 0.12.x | 0.12 | n/a | `0.12.5` | `^0.12.5` |
-
-The next release after 0.20.0 moves both SDKs and the server to Miden 0.19.0. Accounts
-and server data carry over, and the server still executes requests sealed by 0.20.0
-SDKs; see [Both SDKs on Miden 0.19](#both-sdks-on-miden-019-unreleased).
 
 0.19.1 and 0.20.0 keep the 0.19.0 pins.
 
@@ -936,39 +931,6 @@ the client, not the contracts:
   between the two SDKs. The upgrade qualification from the published 0.19.0-rc.1
   image passed the same day: a database that release wrote is read and served by
   this build. Both ran on a locally built image.
-
-### Both SDKs on Miden 0.19 (unreleased)
-
-The next release after 0.20.0 builds the server and the Rust SDK on Miden 0.19.0
-(`miden-client` 0.19.0, `miden-node-proto-build` 0.18.4, VM 0.36.3) and moves the
-TypeScript SDK to `@miden-sdk/miden-sdk` 0.19.0, whose WASM embeds those same versions,
-so the two SDKs are on one line again. The Rust toolchain moves to 1.100.1, the
-minimum `miden-client` 0.19 supports.
-
-- **Accounts carry over.** The MASM of `miden-protocol` and `miden-standards` is the
-  same in 0.18.0 and 0.19.0, as it is in 0.17.1, so procedure roots, account IDs and
-  commitments are unchanged. No data reset runs and no account is recreated. Protocol
-  0.19 changes only block validation: a block is valid once a quorum of its parent's
-  validators has signed it.
-- **The node stays on 0.18.** `miden-client` 0.19 speaks the node 0.18 RPC. Its
-  state sync calls `SyncChainMmrV2` when the node serves it, and `SyncChainMmr`
-  otherwise. It verifies block signatures and follows changes of the validator
-  configuration; upstream notes that a client before 0.19 cannot sync after the first
-  such change. Both SDKs sync this way. The server's chain view still reads
-  `SyncChainMmr` from genesis and does not verify block signatures.
-- **Stored requests.** Both SDKs seal Guardian-executable requests with protocol line
-  `0.19`. The server executes `0.19`, `0.18` and `0.17`: `miden-client`'s transaction
-  request code is the same in 0.18.0 and 0.19.0, so requests that 0.20.0 SDKs sealed
-  stay executable. A server before this release refuses `0.19` with
-  `GUARDIAN_EXECUTION_PROTOCOL_MISMATCH`, so upgrade the server before clients
-  create Guardian-executable proposals.
-- **Private note transport.** The 0.19 web SDK keeps one transport cursor with the
-  tags it covers, as `miden-client` 0.18 does in Rust, so the TypeScript SDK's backlog
-  drain is one fetch, like the Rust SDK's.
-- **API changes.** A custom `NodeRpcClient` implementation must add
-  `sync_chain_mmr_v2`. In the web SDK, `TransactionRequestBuilder.withAuthArg` is gone:
-  set auth args with `withAuthArgs(preimage)`, which also adds the preimage to the
-  advice map.
 
 ### Queue tail for cosigners (0.19.0)
 
