@@ -6,7 +6,7 @@
 # The image has no ack-keygen: mint acknowledgement keys with the official image of the release.
 ARG MIN_CA_CERTIFICATES_VERSION=20250419~deb12u2
 
-FROM rust:1.98.1-bookworm AS builder
+FROM rust:1.100.1-bookworm AS builder
 ARG MIN_CA_CERTIFICATES_VERSION
 
 RUN apt-get update && apt-get install -y \

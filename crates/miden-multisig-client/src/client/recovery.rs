@@ -550,7 +550,7 @@ mod tests {
         {
             let allowed = self
                 .fetches_before_failure
-                .fetch_update(
+                .try_update(
                     std::sync::atomic::Ordering::SeqCst,
                     std::sync::atomic::Ordering::SeqCst,
                     |n| n.checked_sub(1),

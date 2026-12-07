@@ -1,6 +1,6 @@
 # The built-in policies as a standalone Guardian policy module. Build from the repository root:
 #   docker build -f examples/policy-module/Dockerfile -t guardian-policy-module .
-FROM rust:1.98.1-bookworm AS builder
+FROM rust:1.100.1-bookworm AS builder
 
 RUN apt-get update && apt-get install -y "protobuf-compiler=3.21.12-*" \
     && rm -rf /var/lib/apt/lists/*

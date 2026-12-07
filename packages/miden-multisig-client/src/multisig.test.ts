@@ -4023,7 +4023,7 @@ describe('Multisig', () => {
       expect(selfExecuted).not.toHaveProperty('transaction_request');
       expect(guardianExecutable.transaction_request).toMatchObject({
         format_version: 1,
-        protocol_line: '0.17',
+        protocol_line: '0.19',
         checksum: '0xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
         bytes: 'YWJj',
       });
@@ -7089,7 +7089,7 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
   describe('a proposal carrying a stored request', () => {
     const ENVELOPE = {
       format_version: 1,
-      protocol_line: '0.17',
+      protocol_line: '0.19',
       checksum: '0xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
       bytes: 'YWJj',
     };

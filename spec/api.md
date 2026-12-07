@@ -476,17 +476,17 @@ the serialized `TransactionRequest` Guardian executes, in an envelope:
 {
   "transaction_request": {
     "format_version": 1,
-    "protocol_line": "0.17",
+    "protocol_line": "0.19",
     "checksum": "0x<lowercase sha-256 of the raw bytes>",
     "bytes": "<base64 of the raw bytes>"
   }
 }
 ```
 
-`protocol_line` is the Miden line of the SDK that sealed the request: `0.18` from the Rust SDK
-and `0.17` from the TypeScript SDK. Request serialization carries no `miden-client` version tag.
-Creation checks the body (base64, checksum, `format_version`) and the size caps. Execution
-accepts protocol lines `0.17` and `0.18` and refuses any other
+`protocol_line` is the Miden line of the SDK that sealed the request: `0.19` from both SDKs, and
+`0.18` (Rust) or `0.17` (TypeScript) from Guardian 0.20 SDKs. Request serialization carries no
+`miden-client` version tag. Creation checks the body (base64, checksum, `format_version`) and the
+size caps. Execution accepts protocol lines `0.17`, `0.18` and `0.19` and refuses any other
 (`GUARDIAN_EXECUTION_PROTOCOL_MISMATCH`), decodes the
 bytes, and refuses a request that does not decode (`GUARDIAN_EXECUTION_REQUEST_CODEC`) or does
 not reproduce the signed summary (`GUARDIAN_EXECUTION_BINDING_MISMATCH`). A self-executed proposal omits the field, so its wire shape is unchanged, and the
