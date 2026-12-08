@@ -715,8 +715,9 @@ What the mode changes, identically in both SDKs:
 - **The stored request.** `transaction_request` carries the serialized request in an envelope
   tagged with the SDK's protocol line: `0.19` from both SDKs, and `0.18` (Rust) or `0.17`
   (TypeScript) from 0.19.0 and 0.20.0 SDKs. The server executes all three lines, and a server
-  up to 0.20.0 refuses `0.19`; it must decode the layout the SDK wrote, which the lines share
-  (see
+  up to 0.20.0 refuses `0.19`; it must decode the layout the SDK wrote. The lines share that
+  layout except for a public foreign account declaration, which only a custom proposal can
+  carry: such a request written on `0.17` does not decode on the later lines (see
   [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#miden-019-on-both-sdks-0210)).
   It does not change the proposal id.
 - **Pinned consume-notes.** Every consumed note is stored with its inclusion proof, so Guardian

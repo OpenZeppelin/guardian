@@ -999,7 +999,13 @@ a client validates blocks, not the contracts:
   consumed a private note the earlier SDK had left unconsumed. The migration is one
   way: web SDK 0.17.8 refuses a store that 0.19.0 has opened ("written by a newer
   Miden client") and deletes nothing, so a user who goes back to an earlier
-  TypeScript SDK needs a new store.
+  TypeScript SDK needs a new store. That store does not hold the private notes the
+  account has not consumed yet: they exist only in the migrated store, and note
+  recovery ([`recoverNotes`](./MULTISIG_SDK.md#recovering-notes-after-device-loss))
+  returns only the notes the transport still retains. Before going back, consume
+  the notes the account is waiting on, or keep the migrated database and give the
+  earlier SDK a new `storeName`: web SDK 0.19.0 still opens the migrated store
+  afterwards.
 - **Stored requests.** Both SDKs seal a Guardian-executable request with protocol
   line `0.19`, and the server executes `0.19`, `0.18` and `0.17`. `miden-client`'s
   request serialization is the same in 0.18.0 and 0.19.0, so proposals that 0.20.0

@@ -23,7 +23,8 @@ npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19
 A browser store written by `@miden-sdk/miden-sdk` 0.17.8 (this package through
 0.20.0) is migrated in place the first time 0.19.0 opens it, and accounts and
 notes are kept. The migration is one way: an earlier SDK refuses the store
-afterwards. A store created under Miden 0.16 does not open: pass a fresh
+afterwards, and a new store does not hold the private notes the account has not
+consumed yet, so consume them before going back. A store created under Miden 0.16 does not open: pass a fresh
 `storeName` when creating the `MidenClient`, or delete the existing IndexedDB
 database first. Accounts and pending proposals from the 0.16 line do not carry
 over. See the compatibility document below.
