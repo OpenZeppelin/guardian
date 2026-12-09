@@ -20,6 +20,7 @@ elsewhere and link here:
 
 | Guardian | Miden protocol | `miden-protocol` / `miden-standards` | `miden-client` (Rust) | `@miden-sdk/miden-sdk` (npm) |
 |---|---|---|---|---|
+| unreleased | `next` (Rust), 0.17 (TypeScript, not interoperable) | git `0a5cbc4` | git `ca8f4d7` | `0.17.8` (exact) |
 | 0.19.1 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
 | 0.19.0 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
 | 0.18.3 | 0.17 | `=0.17.1` | `=0.17.3` | `0.17.3` (exact) |
@@ -357,6 +358,42 @@ empty storage and metadata directories, preserving the keystore directory.
 
 A deployment upgrading across more than one line runs every pending reset in the
 same startup; the newer reset subsumes the older ones.
+
+## Rust on the Miden `next` line (unreleased)
+
+The server and the Rust crates build on git pins of the Miden `next` line:
+`miden-protocol`, `miden-standards`, `miden-tx`, `miden-tx-batch` and
+`miden-testing` at protocol `0a5cbc4`, `miden-client`, `miden-client-sqlite-store`
+and `miden-client-proto` at rust-sdk `ca8f4d7`, `miden-node-proto-build` at node
+`629ddf2`, and `miden-processor` `=1.0.0-rc.1`. Git pins cannot be published to
+crates.io, so no release is cut from this state. Nothing on this line is
+compatible with the 0.18/0.17 split above:
+
+- **Hashing moves to Eidos.** `miden_protocol::Hasher` is Eidos, which replaces RPO
+  for the request auth message and payload digests, the session grant and
+  revoke-all digests, the lookup auth message and every domain tag. A signer that
+  still hashes with RPO is rejected.
+- **Falcon moves to Falcon over Eidos** (`falcon512_eidos`,
+  `AuthScheme::Falcon512Eidos`). A Falcon secret key written on an earlier line
+  still loads, but its public key commitment differs, so it no longer matches the
+  commitment an existing account or allowlist stores. Generate new ACK keys
+  (`ack-keygen`) rather than reusing the old ones.
+- **Encoding moves to protobuf.** Account state, transaction summaries and stored
+  Guardian-executable requests are encoded with `miden-client-proto`. Stored states,
+  delta payloads and requests written on an earlier line do not decode; there is
+  no fallback to the earlier encoding.
+- **Procedure roots and the kernel commitment change**, so accounts are recreated.
+- **Fees.** Signers sign a max fee, and the fee is paid after the signed summary.
+  A Guardian execution records the fee it paid in the delta payload
+  (`paid_fee`) and rebuilds the account state with it. A transaction a client
+  executes itself pays a fee GUARDIAN does not learn, so GUARDIAN cannot rebuild
+  its state; see [0xMiden/protocol#4266](https://github.com/0xMiden/protocol/issues/4266).
+- **TypeScript.** No web SDK is built on this line yet. The TypeScript multisig
+  SDK stays on `@miden-sdk/miden-sdk` 0.17.8 and cannot authenticate to, or decode
+  state from, a server built on this line. The Rust determinism vectors that the
+  TypeScript SDK shares are ignored until it catches up.
+
+No data reset migration exists for this line yet. Deploy it only on empty storage.
 
 ## Guardian 0.18.x and 0.19.x on Miden 0.17
 

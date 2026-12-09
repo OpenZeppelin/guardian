@@ -9,7 +9,7 @@ use miden_protocol::utils::serde::Serializable;
 
 use super::miden_falcon_rpo::account_id_timestamp_to_word;
 
-/// A signer that uses ECDSA secp256k1 signatures with RPO hashing.
+/// A signer that uses ECDSA secp256k1 signatures with Eidos hashing.
 pub struct EcdsaSigner {
     secret_key: std::sync::Mutex<SecretKey>,
     public_key_hex: String,

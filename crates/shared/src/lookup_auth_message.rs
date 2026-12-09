@@ -1,7 +1,7 @@
 use miden_protocol::{Felt, Hasher, Word};
 use std::sync::OnceLock;
 
-/// Domain-tag byte string. The 4-felt RPO digest of these bytes is prepended to
+/// Domain-tag byte string. The 4-felt Eidos digest of these bytes is prepended to
 /// every `LookupAuthMessage` digest so that lookup signatures are structurally
 /// distinct from `AuthRequestMessage` signatures (which are account-bound and
 /// have a 7-felt layout). A signature crafted under one shape cannot validate

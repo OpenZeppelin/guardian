@@ -10,7 +10,7 @@ pub fn felt_from_u64_reduced(value: u64) -> Felt {
     Felt::new(value % Felt::ORDER).expect("value reduced modulo the field order is canonical")
 }
 
-/// RPO hash of `bytes` packed as 8-byte little-endian chunks (the last one
+/// Eidos hash of `bytes` packed as 8-byte little-endian chunks (the last one
 /// zero-padded). The convention every Guardian message domain tag uses.
 pub fn domain_tag_word(bytes: &[u8]) -> Word {
     let elements: Vec<Felt> = bytes

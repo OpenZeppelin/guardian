@@ -34,8 +34,12 @@ npm install @openzeppelin/miden-multisig-client@0.19.1 @miden-sdk/miden-sdk@0.17
 ```toml
 [dependencies]
 miden-multisig-client = "=0.19.1"
-miden-client = "=0.18.0"
+miden-client = { git = "https://github.com/0xMiden/rust-sdk", rev = "ca8f4d7a205edc4aae604b0a061b707c25115670" }
 ```
+
+The workspace tracks the unreleased Miden `next` line, which the TypeScript SDK
+does not support yet; see
+[Miden compatibility](./MIDEN_COMPATIBILITY.md#rust-on-the-miden-next-line-unreleased).
 
 ### 5-Minute Example
 
@@ -2552,8 +2556,10 @@ The exact versions for each Guardian release are in
 [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#support-matrix); they are not
 repeated here so there is one place to update.
 
-The pins are deliberate. From Guardian 0.19.0 the Rust pin is on Miden 0.18 and
-the npm pin on Miden 0.17, two lines whose guarded-multisig component is the same.
+The pins are deliberate. The Rust pin is on the unreleased Miden `next` line and
+the npm pin on Miden 0.17, two lines whose guarded-multisig components differ: the
+procedure roots, hashing and account encoding changed (see
+[Miden compatibility](./MIDEN_COMPATIBILITY.md#rust-on-the-miden-next-line-unreleased)).
 Nothing at build time verifies the npm SDK's embedded miden-standards builds the same
 account as the Rust pin, so the CI parity gates
 (`procedure_roots_match_upstream_component`, the vitest `procedure-roots` test, and

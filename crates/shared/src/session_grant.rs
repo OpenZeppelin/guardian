@@ -4,13 +4,13 @@
 //! client-held P-256 key, the delegated signer. The grant states every value
 //! it binds in the clear: EIP-712 wallets display them field by field (see
 //! [`crate::auth_request_eip712::session_digest`]) and Falcon or raw ECDSA
-//! wallets sign a domain-separated RPO digest of the same fields.
+//! wallets sign a domain-separated Eidos digest of the same fields.
 
 use chrono::DateTime;
 use miden_protocol::{Felt, Hasher, Word};
 use std::sync::OnceLock;
 
-/// Domain-tag byte string. The 4-felt RPO digest of these bytes is the first
+/// Domain-tag byte string. The 4-felt Eidos digest of these bytes is the first
 /// word of every [`SessionGrant`] digest, so a grant signature cannot validate
 /// as an `AuthRequestMessage` (7-felt layout) or `LookupAuthMessage` (9-felt
 /// layout) signature, or the other way round.
@@ -212,7 +212,7 @@ impl SessionGrant {
     ///   H(network)_W0..W3,
     /// ])
     /// ```
-    /// where `H(s)` is the RPO hash of `[len, u32_le_chunks...]` of the UTF-8
+    /// where `H(s)` is the Eidos hash of `[len, u32_le_chunks...]` of the UTF-8
     /// bytes. EIP-712 wallets sign the same fields as typed data instead, see
     /// [`crate::auth_request_eip712::session_digest`].
     pub fn to_word(&self) -> Word {

@@ -13,7 +13,7 @@ use miden_protocol::account::AccountId;
 
 /// Authentication provider for GUARDIAN requests.
 pub enum Auth {
-    /// Falcon-based authentication using RPO hashing.
+    /// Falcon-based authentication using Eidos hashing.
     FalconRpoSigner(FalconRpoSigner),
     /// ECDSA secp256k1-based authentication.
     EcdsaSigner(EcdsaSigner),

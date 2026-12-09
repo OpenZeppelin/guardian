@@ -8,7 +8,7 @@ use miden_protocol::crypto::dsa::falcon512_eidos::{PublicKey, SecretKey, Signatu
 use miden_protocol::utils::serde::{Deserializable, Serializable};
 use miden_protocol::{Felt, Hasher, Word};
 
-/// A signer that uses Falcon signatures with RPO hashing.
+/// A signer that uses Falcon signatures with Eidos hashing.
 pub struct FalconRpoSigner {
     secret_key: SecretKey,
     public_key: PublicKey,
