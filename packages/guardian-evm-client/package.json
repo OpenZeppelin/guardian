@@ -34,7 +34,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "viem": "^2.47.5"
+    "viem": "^2.58.10"
   },
   "devDependencies": {
     "typescript": "^5.7.2",
