@@ -762,9 +762,13 @@ behavior:
   GUARDIAN executes proposals: the new SDKs seal Guardian-executable requests
   with protocol line `0.19`, which a server up to 0.20.0 refuses with
   `GUARDIAN_EXECUTION_PROTOCOL_MISMATCH`, so such a proposal stays pending
-  until the server is upgraded or an SDK executes it. Nothing else depends on
-  the order. Rolling the server back to 0.20.0 needs no data step, but brings
-  that refusal back for proposals the new SDKs created. Browser stores are
+  until the server is upgraded or an SDK executes it. A server with execution
+  enabled must also run 0.21.0 before a network lowers its validator quorum: a
+  0.20.0 server reads the chain tip through Miden 0.18, which refuses a header
+  whose quorum is below its validator count, so Guardian execution stops. Rolling
+  the server back to 0.20.0 needs no data step and is safe only until the quorum
+  changes; it also brings the protocol line refusal back for proposals the new
+  SDKs created. Browser stores are
   migrated one way on first open, so a TypeScript client cannot go back to an
   earlier SDK with the same store. Builds from source need Rust 1.100.1 (see
   [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#miden-019-on-both-sdks-0210)).

@@ -158,9 +158,13 @@ configuration and no Terraform variable, and no data reset runs. What to plan fo
   up to 0.20.0 refuses with `GUARDIAN_EXECUTION_PROTOCOL_MISMATCH`. Every other
   call the 0.21.0 SDKs make works against a 0.20.0 server, and 0.20.0 SDKs keep
   working against a 0.21.0 server.
-- **Upgrade the SDKs before the network changes its validators.** Upstream notes
-  that a client before Miden 0.19 cannot sync past the first change to a network's
-  validator configuration.
+- **Upgrade the SDKs, and the server if GUARDIAN executes proposals, before the
+  network lowers its validator quorum.** Upstream notes that a client before Miden
+  0.19 cannot sync past the first change to a network's validator configuration. A
+  0.20.0 server reads the chain tip through Miden 0.18 on every Guardian execution,
+  and Miden 0.18 refuses a block header whose quorum is below its validator count,
+  so Guardian execution stops on that network. Rolling the server back to 0.20.0 is
+  safe only until then.
 - **Browser stores are migrated in place, one way.** After web SDK 0.19.0 opens a
   store, an SDK on web SDK 0.17.8 refuses it.
 - **Rust and TypeScript callers have source changes**: the exact Miden pins, Rust
@@ -982,9 +986,13 @@ a client validates blocks, not the contracts:
   block's signatures and follows changes to the validator configuration: a block is
   valid once a quorum of its parent's validators has signed it. Upstream notes that
   a client before 0.19 cannot sync past the first such change, so SDKs up to 0.20.0
-  stop syncing on a network once it changes its validators. The server's own chain
-  reads are unchanged: its execution chain view reads `SyncChainMmr` and does not
-  check block signatures.
+  stop syncing on a network once it changes its validators. The server's execution
+  chain view reads `SyncChainMmr` and does not check block signatures, but it reads
+  the chain tip header on every Guardian execution, and Miden 0.18 refuses a header
+  whose quorum is below its validator count (`quorum is 2 but must equal the
+  validator count of 3`). A server up to 0.20.0 with execution enabled therefore
+  loses Guardian execution once the network lowers its quorum: run 0.21.0 before
+  then. Rolling the server back to 0.20.0 is safe only until the quorum changes.
 - **Rust client stores carry over.** `miden-client-sqlite-store` 0.19.0 has the
   schema and migrations of 0.18.0, and no stored value changed encoding, so a store
   written by a 0.19.0 to 0.20.0 SDK opens as it is. A store written before 0.19.0
