@@ -27,14 +27,14 @@ The multisig sdk has as peer dependency on the miden-sdk, you will need to insta
 
 **TypeScript (npm)**
 ```bash
-npm install @openzeppelin/miden-multisig-client@0.20.0 @miden-sdk/miden-sdk@0.17.8
+npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.0
 ```
 
 **Rust (Cargo.toml)**
 ```toml
 [dependencies]
-miden-multisig-client = "=0.20.0"
-miden-client = "=0.18.0"
+miden-multisig-client = "=0.21.0"
+miden-client = "=0.19.0"
 ```
 
 ### 5-Minute Example
@@ -473,7 +473,7 @@ Rust and TypeScript**:
   `client.feeAwareTransactionRequestBuilder(account, { feeConversionSalt,
   boundBlockNum, approvalExpirationDelta })` (the delta is 1 to 65535 blocks,
   the furthest a transaction can expire after its reference block) and never call
-  `withFeeConversionSalt` or `withAuthArg` on it. In Rust, build them with
+  `withFeeConversionSalt` or `withAuthArgs` on it. In Rust, build them with
   `client.multisig_auth_args(salt, bound_block_num, approval_expiration_delta)`
   and attach them with `builder.multisig_auth_args(&auth_args)` from
   `TransactionRequestBuilderExt`; do not
@@ -713,10 +713,12 @@ What the mode changes, identically in both SDKs:
   budget for proving plus sending, whoever executes. Both bounds are bound by the summary, so
   the same effects create a **different** proposal in each mode.
 - **The stored request.** `transaction_request` carries the serialized request in an envelope
-  tagged with the SDK's protocol line (`0.18` from the Rust SDK, `0.17` from the TypeScript
-  SDK). The server executes both lines; it must decode the layout the SDK wrote, which the two
-  lines share (see
-  [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#rust-on-miden-018-typescript-on-miden-017-0190)).
+  tagged with the SDK's protocol line: `0.19` from both SDKs, and `0.18` (Rust) or `0.17`
+  (TypeScript) from 0.19.0 and 0.20.0 SDKs. The server executes all three lines, and a server
+  up to 0.20.0 refuses `0.19`; it must decode the layout the SDK wrote. The lines share that
+  layout except for a public foreign account declaration, which only a custom proposal can
+  carry: such a request written on `0.17` does not decode on the later lines (see
+  [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#miden-019-on-both-sdks-0210)).
   It does not change the proposal id.
 - **Pinned consume-notes.** Every consumed note is stored with its inclusion proof, so Guardian
   consumes it in the same mode the cosigners signed, whatever its own store holds.
@@ -2596,8 +2598,9 @@ The exact versions for each Guardian release are in
 [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#support-matrix); they are not
 repeated here so there is one place to update.
 
-The pins are deliberate. From Guardian 0.19.0 the Rust pin is on Miden 0.18 and
-the npm pin on Miden 0.17, two lines whose guarded-multisig component is the same.
+The pins are deliberate. From Guardian 0.21.0 the Rust pin and the npm pin are both
+on Miden 0.19.0; in 0.19.0 and 0.20.0 the Rust pin was on Miden 0.18 and the npm pin on
+Miden 0.17, two lines whose guarded-multisig component is the same.
 Nothing at build time verifies the npm SDK's embedded miden-standards builds the same
 account as the Rust pin, so the CI parity gates
 (`procedure_roots_match_upstream_component`, the vitest `procedure-roots` test, and

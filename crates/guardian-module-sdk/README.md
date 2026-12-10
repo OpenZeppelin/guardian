@@ -137,7 +137,7 @@ auth = { token_secret = "guardian/modules/no-private-notes-token" }
 
 ```toml
 [dev-dependencies]
-guardian-module-sdk = { version = "0.20.0", features = ["conformance"] }
+guardian-module-sdk = { version = "0.21.0", features = ["conformance"] }
 ```
 
 ```rust

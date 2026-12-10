@@ -51,8 +51,8 @@ vi.mock('@miden-sdk/miden-sdk', () => {
       return this;
     }
 
-    withAuthArg(_authArg: unknown): this {
-      builderCalls.push('withAuthArg');
+    withAuthArgs(_authArgs: unknown): this {
+      builderCalls.push('withAuthArgs');
       return this;
     }
 
@@ -208,7 +208,7 @@ describe('multisig auth args wiring across transaction builders', () => {
       await build({ accountId: ACCOUNT_ID, salt: SALT });
 
       expect(builderCalls).not.toContain('withFeeConversionSalt');
-      expect(builderCalls).not.toContain('withAuthArg');
+      expect(builderCalls).not.toContain('withAuthArgs');
     });
 
     it(`${name} refuses a request the client handed back without auth args`, async () => {

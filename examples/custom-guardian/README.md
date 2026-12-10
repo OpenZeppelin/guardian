@@ -31,8 +31,8 @@ Guardian release. Generate it from a checkout of the release tag with
 - `rust-toolchain.toml` pins the release's compiler.
 
 ```sh
-git checkout v0.20.0
-scripts/custom-guardian-template.sh --tag v0.20.0 --out ../custom-guardian
+git checkout v0.21.0
+scripts/custom-guardian-template.sh --tag v0.21.0 --out ../custom-guardian
 cd ../custom-guardian
 # add your crate to [dependencies], register its kind in src/main.rs
 cargo build --release --locked --features postgres
