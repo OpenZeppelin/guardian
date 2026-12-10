@@ -20,7 +20,10 @@ pub mod category;
 pub mod decode;
 pub mod projection;
 
-pub use build::{build_metadata, lift_proposal_metadata, metadata_from_value, metadata_to_value};
+pub use build::{
+    build_metadata, lift_proposal_metadata, metadata_from_value, metadata_to_value,
+    plain_metadata_from_value, plain_metadata_to_value,
+};
 pub use category::{category_from_proposal_type, infer_category_from_summary};
 pub use decode::{decode_proposal_metadata, decode_transaction_summary};
 pub use projection::{
@@ -55,6 +58,68 @@ pub struct DeltaMetadata {
     /// `push_delta`, EVM deltas, and pushes where no proposal matched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposal: Option<ProposalMetadata>,
+
+    /// The policy module configuration that approved this delta, for operators: absent when no
+    /// module ran, never included in client API responses, and served to operators on the
+    /// dashboard delta detail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modules: Option<ModuleApproval>,
+}
+
+/// The policy modules' approval of a signed delta: the configuration they ran with, when and for
+/// whom. Allowed evaluations are not listed: the catalog, the two params versions and the account determine
+/// which modules ran, so only failures let through by `on_error = allow` are kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ModuleApproval {
+    /// SHA-256 of the catalog file the approving replica loaded.
+    pub catalog_hash: String,
+    /// The instance params version: every instance's global params and enabled flag.
+    pub params_version: u64,
+    /// The account's params version: its layers and assignment.
+    pub account_params_version: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_open: Vec<FailedOpen>,
+    /// RFC 3339 time the Guardian signed, the accounting time the modules evaluated with.
+    pub signed_at: String,
+    /// The cosigner the acknowledgment was evaluated for.
+    pub submitter: String,
+    /// The matching proposal's creator; empty when no stored proposal matched.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub proposer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct FailedOpen {
+    pub module_id: String,
+    pub layer: String,
+    /// `timeout`, `error`, `invalid_decision` or `circuit_open`; the
+    /// detail is logged.
+    pub failure: String,
+}
+
+/// What a stored delta's `metadata` column holds. With storage encryption
+/// the column carries a sealed envelope, which only the storage encryption
+/// layer opens; everything above the storage boundary sees `Plain`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum StoredDeltaMetadata {
+    Plain(Box<DeltaMetadata>),
+    Sealed(serde_json::Value),
+}
+
+impl StoredDeltaMetadata {
+    pub fn plain(&self) -> Option<&DeltaMetadata> {
+        match self {
+            Self::Plain(metadata) => Some(metadata),
+            Self::Sealed(_) => None,
+        }
+    }
+}
+
+impl From<DeltaMetadata> for StoredDeltaMetadata {
+    fn from(metadata: DeltaMetadata) -> Self {
+        Self::Plain(Box::new(metadata))
+    }
 }
 
 /// Closed, stable enumeration of action categories. Adding a value is

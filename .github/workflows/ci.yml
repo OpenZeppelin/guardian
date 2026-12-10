@@ -40,7 +40,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@351f82a4dc29e4159746a068ed925da17341219f # 1.89.0
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.1
           components: llvm-tools-preview
 
       - name: Install system dependencies
@@ -130,7 +130,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@351f82a4dc29e4159746a068ed925da17341219f # 1.89.0
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.1
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libpq-dev
@@ -168,7 +168,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@351f82a4dc29e4159746a068ed925da17341219f # 1.89.0
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.1
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libpq-dev
@@ -194,6 +194,16 @@ jobs:
           --lib
           --features integration,e2e
           testing::e2e::
+
+      # Guardian execution's e2e-gated modules (the attempt, batched submission, the executor's
+      # own end-to-end tests) live outside testing::, so the filters above skip them.
+      - name: Run server Miden execution E2E tests
+        run: >-
+          cargo test
+          -p guardian-server
+          --lib
+          --features integration,e2e
+          network::miden::execution::
 
   postgres-test:
     name: Postgres Test Suite
@@ -228,7 +238,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@351f82a4dc29e4159746a068ed925da17341219f # 1.89.0
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.1
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libpq-dev
@@ -286,7 +296,7 @@ jobs:
         if: matrix.package == 'miden-multisig-client'
         uses: dtolnay/rust-toolchain@351f82a4dc29e4159746a068ed925da17341219f # 1.89.0
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.1
 
       - name: Install system dependencies
         if: matrix.package == 'miden-multisig-client'
@@ -370,7 +380,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@351f82a4dc29e4159746a068ed925da17341219f # 1.89.0
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.1
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libpq-dev
@@ -442,7 +452,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@351f82a4dc29e4159746a068ed925da17341219f # 1.89.0
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.1
           components: clippy
 
       - name: Install system dependencies
@@ -481,7 +491,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@351f82a4dc29e4159746a068ed925da17341219f # 1.89.0
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.1
           components: rustfmt
 
       - name: Check formatting
@@ -509,7 +519,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@351f82a4dc29e4159746a068ed925da17341219f # 1.89.0
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.1
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libpq-dev
@@ -546,7 +556,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@351f82a4dc29e4159746a068ed925da17341219f # 1.89.0
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.1
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libpq-dev
@@ -578,7 +588,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@351f82a4dc29e4159746a068ed925da17341219f # 1.89.0
         with:
-          toolchain: 1.98.1
+          toolchain: 1.100.1
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libpq-dev

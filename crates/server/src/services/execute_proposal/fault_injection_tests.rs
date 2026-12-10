@@ -173,13 +173,13 @@ impl Faults {
             .pass(&self.f.state, kind)
             .await
             .unwrap();
-        let mine: Vec<_> = report
+        let mut mine: Vec<_> = report
             .into_iter()
             .filter(|(record, _)| record.reservation.account_id == ACCOUNT)
             .map(|(_, outcome)| outcome)
             .collect();
         assert_eq!(mine.len(), 1, "{mine:?}");
-        mine[0]
+        mine.remove(0)
     }
 
     async fn state(&self) -> ExecutionState {
@@ -762,7 +762,7 @@ impl crate::coordination::LeaderElector for FlakyElector {
         use std::sync::atomic::Ordering;
         if self
             .failures
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                 left.checked_sub(1)
             })
             .is_ok()
@@ -980,7 +980,7 @@ impl crate::coordination::LeaderElector for FlakyAfterBoundaryElector {
         if boundary_crossed(self.storage.as_ref()).await
             && self
                 .failures
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                     left.checked_sub(1)
                 })
                 .is_ok()

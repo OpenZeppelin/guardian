@@ -316,6 +316,24 @@ resource "aws_ecs_task_definition" "server" {
               value = tostring(var.guardian_execution_lease_secs)
             }
           ] : [],
+          var.guardian_modules_config != "" ? [
+            {
+              name  = "GUARDIAN_MODULES_CONFIG"
+              value = var.guardian_modules_config
+            }
+          ] : [],
+          var.guardian_modules_disabled ? [
+            {
+              name  = "GUARDIAN_MODULES_DISABLED"
+              value = "true"
+            }
+          ] : [],
+          length(var.guardian_module_secret_names) > 0 ? [
+            {
+              name  = "GUARDIAN_MODULE_SECRET_PROVIDER"
+              value = "aws"
+            }
+          ] : [],
           var.guardian_execution_reconcile_interval_secs != null ? [
             {
               name  = "GUARDIAN_EXECUTION_RECONCILE_INTERVAL_SECS"
@@ -344,6 +362,18 @@ resource "aws_ecs_task_definition" "server" {
             {
               name  = "GUARDIAN_TX_PROVER_MAX_CONCURRENT"
               value = tostring(var.guardian_tx_prover_max_concurrent)
+            }
+          ] : [],
+          var.guardian_execution_max_txs_per_batch != null ? [
+            {
+              name  = "GUARDIAN_EXECUTION_MAX_TXS_PER_BATCH"
+              value = tostring(var.guardian_execution_max_txs_per_batch)
+            }
+          ] : [],
+          var.guardian_execution_batch_window_ms != null ? [
+            {
+              name  = "GUARDIAN_EXECUTION_BATCH_WINDOW_MS"
+              value = tostring(var.guardian_execution_batch_window_ms)
             }
           ] : []
         )

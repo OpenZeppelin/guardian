@@ -241,7 +241,7 @@ impl ScriptedNode {
         }
         let burns_a_failure = self
             .failures_before_success
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
                 remaining.checked_sub(1)
             })
             .is_ok();
@@ -567,6 +567,13 @@ impl rpc::node_service_server::NodeService for ScriptedNode {
         &self,
         _: tonic::Request<rpc::SyncChainMmrRequest>,
     ) -> std::result::Result<tonic::Response<rpc::SyncChainMmrResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented("scripted node"))
+    }
+
+    async fn sync_chain_mmr_v2(
+        &self,
+        _: tonic::Request<rpc::SyncChainMmrV2Request>,
+    ) -> std::result::Result<tonic::Response<rpc::SyncChainMmrV2Response>, tonic::Status> {
         Err(tonic::Status::unimplemented("scripted node"))
     }
 

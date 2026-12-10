@@ -212,12 +212,12 @@ describe('guarded multisig auth procedure on the mock chain', () => {
   it('refuses at the tip a request that binds a block without declaring it', async () => {
     const { request } = await buildRequest();
     const authArg = request.authArg();
-    if (!authArg) {
+    const authArgs = authArg ? request.adviceMap().get(authArg) : undefined;
+    if (!authArgs) {
       throw new Error('the multisig request must carry auth args');
     }
     const undeclared = new TransactionRequestBuilder()
-      .withAuthArg(authArg)
-      .extendAdviceMap(request.adviceMap())
+      .withAuthArgs(new FeltArray(authArgs))
       .build();
 
     expect(undeclared.blockNumbers()).toEqual([]);
