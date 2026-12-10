@@ -291,9 +291,9 @@ variable "rds_skip_final_snapshot" {
 }
 
 variable "rds_multi_az" {
-  description = "Whether the RDS instance runs as a Multi-AZ deployment with a standby replica"
+  description = "Optional override for Multi-AZ deployment. Defaults to true in prod workspaces."
   type        = bool
-  default     = false
+  default     = null
 }
 
 variable "rds_publicly_accessible" {
