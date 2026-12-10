@@ -518,6 +518,9 @@ resource "aws_ecs_service" "server" {
     }
   }
 
+  enable_ecs_managed_tags = true
+  propagate_tags          = "SERVICE"
+
   depends_on = [
     aws_lb_listener.http,
     aws_lb_listener.https,
