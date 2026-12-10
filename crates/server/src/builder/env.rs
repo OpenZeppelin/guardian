@@ -15,11 +15,11 @@ use crate::middleware::{BodyLimitConfig, CorsConfig, RateLimitConfig};
 use crate::network::{NetworkType, RpcSettings};
 use crate::release_sweep::ReleaseSweepConfig;
 
-/// HTTP port of a server configured with [`ServerBuilder::from_env`] unless `GUARDIAN_HTTP_PORT`
-/// sets another.
+/// HTTP port of a server configured with [`ServerBuilder::from_env`] unless
+/// `GUARDIAN_HTTP_LISTEN_PORT` sets another.
 pub const DEFAULT_HTTP_PORT: u16 = 3000;
-/// gRPC port of a server configured with [`ServerBuilder::from_env`] unless `GUARDIAN_GRPC_PORT`
-/// sets another.
+/// gRPC port of a server configured with [`ServerBuilder::from_env`] unless
+/// `GUARDIAN_GRPC_LISTEN_PORT` sets another.
 pub const DEFAULT_GRPC_PORT: u16 = 50051;
 
 fn invalid(what: &str) -> impl FnOnce(String) -> BuildError + '_ {
@@ -110,10 +110,12 @@ impl ServerBuilder {
                 .into());
         }
 
-        let http_port = crate::config::port_from_env("GUARDIAN_HTTP_PORT", DEFAULT_HTTP_PORT)
-            .map_err(invalid("HTTP port configuration"))?;
-        let grpc_port = crate::config::port_from_env("GUARDIAN_GRPC_PORT", DEFAULT_GRPC_PORT)
-            .map_err(invalid("gRPC port configuration"))?;
+        let http_port =
+            crate::config::port_from_env("GUARDIAN_HTTP_LISTEN_PORT", DEFAULT_HTTP_PORT)
+                .map_err(invalid("HTTP port configuration"))?;
+        let grpc_port =
+            crate::config::port_from_env("GUARDIAN_GRPC_LISTEN_PORT", DEFAULT_GRPC_PORT)
+                .map_err(invalid("gRPC port configuration"))?;
 
         Ok(Self::new()
             .with_logging(LoggingConfig::default())

@@ -29,7 +29,7 @@ use super::{
     ProposalExecutionMode, build_p2id_transaction_request_with_expiration,
     build_update_guardian_transaction_request,
     build_update_procedure_threshold_transaction_request, build_update_signers_transaction_request,
-    execute_for_summary_at_tip, generate_salt, proposer_auth_args, word_to_hex,
+    generate_salt, proposer_auth_args, summary_with_max_fee, word_to_hex,
 };
 
 /// Builder for creating multisig transaction proposals.
@@ -363,9 +363,9 @@ impl ProposalBuilder {
             self.execution_mode.transaction_expiration_delta(),
         )?;
 
-        // Execute to get the TransactionSummary
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         // Build proposal metadata
         let signer_commitments_hex: Vec<String> = current_signers.iter().map(word_to_hex).collect();
@@ -465,8 +465,9 @@ impl ProposalBuilder {
             self.execution_mode.transaction_expiration_delta(),
         )?;
 
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         let signer_commitments_hex: Vec<String> = current_signers.iter().map(word_to_hex).collect();
 
@@ -573,9 +574,9 @@ impl ProposalBuilder {
             self.execution_mode.transaction_expiration_delta(),
         )?;
 
-        // Execute to get the TransactionSummary
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         // Build proposal metadata
         let signer_commitments_hex: Vec<String> = new_signers.iter().map(word_to_hex).collect();
@@ -663,9 +664,9 @@ impl ProposalBuilder {
             self.execution_mode.transaction_expiration_delta(),
         )?;
 
-        // Execute to get the TransactionSummary
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         // Build proposal metadata
         let metadata = ProposalMetadata {
@@ -771,9 +772,9 @@ impl ProposalBuilder {
             }
         };
 
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         let note_ids_hex: Vec<String> = note_ids.iter().map(|id| id.to_hex()).collect();
         let metadata = ProposalMetadata {
@@ -872,9 +873,9 @@ impl ProposalBuilder {
             self.execution_mode.transaction_expiration_delta(),
         )?;
 
-        // Execute to get the TransactionSummary
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         // Build proposal metadata
         let metadata = ProposalMetadata {
@@ -948,8 +949,9 @@ impl ProposalBuilder {
             std::iter::empty(),
             self.execution_mode.transaction_expiration_delta(),
         )?;
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         let metadata = ProposalMetadata {
             tx_summary_json: Some(tx_summary.to_json()),

@@ -39,6 +39,7 @@ use miden_client::transaction::{
 use miden_protocol::account::AccountId;
 use miden_protocol::block::BlockNumber;
 use miden_protocol::{Felt, Word};
+use miden_standards::account::auth::MultisigAuthArgs;
 
 use crate::MidenSdkClient;
 use crate::error::{MultisigError, Result};
@@ -78,6 +79,30 @@ pub async fn execute_for_summary_at_tip(
         }
         Err(err) => Err(MultisigError::from(err)),
     }
+}
+
+/// The margin, in percent of the estimate, a new proposal's max fee allows: 150 lets the fee grow
+/// by half between proposal and execution before the transaction fails.
+pub const PROPOSAL_FEE_MARGIN_PERCENT: u32 = 150;
+
+/// Executes a new proposal's `request` to estimate its fee, and returns the request and summary
+/// that bind the max fee the cosigners sign: the estimate plus [`PROPOSAL_FEE_MARGIN_PERCENT`].
+///
+/// The auth procedure estimates the fee whenever the auth args set no max fee, so an estimate
+/// left unbound would be taken again on every execution, and the summary would no longer be the
+/// one the cosigners signed once the chain's fee changed. The returned request carries `auth_args`
+/// with the max fee set, so executing it reproduces the returned summary.
+pub async fn summary_with_max_fee(
+    client: &mut MidenSdkClient,
+    account_id: AccountId,
+    request: TransactionRequest,
+    auth_args: &MultisigAuthArgs,
+) -> Result<(TransactionRequest, TransactionSummary)> {
+    let estimated = execute_for_summary_at_tip(client, account_id, request.clone()).await?;
+    let (capped_auth_args, summary) = auth_args
+        .with_estimated_max_fee(&estimated, PROPOSAL_FEE_MARGIN_PERCENT)
+        .map_err(|e| MultisigError::InvalidConfig(format!("failed to cap the max fee: {e}")))?;
+    Ok((request.with_auth_args(&capped_auth_args), summary))
 }
 
 /// Gets `client` ready to execute `request` at the chain tip: checks the

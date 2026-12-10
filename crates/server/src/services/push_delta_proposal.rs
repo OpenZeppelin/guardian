@@ -172,6 +172,13 @@ async fn propose(state: &AppState, params: PushDeltaProposalParams, mode: Mode) 
     } = params;
 
     let delta_payload = normalize_payload(delta_payload)?;
+    for payload in [Some(&delta_payload), delta_payload.get("tx_summary")]
+        .into_iter()
+        .flatten()
+    {
+        crate::network::miden::paid_fee::ensure_unsettled(payload)
+            .map_err(GuardianError::InvalidDelta)?;
+    }
     let base_commitment = proposal_base_commitment(&delta_payload)?;
 
     let resolved = match mode {

@@ -1969,3 +1969,85 @@ mod sync_counting {
         }
     }
 }
+
+/// On a fee-charging chain a new proposal binds a max fee with a margin over the
+/// estimate, and a request rebuilt from the signed summary binds that cap again
+/// rather than estimating the fee anew, so it reproduces the summary the
+/// cosigners signed even after the fee changes.
+#[tokio::test]
+async fn a_proposal_binds_a_capped_max_fee_that_its_rebuilt_request_reproduces() {
+    use crate::transaction::{
+        PROPOSAL_FEE_MARGIN_PERCENT, build_update_signers_transaction_request, proposal_auth_args,
+        summary_with_max_fee,
+    };
+
+    const MAX_FEE_USER_PARAM: usize = 1;
+
+    let keystore = Arc::new(GuardianKeyStore::generate());
+    let signer_commitment = keystore.commitment();
+    let mut account = multisig_account(signer_commitment, Word::from([9u32, 9, 9, 9]), 54);
+    let api = fee_charging_chain_holding(&mut account);
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut client, _store) =
+        offline_client_parts_with_keystore(dir.path(), api.clone(), None, keystore.clone()).await;
+    client.set_node_rpc_client(api.clone());
+    client.add_or_update_account(&account, true).await.unwrap();
+    client.miden_client.sync_state().await.unwrap();
+
+    let signers = signer_specs(
+        &[signer_commitment, Word::from([7u32, 7, 7, 7])],
+        client.key_manager.scheme(),
+    );
+    let request_with = |auth_args| {
+        build_update_signers_transaction_request(1, &signers, auth_args, std::iter::empty(), None)
+            .unwrap()
+            .0
+    };
+    let auth_args = client
+        .multisig_auth_args(Word::from([5u32, 6, 7, 8]), None, None)
+        .await
+        .unwrap();
+
+    let estimated = execute_for_summary_at_tip(
+        &mut client.miden_client,
+        account.id(),
+        request_with(&auth_args),
+    )
+    .await
+    .unwrap();
+    let estimate = estimated.user_params().as_elements()[MAX_FEE_USER_PARAM].as_canonical_u64();
+    assert!(estimate > 0, "a fee-charging chain estimates a fee");
+
+    let (capped_request, signed) = summary_with_max_fee(
+        &mut client.miden_client,
+        account.id(),
+        request_with(&auth_args),
+        &auth_args,
+    )
+    .await
+    .unwrap();
+    let max_fee = signed.user_params().as_elements()[MAX_FEE_USER_PARAM].as_canonical_u64();
+    assert_eq!(
+        max_fee,
+        (estimate * u64::from(PROPOSAL_FEE_MARGIN_PERCENT)).div_ceil(100)
+    );
+
+    let from_capped_request =
+        execute_for_summary_at_tip(&mut client.miden_client, account.id(), capped_request)
+            .await
+            .unwrap();
+    assert_eq!(from_capped_request, signed);
+
+    let rebuilt_auth_args = proposal_auth_args(&client.miden_client, &signed)
+        .await
+        .unwrap();
+    let rebuilt = execute_for_summary_at_tip(
+        &mut client.miden_client,
+        account.id(),
+        request_with(&rebuilt_auth_args),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rebuilt, signed);
+}

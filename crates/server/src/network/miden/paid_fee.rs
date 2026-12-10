@@ -21,6 +21,18 @@ pub(crate) fn with_paid_fee(payload: &Value, fee: &FungibleAsset) -> Value {
     payload
 }
 
+/// Refuses a client-supplied payload that records a paid fee. Only a Guardian execution learns
+/// the fee a transaction paid; the acknowledgment signs the summary alone, so a fee a client
+/// recorded would change the state Guardian stores without changing what was signed.
+pub(crate) fn ensure_unsettled(payload: &Value) -> Result<(), String> {
+    match payload.get(PAID_FEE_KEY) {
+        Some(_) => Err(format!(
+            "'{PAID_FEE_KEY}' is recorded by Guardian execution and cannot be submitted"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// The fee recorded in `payload`, if any.
 pub(crate) fn paid_fee(payload: &Value) -> Result<Option<FungibleAsset>, String> {
     let Some(fee) = payload.get(PAID_FEE_KEY) else {
@@ -67,4 +79,23 @@ pub(crate) fn settled_account_delta(
     )
     .map(Cow::Owned)
     .map_err(|e| format!("failed to build the settled account delta: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_payload_without_a_paid_fee_is_unsettled() {
+        assert!(ensure_unsettled(&json!({"data": "summary"})).is_ok());
+    }
+
+    #[test]
+    fn a_payload_recording_a_paid_fee_is_refused() {
+        let payload = json!({
+            "data": "summary",
+            "paid_fee": {"faucet_id": "0x00", "amount": "1"},
+        });
+        assert!(ensure_unsettled(&payload).is_err());
+    }
 }

@@ -123,11 +123,12 @@ pub async fn proposer_auth_args(
     )
 }
 
-/// Auth args that rebuild an existing proposal's request: the block, salt and
-/// approval expiration its signed summary binds, with the fee faucet of the
-/// protocol configuration at the client's sync height, which is the one an
-/// execution at the tip loads. Anything else reproduces a summary the cosigners
-/// never signed.
+/// Auth args that rebuild an existing proposal's request: the block, salt,
+/// approval expiration and max fee its signed summary binds, with the fee faucet
+/// of the protocol configuration at the client's sync height, which is the one
+/// an execution at the tip loads. Anything else reproduces a summary the
+/// cosigners never signed; without the max fee, the auth procedure would
+/// estimate the fee again at the current base fee.
 pub async fn proposal_auth_args(
     client: &MidenSdkClient,
     summary: &TransactionSummary,
@@ -138,7 +139,9 @@ pub async fn proposal_auth_args(
         bound_block_num,
         summary_salt(summary),
         approval_expiration_delta_of(summary, bound_block_num)?,
-    )
+    )?
+    .with_max_fee_from_summary(summary)
+    .map_err(|e| MultisigError::InvalidConfig(format!("invalid signed max fee: {e}")))
 }
 
 /// Attaches multisig auth args to a request under construction.
