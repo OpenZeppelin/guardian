@@ -79,7 +79,7 @@ export function installH2GrpcFetch(): void {
     const url = new URL(request.url);
 
     if (!contentType.startsWith('application/grpc-web') || url.protocol !== 'https:') {
-      return nativeFetch(input as RequestInfo, init);
+      return nativeFetch(request);
     }
 
     const body = new Uint8Array(await request.arrayBuffer());

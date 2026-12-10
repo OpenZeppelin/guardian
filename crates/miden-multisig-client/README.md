@@ -22,14 +22,16 @@ matches your Miden node:
 
 | This package | Miden protocol |
 |---|---|
-| 0.19.x (pre-release) | 0.17.x |
+| 0.21.x | 0.19.x |
+| 0.19.x, 0.20.x | 0.18.x |
 | 0.18.x | 0.17.x |
 | 0.17.x | 0.16.x |
 | 0.16.x | 0.15.x |
 | 0.15.x | 0.15.x |
 
-Adopting a new Miden line has twice required an irreversible reset of
-Guardian-stored account data, so an upgrade is not a drop-in. Full matrix, the
+Releases from 0.19.x on run against a Miden node on 0.18. Adopting a new Miden
+line has twice required an irreversible reset of Guardian-stored account data,
+so an upgrade is not a drop-in. Full matrix, the
 breaking changes per line, and what each upgrade does to stored data:
 [MIDEN_COMPATIBILITY.md](https://github.com/OpenZeppelin/guardian/blob/main/docs/MIDEN_COMPATIBILITY.md).
 
@@ -813,6 +815,32 @@ proposer is the one party guaranteed to hold the notes locally. The
 per-proposal v2 payload is capped at `MAX_CONSUME_NOTES_METADATA_BYTES`
 (256 KiB) and the size is enforced at creation time so the failure
 surfaces to the proposer before any signature collection begins.
+
+### Policy modules: rules and checks
+
+A Guardian can run policy modules that refuse a proposal at creation or a
+transaction at approval. `MultisigClient::get_policies` lists the rules the
+operator discloses. `check_transaction` (and `check_transaction_with_options`)
+builds a `TransactionType` exactly as `propose_transaction` would and asks the
+Guardian whether it would be accepted, without storing it or taking a proposal
+slot:
+
+```rust
+let policies = client.get_policies().await?;
+let check = client.check_transaction(TransactionType::transfer(recipient, faucet, 1_000)).await?;
+// check.complete is false when a module that opts out of checks was skipped
+```
+
+`check_custom_transaction` does the same for a producer-built transaction.
+
+The answer is advisory: approval still decides, and the Guardian rate limits
+checks per account and signer. A refusal, from a check, at creation, push or
+registration, is `MultisigError::ModuleDenied { module, reason_code, layer,
+client_message }` (final; a generic denial carries only `policy_denied`) or
+`MultisigError::ModuleUnavailable { module }` (retryable; `module` is `None` for
+an instance with generic denials). A Guardian execution
+refused by a module ends failed with `ExecutionFailureCode::ModuleDenied` or
+`ExecutionFailureCode::ModuleUnavailable`, and the proposal is kept.
 
 ### Error taxonomy
 

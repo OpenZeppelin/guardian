@@ -316,6 +316,24 @@ resource "aws_ecs_task_definition" "server" {
               value = tostring(var.guardian_execution_lease_secs)
             }
           ] : [],
+          var.guardian_modules_config != "" ? [
+            {
+              name  = "GUARDIAN_MODULES_CONFIG"
+              value = var.guardian_modules_config
+            }
+          ] : [],
+          var.guardian_modules_disabled ? [
+            {
+              name  = "GUARDIAN_MODULES_DISABLED"
+              value = "true"
+            }
+          ] : [],
+          length(var.guardian_module_secret_names) > 0 ? [
+            {
+              name  = "GUARDIAN_MODULE_SECRET_PROVIDER"
+              value = "aws"
+            }
+          ] : [],
           var.guardian_execution_reconcile_interval_secs != null ? [
             {
               name  = "GUARDIAN_EXECUTION_RECONCILE_INTERVAL_SECS"
@@ -499,6 +517,9 @@ resource "aws_ecs_service" "server" {
       container_port   = 50051
     }
   }
+
+  enable_ecs_managed_tags = true
+  propagate_tags          = "SERVICE"
 
   depends_on = [
     aws_lb_listener.http,

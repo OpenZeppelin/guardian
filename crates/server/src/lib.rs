@@ -1,4 +1,5 @@
-// Diesel's `QueryableByName` derive expands to `field: field` initializers.
+// diesel_derives 2.2's `QueryableByName` expands to `Self { field: field }` under the
+// field's own span, which clippy flags from Rust 1.100 on.
 #![allow(clippy::redundant_field_names)]
 
 pub use guardian_shared::{FromJson, ToJson};
@@ -29,6 +30,7 @@ pub mod evm;
 pub mod jobs;
 pub mod metadata;
 pub mod metrics;
+pub mod modules;
 pub mod network;
 pub mod openapi;
 pub(crate) mod secret;

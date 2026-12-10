@@ -12,7 +12,7 @@ Warning: This is a work in progress.
 > `next` line through git pins (`miden-protocol`, `miden-standards` and
 > `miden-tx` at protocol `0a5cbc4`, `miden-client` at rust-sdk `ca8f4d7`, node
 > protos at `629ddf2`). The TypeScript multisig SDK stays on `@miden-sdk/miden-sdk`
-> 0.17.8 until a web SDK on that line ships, and does not interoperate with a
+> 0.19.0 until a web SDK on that line ships, and does not interoperate with a
 > server built from this workspace: the `next` line changes request auth
 > hashing, Falcon keys, account encoding and procedure roots. Accounts and
 > GUARDIAN stored data from earlier lines do not carry over; see

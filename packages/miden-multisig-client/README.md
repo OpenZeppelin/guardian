@@ -17,13 +17,17 @@ Miden multisig accounts store their authentication logic on-chain, but **their s
 ## Installation
 
 ```bash
-npm install @openzeppelin/miden-multisig-client@0.19.1 @miden-sdk/miden-sdk@0.17.8
+npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.0
 ```
 
-Miden 0.17 requires a new client database: a store created under 0.16 does not
-open. Pass a fresh `storeName` when creating the `MidenClient`, or delete the
-existing IndexedDB database first. Accounts and pending proposals from the 0.16
-line do not carry over. See the compatibility document below.
+A browser store written by `@miden-sdk/miden-sdk` 0.17.8 (this package through
+0.20.0) is migrated in place the first time 0.19.0 opens it, and accounts and
+notes are kept. The migration is one way: an earlier SDK refuses the store
+afterwards, and a new store does not hold the private notes the account has not
+consumed yet, so consume them before going back. A store created under Miden 0.16 does not open: pass a fresh
+`storeName` when creating the `MidenClient`, or delete the existing IndexedDB
+database first. Accounts and pending proposals from the 0.16 line do not carry
+over. See the compatibility document below.
 
 > **Why the peer version is exact**: the transaction-summary layout and the
 > guarded-multisig procedure roots are only byte-compatible between one
@@ -37,14 +41,16 @@ matches your Miden node:
 
 | This package | Miden protocol |
 |---|---|
-| 0.19.x (pre-release) | 0.17.x |
+| 0.21.x | 0.19.x |
+| 0.19.x, 0.20.x | 0.17.x |
 | 0.18.x | 0.17.x |
 | 0.17.x | 0.16.x |
 | 0.16.x | 0.15.x |
 | 0.15.x | 0.15.x |
 
-Adopting a new Miden line has twice required an irreversible reset of
-Guardian-stored account data, so an upgrade is not a drop-in. Full matrix, the
+Releases from 0.19.x on run against a Miden node on 0.18. Adopting a new Miden
+line has twice required an irreversible reset of Guardian-stored account data,
+so an upgrade is not a drop-in. Full matrix, the
 breaking changes per line, and what each upgrade does to stored data:
 [MIDEN_COMPATIBILITY.md](https://github.com/OpenZeppelin/guardian/blob/main/docs/MIDEN_COMPATIBILITY.md).
 
@@ -97,7 +103,7 @@ Node.js has no worker and is unaffected.
 
 ### Cedar
 
-`@miden-sdk/miden-sdk` 0.17.8 has no Cedar preset and no `'cedar'` shorthand,
+`@miden-sdk/miden-sdk` 0.19.0 has no Cedar preset and no `'cedar'` shorthand,
 so a Cedar client names its endpoints explicitly:
 
 ```typescript
@@ -120,9 +126,9 @@ Cedar addresses use the `mm` prefix, today the same as mainnet's. In Rust,
 
 ### Mainnet
 
-`@miden-sdk/miden-sdk` 0.17.8 has no `createMainnet()` preset and no
-`'mainnet'` shorthand for `rpcUrl`, `proverUrl`, or `noteTransportUrl` either,
-so a mainnet client names its endpoints the same way:
+`@miden-sdk/miden-sdk` 0.19.0 has a `createMainnet()` preset and a `'mainnet'`
+shorthand for `rpcUrl`, `proverUrl`, and `noteTransportUrl`. A client that names
+its endpoints, as for Cedar, works the same way:
 
 ```typescript
 const midenClient = await MidenClient.create({
@@ -593,6 +599,55 @@ executing the proposal verifies it first.
 > `newThreshold`) as positional parameters. Passing the old positional form
 > now throws at runtime instead of silently applying defaults.
 
+### Policy Modules: Rules and Checks
+
+A Guardian can run policy modules (spending caps, recipient and signer rules,
+screening) that refuse a proposal at creation or a transaction at approval.
+List the rules the operator discloses, and check a transaction before
+proposing it:
+
+```typescript
+const policies = await multisig.getPolicies();
+// [{ moduleId: 'caps', hooks: ['before_transaction_approved'], description: 'At most 5 per transaction' }]
+
+const check = await multisig.checkTransaction({
+  type: 'p2id',
+  recipientId,
+  faucetId,
+  amount: 1_000n,
+});
+// { allowed: true, complete }: complete is false when a module that opts out of checks was skipped
+```
+
+`checkTransaction` builds the transaction exactly as the matching
+`create*Proposal` method would, but stores nothing and takes no proposal slot.
+It takes one variant per typed creator (`p2id`, `addSigner`, `removeSigner`,
+`changeThreshold`, `updateProcedureThreshold`, `consumeNotes`, `custom`) with
+that method's arguments. The answer is advisory: approval still decides, and
+the Guardian rate limits checks per account and signer.
+
+A refusal, from a check, at creation or at approval, is a `GuardianHttpError`
+with a typed refusal:
+
+```typescript
+import { GuardianHttpError } from '@openzeppelin/miden-multisig-client';
+
+try {
+  await multisig.createP2idProposal(recipientId, faucetId, 1_000n);
+} catch (error) {
+  const refusal = error instanceof GuardianHttpError ? error.moduleRefusal() : null;
+  if (refusal?.kind === 'denied') {
+    // Final: { module, reasonCode, layer, clientMessage }; a generic denial has only reasonCode 'policy_denied'.
+  } else if (refusal?.kind === 'unavailable') {
+    // Retryable: a fail-closed module could not decide.
+  }
+}
+```
+
+A Guardian execution refused by a module ends `failed` with
+`GUARDIAN_EXECUTION_MODULE_DENIED` or `GUARDIAN_EXECUTION_MODULE_UNAVAILABLE`,
+and the proposal is kept.
+
 ### Create a Proposal (Add Signer)
 
 ```typescript
@@ -941,7 +996,7 @@ the preimage in its advice map, and declares the bound block with
 auth args bind a block it does not declare is refused with
 `BoundBlockNotDeclaredError`. An integration that assembles a request itself
 must start from that builder for a multisig account, and must not call
-`withFeeConversionSalt` or `withAuthArg` on it: the two setters clear each other
+`withFeeConversionSalt` or `withAuthArgs` on it: the two setters clear each other
 and either one discards the auth args. The approval never expires unless the
 integration asks for one through `approvalExpirationDelta`, which the
 `create*Proposal` methods forward from their options.
@@ -1064,8 +1119,9 @@ flow, and `retryable: true` means rerunning the flow — which is idempotent —
 can plausibly recover more. In brief:
 
 - **Transport drain** — fetches the private-note transport backlog for
-  every tracked tag until a fetch moves no tag's cursor. A recovered account's
-  tag has no transport cursor yet, so its whole retained backlog is fetched.
+  every tracked tag up to the transport's head. A recovered account's tag is
+  not covered by the transport cursor yet, so its whole retained backlog is
+  fetched.
   Bounded by the transport service's retention: a best-effort rescan,
   **not** a backup.
 - **Proposal import** — rebuilds importable notes from the bytes v2

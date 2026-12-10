@@ -27,13 +27,13 @@ The multisig sdk has as peer dependency on the miden-sdk, you will need to insta
 
 **TypeScript (npm)**
 ```bash
-npm install @openzeppelin/miden-multisig-client@0.19.1 @miden-sdk/miden-sdk@0.17.8
+npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.0
 ```
 
 **Rust (Cargo.toml)**
 ```toml
 [dependencies]
-miden-multisig-client = "=0.19.1"
+miden-multisig-client = "=0.21.0"
 miden-client = { git = "https://github.com/0xMiden/rust-sdk", rev = "ca8f4d7a205edc4aae604b0a061b707c25115670" }
 ```
 
@@ -477,7 +477,7 @@ Rust and TypeScript**:
   `client.feeAwareTransactionRequestBuilder(account, { feeConversionSalt,
   boundBlockNum, approvalExpirationDelta })` (the delta is 1 to 65535 blocks,
   the furthest a transaction can expire after its reference block) and never call
-  `withFeeConversionSalt` or `withAuthArg` on it. In Rust, build them with
+  `withFeeConversionSalt` or `withAuthArgs` on it. In Rust, build them with
   `client.multisig_auth_args(salt, bound_block_num, approval_expiration_delta)`
   and attach them with `builder.multisig_auth_args(&auth_args)` from
   `TransactionRequestBuilderExt`; do not
@@ -717,10 +717,12 @@ What the mode changes, identically in both SDKs:
   budget for proving plus sending, whoever executes. Both bounds are bound by the summary, so
   the same effects create a **different** proposal in each mode.
 - **The stored request.** `transaction_request` carries the serialized request in an envelope
-  tagged with the SDK's protocol line (`0.18` from the Rust SDK, `0.17` from the TypeScript
-  SDK). The server executes both lines; it must decode the layout the SDK wrote, which the two
-  lines share (see
-  [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#rust-on-miden-018-typescript-on-miden-017-0190)).
+  tagged with the SDK's protocol line: `0.19` from both SDKs, and `0.18` (Rust) or `0.17`
+  (TypeScript) from 0.19.0 and 0.20.0 SDKs. The server executes all three lines, and a server
+  up to 0.20.0 refuses `0.19`; it must decode the layout the SDK wrote. The lines share that
+  layout except for a public foreign account declaration, which only a custom proposal can
+  carry: such a request written on `0.17` does not decode on the later lines (see
+  [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#miden-019-on-both-sdks-0210)).
   It does not change the proposal id.
 - **Pinned consume-notes.** Every consumed note is stored with its inclusion proof, so Guardian
   consumes it in the same mode the cosigners signed, whatever its own store holds.
@@ -801,6 +803,55 @@ meaning for each field; a push failure that carries no Guardian code stays
 report a refusal as their usual error: `ClientError` in Rust and a `GuardianHttpError` whose
 `rawCode` is the wire string in TypeScript. See
 [`TROUBLESHOOTING.md`](./TROUBLESHOOTING.md#guardian-execution) for every code.
+
+### Policy Modules
+
+A Guardian can run policy modules (spending caps, recipient and signer rules,
+screening) that refuse a proposal at creation, a transaction at approval, or
+an account at registration. Both SDKs expose the same three things.
+
+**The rules the operator discloses.** `get_policies()` in Rust and
+`getPolicies()` in TypeScript list the modules that apply to the account, as
+far as the operator chose to disclose them: the module id, its hooks and a
+description, and its params only where the catalog allows it.
+
+**A check before proposing.** `check_transaction(transaction_type)` in Rust and
+`checkTransaction({ type, ... })` in TypeScript build the transaction as the
+matching create call would and ask the Guardian whether it would be accepted.
+Nothing is stored and no proposal slot is taken. The request is signed like
+any other, but it carries no proposal signature, so a check never approves
+anything. The
+result's `complete` is false when a module that opts out of checks was
+skipped. The answer is advisory, since approval still decides, and checks are
+rate limited per account and signer. Both SDKs check every typed creator and
+custom proposals (`check_custom_transaction` in Rust, `{ type: 'custom' }` in
+TypeScript). A Guardian switch is checkable only in Rust. A module can refuse a
+switch proposal created on the Guardian, but it cannot keep an account from
+leaving: `SwitchGuardian` executes on chain without a Guardian acknowledgement,
+and the offline switch path never reaches the current Guardian.
+
+A check and a creation build the proposal the same way: each create call first
+drafts the proposal locally (summary, metadata and payload, no signature) and
+then either sends that draft to the check route or pushes it. Rust adds the
+proposer's signature to a push; TypeScript pushes it unsigned and the proposer
+signs afterwards, as for any other approval. A check never carries a signature.
+
+**Typed refusals.** A refusal from a check, at creation, at push or at
+registration carries the same information in both SDKs:
+
+| | Rust | TypeScript |
+|---|---|---|
+| Denied (final) | `MultisigError::ModuleDenied { module, reason_code, layer, client_message }` | `GuardianHttpError`, `error.moduleRefusal()` with `kind: 'denied'` |
+| Could not decide (retryable) | `MultisigError::ModuleUnavailable { module }` | `error.moduleRefusal()` with `kind: 'unavailable'` |
+
+A denial from an instance the operator keeps generic names no module and
+carries only the reason code `policy_denied`. Neither SDK retries a refusal
+on its own. A Guardian execution refused by a module ends failed with
+`GUARDIAN_EXECUTION_MODULE_DENIED` or `GUARDIAN_EXECUTION_MODULE_UNAVAILABLE`,
+and the proposal is kept. In Rust, `propose_with_fallback` falls back to an
+offline proposal on a module refusal for transaction types that can execute
+without the Guardian, which is how an account leaves a Guardian whose modules
+refuse it.
 
 ### Side-channel (offline) workflow
 
@@ -886,7 +937,7 @@ clients have no worker and are unaffected.
 
 #### Cedar
 
-`@miden-sdk/miden-sdk` 0.17.8 has no Cedar preset and no `'cedar'` shorthand,
+`@miden-sdk/miden-sdk` 0.19.0 has no Cedar preset and no `'cedar'` shorthand,
 so a Cedar client names its endpoints explicitly:
 
 ```typescript
@@ -912,9 +963,9 @@ not know Cedar, so its `Client::network_id()` returns the generic custom id
 
 #### Mainnet
 
-`@miden-sdk/miden-sdk` 0.17.8 has no `createMainnet()` preset and no
-`'mainnet'` shorthand for `rpcUrl`, `proverUrl`, or `noteTransportUrl` either,
-so a mainnet client names its endpoints the same way:
+`@miden-sdk/miden-sdk` 0.19.0 has a `createMainnet()` preset and a `'mainnet'`
+shorthand for `rpcUrl`, `proverUrl`, and `noteTransportUrl`. A client that names
+its endpoints, as for Cedar, works the same way:
 
 ```typescript
 const midenClient = await MidenClient.create({
@@ -1116,19 +1167,16 @@ flag.
 
 #### The transport-drain strategy
 
-The note transport keeps one cursor per tracked note tag, and a tag
-without one is served from the first retained note. A recovered account's
-tag has no cursor yet, on a fresh device and in a store shared with other
-accounts alike, so its whole retained backlog is fetched. Each transport
-fetch reads a bounded number of pages; the drain keeps fetching until a
-fetch moves no tag's cursor, at most 64 fetches. A fetch whose pages hold
-only notes the store already has, or notes no tracked account can consume,
-still moves the cursor, so a store upgraded from 0.18.0 (whose tags all
-restart from the first retained note) walks past the history it holds to
-the notes behind it. It is idempotent: imports dedupe and cursors only move
-forward. A backlog whose cursors still move after 64 fetches is reported
-`failed` with `retryable: true`, and a rerun continues from the stored
-cursors.
+The note transport keeps one cursor together with the tags it covers, and
+a tag outside that set is served from the first retained note. A recovered
+account's tag is not covered yet, on a fresh device and in a store shared
+with other accounts alike, so its whole retained backlog is fetched. One
+transport fetch reads every tracked tag, page by page, up to the transport's
+head at its first request, so the drain is a single fetch: when it succeeds,
+every note the transport held for the tracked tags at that point that a
+tracked account can consume is in the store. Notes the store already has,
+and notes no tracked account can consume, are walked past. It is idempotent:
+imports dedupe and the cursor only moves forward.
 
 Transport problems land in `report.transport`, never as exceptions:
 `unavailable` means no transport endpoint is configured or the transport
@@ -1946,9 +1994,7 @@ every note the transport held for the tracked tags at that point that a
 tracked account can consume is in the store. Notes the store already has,
 and notes no tracked account can consume, are walked past. It is idempotent:
 imports dedupe and
-the cursor only moves forward. This is `miden-client` 0.18 behavior; the
-TypeScript SDK, on the 0.17 web SDK, still keeps one cursor per tag and
-drains in bounded passes, as its guide above describes.
+the cursor only moves forward. Both SDKs drain this way.
 
 Transport problems land in `report.transport`, never as errors:
 `Unavailable` means no transport endpoint is configured or the transport
@@ -2557,7 +2603,7 @@ The exact versions for each Guardian release are in
 repeated here so there is one place to update.
 
 The pins are deliberate. The Rust pin is on the unreleased Miden `next` line and
-the npm pin on Miden 0.17, two lines whose guarded-multisig components differ: the
+the npm pin on Miden 0.19, two lines whose guarded-multisig components differ: the
 procedure roots, hashing and account encoding changed (see
 [Miden compatibility](./MIDEN_COMPATIBILITY.md#rust-on-the-miden-next-line-unreleased)).
 Nothing at build time verifies the npm SDK's embedded miden-standards builds the same

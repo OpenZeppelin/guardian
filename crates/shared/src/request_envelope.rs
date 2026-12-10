@@ -63,7 +63,7 @@ impl std::fmt::Display for EnvelopeRejection {
             EnvelopeRejection::ProtocolLineMismatch { declared } => write!(
                 f,
                 "request serialized for Miden {declared}, this server executes {}",
-                ACCEPTED_PROTOCOL_LINES.join(" and ")
+                ACCEPTED_PROTOCOL_LINES.join(", ")
             ),
         }
     }
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn another_protocol_line_is_a_protocol_mismatch_compared_exactly() {
-        for declared in ["0.17", "0.18", "0.18.0", "1.0.0", "v1.0", "1.1"] {
+        for declared in ["0.17", "0.18", "0.19", "0.18.0", "1.0.0", "v1.0", "1.1"] {
             let mut envelope = TransactionRequestEnvelope::seal(b"request");
             envelope.protocol_line = declared.to_string();
             let rejection = envelope.verified_bytes().unwrap_err();

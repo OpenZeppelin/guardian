@@ -20,7 +20,9 @@ elsewhere and link here:
 
 | Guardian | Miden protocol | `miden-protocol` / `miden-standards` | `miden-client` (Rust) | `@miden-sdk/miden-sdk` (npm) |
 |---|---|---|---|---|
-| unreleased | `next` (Rust), 0.17 (TypeScript, not interoperable) | git `0a5cbc4` | git `ca8f4d7` | `0.17.8` (exact) |
+| unreleased | `next` (Rust), 0.19 (TypeScript, not interoperable) | git `0a5cbc4` | git `ca8f4d7` | `0.19.0` (exact) |
+| 0.21.0 | 0.19 | `=0.19.0` | `=0.19.0` | `0.19.0` (exact) |
+| 0.20.0 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
 | 0.19.1 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
 | 0.19.0 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
 | 0.18.3 | 0.17 | `=0.17.1` | `=0.17.3` | `0.17.3` (exact) |
@@ -34,7 +36,13 @@ elsewhere and link here:
 | 0.13.x | 0.13 | n/a | `0.13.0` | `^0.13.0` |
 | 0.12.x | 0.12 | n/a | `0.12.5` | `^0.12.5` |
 
-0.19.1 keeps the 0.19.0 pins.
+0.21.0 moves the server and both SDKs to Miden 0.19.0, so the Rust and npm pins embed the
+same crates again: `@miden-sdk/miden-sdk` 0.19.0 embeds `miden-client`, `miden-protocol`
+and `miden-standards` 0.19.0 and VM 0.36.3. Accounts, server data and client stores carry
+over, and no data reset runs; see
+[Miden 0.19 on both SDKs](#miden-019-on-both-sdks-0210).
+
+0.19.1 and 0.20.0 keep the 0.19.0 pins.
 
 0.18.2 and 0.18.3 keep the 0.18.1 pins.
 
@@ -61,8 +69,8 @@ published to npm under the `rc` dist-tag, and are not supported.
 Rust pins are 0.16.1 for the protocol crates and 0.16.0 for the client crates.
 
 Pins are exact on both lines. Through 0.18.3 the Rust and npm pins embed the same
-protocol crates and move together; from 0.19.0 they sit on adjacent lines that
-share account code. Nothing at build time verifies that the npm SDK's embedded
+protocol crates and move together; from 0.19.0 through 0.20.0 they sit on adjacent
+lines that share account code; from 0.21.0 they embed the same crates again. Nothing at build time verifies that the npm SDK's embedded
 `miden-standards` builds the same account as the Rust pin, so the CI parity gates are
 what catch drift. See
 [`MULTISIG_SDK.md`](./MULTISIG_SDK.md#contract-version-pinning).
@@ -140,6 +148,80 @@ be reproduced: `TransactionRequest` serialization changed and the auth arg commi
 Execute or cancel every pending proposal on the rc version, have GUARDIAN drop any that
 cannot be executed, then recreate the account on 0.17.0. Recreating the account does not
 clear proposals served for the old one.
+
+**Upgrading from 0.20.0 to 0.21.0: Miden 0.19 on the server and both SDKs.** The
+account contracts and the `auth_tx` procedure root are unchanged, so accounts, server
+data and client stores carry over. The server adds no Postgres migration, no
+configuration and no Terraform variable, and no data reset runs. What to plan for:
+
+- **Deploy the server before the SDKs if GUARDIAN executes proposals.** The 0.21.0
+  SDKs seal a Guardian-executable request with protocol line `0.19`, which a server
+  up to 0.20.0 refuses with `GUARDIAN_EXECUTION_PROTOCOL_MISMATCH`. Every other
+  call the 0.21.0 SDKs make works against a 0.20.0 server, and 0.20.0 SDKs keep
+  working against a 0.21.0 server.
+- **Upgrade the SDKs, and the server if GUARDIAN executes proposals, before the
+  network lowers its validator quorum.** Upstream notes that a client before Miden
+  0.19 cannot sync past the first change to a network's validator configuration. A
+  0.20.0 server reads the chain tip through Miden 0.18 on every Guardian execution,
+  and Miden 0.18 refuses a block header whose quorum is below its validator count,
+  so Guardian execution stops on that network. Rolling the server back to 0.20.0 is
+  safe only until then.
+- **Browser stores are migrated in place, one way.** After web SDK 0.19.0 opens a
+  store, an SDK on web SDK 0.17.8 refuses it.
+- **Rust and TypeScript callers have source changes**: the exact Miden pins, Rust
+  1.100.1, a new required `NodeRpcClient` method and the removed web SDK setter
+  `withAuthArg`.
+
+Details for each are in [Miden 0.19 on both SDKs](#miden-019-on-both-sdks-0210).
+
+**Upgrading from 0.19.1 to 0.20.0: policy modules, batched Guardian execution and
+delta metadata encryption.** The Miden pins, the `auth_tx` procedure root and stored
+account data are unchanged, so accounts and stores carry over, and 0.19.1 SDKs keep
+working against a 0.20.0 server for every call they already make. The exception is
+the operator client: a 0.19.1 operator client fails to parse a session that holds the
+new `modules:disable` or `policies:write_global` permission, so upgrade it before
+granting either. Each new feature is off until it is configured:
+
+- **Policy modules (#602).** Off unless the operator sets a module catalog
+  (`GUARDIAN_MODULES_CONFIG`); without one no module runs. New client calls, error
+  codes, operator routes and the first `guardian-module-sdk` release, see
+  [Policy modules](#policy-modules-0200). **Rust callers:** `ExecutionFailureCode`
+  and `MultisigError` gain variants and neither is `#[non_exhaustive]`, so an
+  exhaustive `match` over either needs new arms, and `ServerBuilder::build` returns
+  `BuildError` for crates embedding `guardian-server`. These changes are why the
+  release is 0.20.0 rather than a patch: update those matches with the upgrade.
+- **Production startup with module state.** In the prod stage a server whose
+  database holds policy module state refuses to start without
+  `GUARDIAN_MODULES_CONFIG`, unless `GUARDIAN_MODULES_DISABLED=true`. A deployment
+  that never configured a catalog holds no module state and is not affected.
+- **Registration.** `/configure` accepts a Miden account ID only in its canonical
+  form (#605), and orders its checks so every check that can refuse a registration
+  runs before anything is stored. A failed read of an account's stored state is now
+  refused as a retryable storage error. The SDKs already send the canonical form
+  and retry with a fresh signature.
+- **Delta metadata encryption (#610).** With a storage encryption key source set,
+  each delta's `metadata` is sealed like its payload. Nothing changes without a key
+  source. See [Storage encryption covers delta
+  metadata](#storage-encryption-covers-delta-metadata-0200) for mixed versions and
+  rollback.
+- **Batched Guardian execution (#601).** Experimental and off by default
+  (`GUARDIAN_EXECUTION_MAX_TXS_PER_BATCH` = `1`). Above `1`, Guardian-proved
+  transactions of different accounts are proved and sent together as one batch;
+  see [CONFIGURATION](./CONFIGURATION.md).
+- **Postgres migrations.** Four additive migrations create the policy module tables
+  and their snapshot and assignment functions. They run at startup whether or not a
+  catalog is set, and no data reset runs.
+- **Terraform.** The AWS stack gains `guardian_modules_config`,
+  `guardian_modules_disabled`, `guardian_module_secret_names`,
+  `alarm_module_fail_open_threshold`, `guardian_execution_max_txs_per_batch` and
+  `guardian_execution_batch_window_ms`. Their defaults keep the previous behaviour.
+- **Rolling back to 0.19.x.** A 0.19.x server refuses to start with an operator
+  allowlist that grants `policies:write_global` or `modules:disable`. Before
+  rolling back, remove both from the allowlist (the file, the Secrets Manager
+  secret or `GUARDIAN_OPERATOR_PUBLIC_KEYS_JSON`); the entries keep their other
+  permissions. An allowlist that never granted them needs no change. With a module
+  catalog set, also follow [Rolling back with a
+  catalog](#policy-modules-0200).
 
 **Upgrading from 0.19.0 to 0.19.1: startup account recovery.** The Miden pins, the
 `auth_tx` procedure root, stored account data, existing contracts and the wire contract
@@ -389,7 +471,7 @@ compatible with the 0.18/0.17 split above:
   executes itself pays a fee GUARDIAN does not learn, so GUARDIAN cannot rebuild
   its state; see [0xMiden/protocol#4266](https://github.com/0xMiden/protocol/issues/4266).
 - **TypeScript.** No web SDK is built on this line yet. The TypeScript multisig
-  SDK stays on `@miden-sdk/miden-sdk` 0.17.8 and cannot authenticate to, or decode
+  SDK stays on `@miden-sdk/miden-sdk` 0.19.0 and cannot authenticate to, or decode
   state from, a server built on this line. The Rust determinism vectors that the
   TypeScript SDK shares are ignored until it catches up.
 
@@ -439,11 +521,13 @@ Nothing stored under Miden 0.16 survives:
 Guardian 0.19.0 adds server-side execution of Guardian-executable proposals on this line. A
 stored request declaring a protocol line the server does not execute is refused before it is
 decoded: the server executes `0.17` and `0.18` (see
-[Rust on Miden 0.18, TypeScript on Miden 0.17](#rust-on-miden-018-typescript-on-miden-017-0190)).
+[Rust on Miden 0.18, TypeScript on Miden 0.17](#rust-on-miden-018-typescript-on-miden-017-0190))
+and, from 0.21.0, `0.19` (see [Miden 0.19 on both SDKs](#miden-019-on-both-sdks-0210)).
 `TransactionRequest` serialization carries no version tag and the 0.17 release candidates
 changed it, so the SDK that created a proposal and the server should run clients that write
 the same layout: 0.19.0 pins client 0.18.0 in the server and the Rust SDK and web SDK
-0.17.8 (client 0.17.5) in the TypeScript SDK, whose layouts differ only as described there. A request from a different client either fails to decode
+0.17.8 (client 0.17.5) in the TypeScript SDK, whose layouts differ only as described there,
+and 0.21.0 pins client 0.19.0 everywhere, whose layout is the 0.18.0 one. A request from a different client either fails to decode
 (`GUARDIAN_EXECUTION_REQUEST_CODEC`) or reproduces a transaction other than the signed one
 (`GUARDIAN_EXECUTION_BINDING_MISMATCH`); either way nothing is submitted. The live
 scenarios (`live-guardian-execute-*`) passed by hand on devnet (node 0.17.0) on 2026-10-06 with
@@ -785,12 +869,12 @@ only; wallet-signed requests, session grants and logout are unchanged.
 - **Stored single-key accounts can no longer re-register.** An account stored
   before `/configure` required a multisig keeps being served, but any
   `/configure` for it is refused with `invalid_input`.
-- **Canonical Miden account IDs (after 0.19.1).** `/configure` accepts a
+- **Canonical Miden account IDs (0.20.0).** `/configure` accepts a
   Miden account ID only in its canonical form, the lowercase hex of
   `AccountId::to_hex`, and refuses any other form, a malformed ID included,
   with `invalid_account_id`. The SDKs always send the canonical form.
 
-### Storage encryption covers delta metadata (after 0.19.1)
+### Storage encryption covers delta metadata (0.20.0)
 
 With a storage encryption key source set, each delta's `metadata` column holds
 an encryption envelope, like its payload. Nothing changes without a key source,
@@ -919,6 +1003,92 @@ the client, not the contracts:
   image passed the same day: a database that release wrote is read and served by
   this build. Both ran on a locally built image.
 
+### Miden 0.19 on both SDKs (0.21.0)
+
+In 0.21.0 the server, the Rust SDK and the TypeScript SDK all build on Miden 0.19.0:
+`miden-client`, `miden-protocol`, `miden-standards` and `miden-tx` 0.19.0 in the Rust
+workspace, and `@miden-sdk/miden-sdk` 0.19.0, whose WASM embeds the same crates, in
+the TypeScript SDK. The split that 0.19.0 introduced is over. Miden 0.19.0 changes how
+a client validates blocks, not the contracts:
+
+- **Accounts carry over.** The MASM of `miden-protocol` and `miden-standards` is the
+  same in 0.18.0 and 0.19.0, so procedure roots, account IDs and commitments are
+  unchanged. No data reset runs and no account is recreated. The determinism
+  vectors and the procedure-root table are the ones 0.20.0 shipped.
+- **The node stays on the 0.18 line.** `miden-client` 0.19 uses the node 0.18 RPC
+  (it builds against `miden-node-proto-build` 0.18.4). Its sync calls
+  `SyncChainMmrV2` and falls back to `SyncChainMmr` when the node does not serve it.
+  Devnet and testnet ran node 0.18.4 on 2026-12-07.
+- **Clients verify block signatures.** State sync in both SDKs now verifies each
+  block's signatures and follows changes to the validator configuration: a block is
+  valid once a quorum of its parent's validators has signed it. Upstream notes that
+  a client before 0.19 cannot sync past the first such change, so SDKs up to 0.20.0
+  stop syncing on a network once it changes its validators. The server's execution
+  chain view reads `SyncChainMmr` and does not check block signatures, but it reads
+  the chain tip header on every Guardian execution, and Miden 0.18 refuses a header
+  whose quorum is below its validator count (`quorum is 2 but must equal the
+  validator count of 3`). A server up to 0.20.0 with execution enabled therefore
+  loses Guardian execution once the network lowers its quorum: run 0.21.0 before
+  then. Rolling the server back to 0.20.0 is safe only until the quorum changes.
+- **Rust client stores carry over.** `miden-client-sqlite-store` 0.19.0 has the
+  schema and migrations of 0.18.0, and no stored value changed encoding, so a store
+  written by a 0.19.0 to 0.20.0 SDK opens as it is. A store written before 0.19.0
+  is still recreated (see
+  [Rust on Miden 0.18, TypeScript on Miden 0.17](#rust-on-miden-018-typescript-on-miden-017-0190)).
+- **Browser stores are migrated in place.** Web SDK 0.19.0 upgrades a store written
+  by 0.17.8 the first time it opens it (IndexedDB schema 8 to 12): it drops the
+  cached RPC limits, which the client fetches again, prunes note tags no pending
+  note needs, and adds indexes. Accounts and notes are kept. In a check on
+  2026-12-07 against the SDK's mock chain, a store written by 0.17.8 read back the
+  same accounts, notes and account commitment under 0.19.0, which then synced and
+  consumed a private note the earlier SDK had left unconsumed. The migration is one
+  way: web SDK 0.17.8 refuses a store that 0.19.0 has opened ("written by a newer
+  Miden client") and deletes nothing, so a user who goes back to an earlier
+  TypeScript SDK needs a new store. That store does not hold the private notes the
+  account has not consumed yet: they exist only in the migrated store, and note
+  recovery ([`recoverNotes`](./MULTISIG_SDK.md#recovering-notes-after-device-loss))
+  returns only the notes the transport still retains. Before going back, consume
+  the notes the account is waiting on, or keep the migrated database and give the
+  earlier SDK a new `storeName`: web SDK 0.19.0 still opens the migrated store
+  afterwards.
+- **Stored requests.** Both SDKs seal a Guardian-executable request with protocol
+  line `0.19`, and the server executes `0.19`, `0.18` and `0.17`. `miden-client`'s
+  request serialization is the same in 0.18.0 and 0.19.0, so proposals that 0.20.0
+  SDKs created keep executing after the upgrade, with the one exception the 0.19.0
+  split already had: a `0.17` request that declares a public foreign account. A
+  server up to 0.20.0 refuses the `0.19` line with
+  `GUARDIAN_EXECUTION_PROTOCOL_MISMATCH` before decoding the request, so upgrade
+  the server before clients on this release create Guardian-executable proposals.
+  A proposal refused that way stays pending and can be executed from an SDK, or by
+  GUARDIAN once the server is upgraded.
+- **Mixed SDK versions.** A 0.20.0 SDK and a 0.21.0 SDK build and read the same
+  account, because the account code is unchanged. Cosigning one proposal across the
+  two releases was not part of this release's qualification.
+- **VM crates.** The Rust workspace pins `miden-processor` and `miden-core-lib`
+  0.36.3, one patch below the 0.36.4 of 0.20.0, to match what the web SDK's WASM
+  embeds.
+- **Private note transport (TypeScript).** Web SDK 0.19.0 keeps one transport
+  cursor, as the Rust client has since 0.18, so the TypeScript SDK's backlog drain
+  is one fetch, like the Rust one.
+- **Rust API.** `miden-multisig-client` depends on `miden-client` `=0.19.0`, so a
+  crate that also names Miden crates moves its pins with it, and the minimum Rust
+  version is 1.100.1. `NodeRpcClient` gains the required method
+  `sync_chain_mmr_v2`: a custom implementation or wrapper adds it. One that wraps
+  another client should pass an `Unimplemented` answer through unchanged, because
+  that is what makes the client fall back to `SyncChainMmr`.
+- **TypeScript API.** Web SDK 0.19.0 removes `TransactionRequestBuilder.withAuthArg`;
+  a custom producer that attaches auth args by hand calls `withAuthArgs` with the
+  preimage. The request builders this SDK exports already set them. Web SDK 0.19.0
+  also has a `createMainnet()` preset.
+- **Building from source.** The toolchain is Rust 1.100.1, in `rust-toolchain.toml`,
+  the Dockerfiles and the `custom-guardian` template.
+- **Verified on a local chain.** For the pin change (#635), the live qualification
+  scenarios that need one GUARDIAN (13 on each SDK, among them Guardian execution
+  and a private P2ID) passed against node 0.18.4 with three validators, then again
+  after the quorum was lowered to two and after one validator stopped. The
+  scenarios that need a second GUARDIAN (migration, switch, queue, handoff) and the
+  public networks were not part of that run.
+
 ### Queue tail for cosigners (0.19.0)
 
 With `GUARDIAN_MAX_PENDING_CANDIDATES_PER_ACCOUNT` above 1, a new delta or
@@ -992,16 +1162,69 @@ newest candidate held (issue #517).
   `GET /delta` for each `queue[].nonce`: it serves the candidate's payload,
   whose transaction summary lists its input notes.
 
+### Policy modules (0.20.0)
+
+Policy modules are off unless the operator configures a catalog, so a
+deployment without one behaves as before. With one:
+
+- **New error codes.** `GUARDIAN_MODULE_DENIED` (403, final) and
+  `GUARDIAN_MODULE_UNAVAILABLE` (503, retryable) on proposal creation, delta
+  push and registration; `GUARDIAN_EXECUTION_MODULE_DENIED` and
+  `GUARDIAN_EXECUTION_MODULE_UNAVAILABLE` as Guardian execution failure codes.
+  SDKs up to 0.19.x surface the request codes as an untyped server error and
+  reject the two execution codes as unknown.
+- **Rolling back with a catalog.** A Guardian execution a module refuses is
+  stored with one of the two new execution failure codes, which servers up to
+  0.19.x cannot decode: after a rollback, the execution status of those
+  proposals (`GET /delta/proposal/execution`) fails with a storage error. To
+  roll back, first restart the new release without a catalog
+  (`GUARDIAN_MODULES_DISABLED=true` in production) or with
+  `GUARDIAN_PROVING_ENABLED=false`, so no new refusal is stored, and remove
+  `policies:write_global` and `modules:disable` from the operator allowlist,
+  which a 0.19.x server refuses to load otherwise. Then roll back as usual.
+  Outcomes stored before that stay unreadable to the older server. The full
+  procedure is in the [policy modules
+  runbook](./runbooks/policy-modules.md#rolling-back-to-a-build-without-modules).
+- **Breaking for Rust callers.**
+  - `ExecutionFailureCode` is no longer `Copy`, and has the two new variants
+    `ModuleDenied(ModuleDenial)` and `ModuleUnavailable { module }`.
+  - `MultisigError` has the new variants `ModuleDenied` and
+    `ModuleUnavailable`. A refusal that used to arrive as `GuardianServer` or
+    `GuardianProposalRefused` now arrives as one of them, so a `match` that
+    handled those two variants needs the new arms.
+  - Neither enum is `#[non_exhaustive]`, so an exhaustive `match` over either
+    stops compiling until the new variants are handled.
+- **New calls.** `get_policies` / `getPolicies`, `check_transaction` /
+  `checkTransaction`, Rust `check_custom_transaction`, session operations 15 (`GetPolicies`) and 16
+  (`CheckDeltaProposal`), and the operator client's module routes and the
+  `policies:write_global` and `modules:disable` permissions. An operator client
+  up to 0.19.x fails to parse a session that holds either permission.
+- **Module authors.** `guardian-module-sdk` is published from this release,
+  and `guardian.module.v1` is frozen with it: later releases change it only
+  additively ([RFC 0002](./rfcs/0002-guardian-modules.md), section 3.5).
+- **Custom server builds.** `ServerBuilder::from_env()` configures the server
+  from the environment as the `server` binary does, and
+  `scripts/custom-guardian-template.sh`, run from a checkout of the release
+  tag, generates a template that registers extra module kinds with
+  `with_module_kind`. Custom builds call `ServerHandle::start()` instead
+  of `run()`: `start` runs the startup account recovery
+  `GUARDIAN_STARTUP_ACCOUNT_RECOVERY` asks for, as the `server` binary does,
+  while `run` skips it. For crates embedding `guardian-server`,
+  `ServerBuilder::build` now returns `BuildError` instead of `String`;
+  `BuildError` is a `std::error::Error`, so map it with `.to_string()` where a
+  `String` error is still wanted. The
+  `custom_module_server` example is replaced by `examples/custom-guardian`.
+
 ### Open upstream items
 
 The facts below change independently of this repository. This list is the one
 place that tracks them; other documents point here rather than restating them.
 Last checked 2026-11-18.
 
-- **Public networks.** On 2026-11-18 devnet and testnet both ran node 0.18.2
+- **Public networks.** On 2026-12-07 devnet and testnet both ran node 0.18.4,
+  the node line `miden-client` 0.19 builds against. On 2026-11-18 both ran node 0.18.2
   (protocol 0.18.0), which serves 0.17 and 0.18 clients: its RPC no longer
-  refuses a client whose accept header names another version. The npm web SDK
-  published 0.18.0 on 2026-11-16; this release still pins 0.17.8. The dated results that follow are
+  refuses a client whose accept header names another version. The dated results that follow are
   from the 0.17 nodes. Devnet ran node 0.17.0, which the 0.17 pins reach:
   live qualification, including the `live-guardian-execute-*` scenarios, passed
   there on both SDKs on 2026-10-06, and on 2026-10-12 it answered requests whose
@@ -1048,18 +1271,19 @@ Last checked 2026-11-18.
   and recovery are in
   [`TROUBLESHOOTING.md`](./TROUBLESHOOTING.md#account-data-wasnt-found-or-incomplete-storage-map-in-a-browser).
   When the web SDK fixes it: remove that guidance (`git grep useWorker`).
-- **Pins.** The Rust workspace pins protocol and client crates 0.18.0, and the
-  TypeScript SDK pins web SDK 0.17.8, which embeds client 0.17.5 and protocol
-  crates 0.17.1 (see the matrix). Web SDK 0.18.0 (2026-11-16) embeds client
-  0.18.2 and protocol crates 0.18.0: move the TypeScript pin to it, with the
-  Rust client crates to 0.18.2, and rerun the parity gates.
+- **Pins.** The Rust workspace pins protocol and client crates 0.19.0, and the
+  TypeScript SDK pins web SDK 0.19.0, which embeds the same crates and VM 0.36.3
+  (see the matrix). The Rust VM crates stay on 0.36.3 for that reason: move them
+  when a web SDK embeds a later VM, and rerun the parity gates.
 
 Data effect of moving from Miden 0.16 to this line: full reset, see above. Client
 stores are recreated, not migrated. Operator steps:
 [`PRODUCTION.md`](./PRODUCTION.md#upgrading-to-miden-017). Releases within the line,
-0.19.0 included, reset nothing on the server; 0.19.0 does recreate Rust
+0.19.0 and 0.21.0 included, reset nothing on the server; 0.19.0 does recreate Rust
 client stores (see
-[Rust on Miden 0.18, TypeScript on Miden 0.17](#rust-on-miden-018-typescript-on-miden-017-0190)).
+[Rust on Miden 0.18, TypeScript on Miden 0.17](#rust-on-miden-018-typescript-on-miden-017-0190)),
+and 0.21.0 keeps both client stores (see
+[Miden 0.19 on both SDKs](#miden-019-on-both-sdks-0210)).
 
 ### Before bumping the Miden pin
 
