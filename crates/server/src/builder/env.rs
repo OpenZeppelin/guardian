@@ -15,9 +15,11 @@ use crate::middleware::{BodyLimitConfig, CorsConfig, RateLimitConfig};
 use crate::network::{NetworkType, RpcSettings};
 use crate::release_sweep::ReleaseSweepConfig;
 
-/// HTTP port of a server configured with [`ServerBuilder::from_env`].
+/// HTTP port of a server configured with [`ServerBuilder::from_env`] unless `GUARDIAN_HTTP_PORT`
+/// sets another.
 pub const DEFAULT_HTTP_PORT: u16 = 3000;
-/// gRPC port of a server configured with [`ServerBuilder::from_env`].
+/// gRPC port of a server configured with [`ServerBuilder::from_env`] unless `GUARDIAN_GRPC_PORT`
+/// sets another.
 pub const DEFAULT_GRPC_PORT: u16 = 50051;
 
 fn invalid(what: &str) -> impl FnOnce(String) -> BuildError + '_ {
@@ -28,8 +30,8 @@ impl ServerBuilder {
     /// The server the official `server` binary runs, configured from the `GUARDIAN_*`
     /// environment variables documented in `docs/CONFIGURATION.md`: storage and metadata, the
     /// acknowledgement keys, network and RPC, canonicalization, Guardian execution, the release
-    /// sweep and block watch, rate and body limits, CORS, logging, HTTP on port 3000 and gRPC
-    /// on port 50051. Policy modules are read from `GUARDIAN_MODULES_CONFIG` when the server is
+    /// sweep and block watch, rate and body limits, CORS, logging, and the HTTP and gRPC ports
+    /// (3000 and 50051 by default). Policy modules are read from `GUARDIAN_MODULES_CONFIG` when the server is
     /// built.
     ///
     /// A custom build starts here, so it configures exactly as the official binary does, and
@@ -108,6 +110,11 @@ impl ServerBuilder {
                 .into());
         }
 
+        let http_port = crate::config::port_from_env("GUARDIAN_HTTP_PORT", DEFAULT_HTTP_PORT)
+            .map_err(invalid("HTTP port configuration"))?;
+        let grpc_port = crate::config::port_from_env("GUARDIAN_GRPC_PORT", DEFAULT_GRPC_PORT)
+            .map_err(invalid("gRPC port configuration"))?;
+
         Ok(Self::new()
             .with_logging(LoggingConfig::default())
             .network(network)
@@ -124,8 +131,8 @@ impl ServerBuilder {
             .auditor(auditor)
             .coordination(coordination)
             .ack(ack)
-            .http(true, DEFAULT_HTTP_PORT)
-            .grpc(true, DEFAULT_GRPC_PORT)
+            .http(true, http_port)
+            .grpc(true, grpc_port)
             .cors(cors.layer()))
     }
 }

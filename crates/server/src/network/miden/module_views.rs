@@ -13,7 +13,6 @@ use miden_protocol::account::{Account, StoragePatchOperation, StorageSlotContent
 use miden_protocol::asset::Asset;
 use miden_protocol::note::{Note, NoteId, NoteType as MidenNoteType};
 use miden_protocol::transaction::{RawOutputNote, TransactionSummary};
-use miden_protocol::utils::serde::Serializable;
 use miden_standards::account::auth::AuthGuardedMultisig;
 use miden_standards::note::{P2idNoteStorage, P2ideNoteStorage, StandardNote, TxFeeNote};
 
@@ -363,7 +362,7 @@ pub fn module_transaction_of(
     };
     Ok(crate::network::ModuleTransaction {
         projection: projection_from_summary(summary, fee_note)?,
-        raw_tx_summary: summary.to_bytes(),
+        raw_tx_summary: miden_client_proto::encode(summary),
     })
 }
 
@@ -695,6 +694,7 @@ mod tests {
             Word::default(),
             expiration_delta,
             Default::default(),
+            miden_protocol::transaction::TransactionLogs::default(),
         )
     }
 
@@ -754,6 +754,7 @@ mod tests {
             Word::default(),
             0,
             Default::default(),
+            miden_protocol::transaction::TransactionLogs::default(),
         )
     }
 
@@ -1021,6 +1022,7 @@ mod tests {
             Word::default(),
             0,
             TransactionSummaryUserParams::new(user_params),
+            miden_protocol::transaction::TransactionLogs::default(),
         );
         assert_eq!(
             projection_from_summary(&approved_until, None)

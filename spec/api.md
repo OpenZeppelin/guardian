@@ -133,7 +133,7 @@ approval prompts: the wallet still signs every transaction summary.
 
   `expires` and the scope are derived by Guardian, never sent: a wallet that
   displayed anything else signed a different digest and is rejected.
-- Falcon and raw ECDSA wallets sign the RPO digest of these fields under the
+- Falcon and raw ECDSA wallets sign the Eidos digest of these fields under the
   domain tag `guardian.session.v1`. EIP-712 wallets sign them as readable typed
   data, every field a top-level member, so the device shows what it authorizes:
   `GuardianSession(bytes32 signer,bytes sessionKey,string origin,uint64 issuedAt,uint64 expiresAt,string expires,string scope,bytes32 guardianKey,string network)`
