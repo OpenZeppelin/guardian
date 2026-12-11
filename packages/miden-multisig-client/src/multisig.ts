@@ -28,6 +28,7 @@ import {
   startWaitRuntime,
   type ExecutionWaitOptions,
 } from './multisig/guardianExecution.js';
+import { PendingGuardianExecutions } from './multisig/pendingExecution.js';
 import type { ProcedureName } from './procedures.js';
 import type { MidenClient, OutputNoteRecord } from '@miden-sdk/miden-sdk';
 import {
@@ -549,6 +550,7 @@ export class Multisig {
   private readonly signer: Signer;
   private readonly midenClient: MidenClient;
   private readonly proverWorkflow: ProverWorkflow;
+  private readonly pendingExecutions: PendingGuardianExecutions;
   private readonly rpcConfig: ResolvedRpcConfig;
   private readonly _accountId: string;
   private readonly midenRpcEndpoint: string;
@@ -609,6 +611,7 @@ export class Multisig {
       this.midenClient,
       proverConfig ?? resolveProverConfig(undefined, midenClient.defaultProver),
     );
+    this.pendingExecutions = new PendingGuardianExecutions(this.midenClient, this._accountId);
     this.rpcConfig = rpcConfig ?? resolveRpcConfig(undefined);
   }
 
@@ -1665,6 +1668,7 @@ export class Multisig {
       proposalId,
       normalizedProposalId,
       approvals,
+      proposal,
     ));
   }
 
@@ -1672,12 +1676,30 @@ export class Multisig {
     proposalId: string,
     normalizedProposalId: string,
     approvals: ProposalSignatureEntry[],
+    proposal: Proposal,
   ): Promise<ProposalExecution> {
     if (approvals.length > 0) {
       const stored = await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId);
       await this.relayCollectedApprovals(normalizedProposalId, approvals, stored);
     }
-    return this.guardian.executeDeltaProposal(this._accountId, proposalId);
+    const recorded = await this.recordPendingExecution(proposal);
+    try {
+      return await this.guardian.executeDeltaProposal(this._accountId, proposalId);
+    } catch (error) {
+      if (recorded) {
+        await this.pendingExecutions.discard(proposal);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Records the proposal's transaction as pending in the Miden store before GUARDIAN executes
+   * it, so its account and note changes are local and a sync commits it. Returns whether it did.
+   */
+  private async recordPendingExecution(proposal: Proposal): Promise<boolean> {
+    const account = await this.readStoreAccount();
+    return account !== null && this.pendingExecutions.record(proposal, account);
   }
 
   /** The latest Guardian execution of a proposal. */
@@ -1697,10 +1719,15 @@ export class Multisig {
    * It never requests execution, so call {@link requestGuardianExecution} first.
    */
   async waitForGuardianExecution(proposalId: string, options: ExecutionWaitOptions = {}): Promise<ProposalExecution> {
-    return new ExecutionWait(proposalId, options).run(
+    const execution = await new ExecutionWait(proposalId, options).run(
       () => this.guardian.getDeltaProposalExecution(this._accountId, proposalId),
       startWaitRuntime(),
     );
+    const proposal = this.getLocalProposal(proposalId);
+    if (proposal !== undefined) {
+      await this.pendingExecutions.settle(proposal, execution);
+    }
+    return execution;
   }
 
   /**

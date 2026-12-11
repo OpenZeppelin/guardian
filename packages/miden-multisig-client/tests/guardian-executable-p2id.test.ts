@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createMultisigAccount } from '../src/account/builder.js';
 import { Multisig } from '../src/multisig.js';
+import { PendingGuardianExecutions } from '../src/multisig/pendingExecution.js';
 import type { ProposalExecutionMode } from '../src/transaction/expiration.js';
 import { buildConsumeNotesTransactionRequestFromNotes } from '../src/transaction/consumeNotes.js';
 import {
@@ -26,7 +27,7 @@ import {
   summaryApprovalExpirationBlockNum,
   summaryBoundBlockNum,
 } from '../src/transaction/summary.js';
-import { base64ToUint8Array, bytesToHex } from '../src/utils/encoding.js';
+import { base64ToUint8Array, bytesToHex, uint8ArrayToBase64 } from '../src/utils/encoding.js';
 import {
   buildSignatureAdviceEntry,
   signatureHexToBytes,
@@ -206,5 +207,37 @@ describe('Guardian-executable P2ID proposal', () => {
     expect(proposed.summary.expirationDelta()).toBe(0);
     expect(summaryApprovalExpirationBlockNum(proposed.summary)).toBeUndefined();
     expect(proposed.request).toBeUndefined();
+  });
+});
+
+describe('A pending Guardian execution of a P2ID proposal', () => {
+  async function storeAccount() {
+    const account = await client.accounts.get(accountId);
+    if (!account) {
+      throw new Error('the multisig is not in the store');
+    }
+    return account;
+  }
+
+  async function pendingTransactions() {
+    return client.transactions.list({ account: accountId, status: 'pending' });
+  }
+
+  it('is recorded from the signed summary and found again in the store to roll it back', async () => {
+    const proposed = await proposeP2id('guardian_executable');
+    const before = await storeAccount();
+    const proposal = {
+      nonce: Number(before.nonce().asInt()) + 1,
+      txSummary: uint8ArrayToBase64(proposed.summary.serialize()),
+    };
+    const pending = new PendingGuardianExecutions(client, accountId);
+
+    await expect(pending.record(proposal, before)).resolves.toBe(true);
+    expect(Number((await storeAccount()).nonce().asInt())).toBe(proposal.nonce);
+    expect(await pendingTransactions()).toHaveLength(1);
+
+    await expect(new PendingGuardianExecutions(client, accountId).discard(proposal)).resolves.toBe(true);
+    expect((await storeAccount()).to_commitment().toHex()).toBe(before.to_commitment().toHex());
+    expect(await pendingTransactions()).toHaveLength(0);
   });
 });

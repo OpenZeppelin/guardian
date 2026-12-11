@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use miden_protocol::account::AccountId;
+use miden_protocol::transaction::TransactionSummary;
 
 use crate::error::{MultisigError, Result};
 use crate::proposal::{Proposal, TransactionType};
@@ -62,12 +63,27 @@ impl fmt::Display for LocalExecutionReason {
     }
 }
 
-/// Why each proposal this client has listed, fetched, signed, created or imported must be
-/// executed locally, keyed by account and proposal id. A proposal id fixes its transaction, so an
-/// entry never goes stale: a proposal executed or deleted since is refused by GUARDIAN itself.
+/// The transaction of a proposal this client holds, which it records as pending in its Miden
+/// store while GUARDIAN executes it.
+#[derive(Clone, Debug)]
+pub(crate) struct HeldTransaction {
+    pub(crate) nonce: u64,
+    pub(crate) tx_summary: TransactionSummary,
+}
+
+#[derive(Debug)]
+struct HeldProposal {
+    local_execution_reason: Option<LocalExecutionReason>,
+    transaction: HeldTransaction,
+}
+
+/// The proposals this client has listed, fetched, signed, created or imported, keyed by account
+/// and proposal id: why each must be executed locally, and its transaction. A proposal id fixes
+/// its transaction, so an entry never goes stale: a proposal executed or deleted since is refused
+/// by GUARDIAN itself.
 #[derive(Debug, Default)]
 pub(crate) struct KnownProposals {
-    reasons: HashMap<(AccountId, String), Option<LocalExecutionReason>>,
+    held: HashMap<(AccountId, String), HeldProposal>,
 }
 
 impl KnownProposals {
@@ -79,30 +95,92 @@ impl KnownProposals {
     }
 
     pub(crate) fn record(&mut self, account_id: AccountId, proposal: &Proposal) {
-        self.insert(account_id, &proposal.id, &proposal.transaction_type);
+        self.held.insert(
+            Self::key(account_id, &proposal.id),
+            HeldProposal {
+                local_execution_reason: LocalExecutionReason::of(&proposal.transaction_type),
+                transaction: HeldTransaction {
+                    nonce: proposal.nonce,
+                    tx_summary: proposal.tx_summary.clone(),
+                },
+            },
+        );
     }
 
+    /// Holds a proposal of `transaction_type` whose transaction is an empty summary at nonce 0,
+    /// which the client never records as pending.
+    #[cfg(test)]
     pub(crate) fn insert(
         &mut self,
         account_id: AccountId,
         proposal_id: &str,
         transaction_type: &TransactionType,
     ) {
-        self.reasons.insert(
+        use miden_protocol::account::delta::{AccountDelta, AccountVaultDelta};
+        use miden_protocol::account::{AccountCodePatch, AccountStoragePatch};
+        use miden_protocol::block::BlockNumber;
+        use miden_protocol::transaction::{
+            InputNotes, RawOutputNotes, TransactionSummaryUserParams,
+        };
+        use miden_protocol::{Felt, Word};
+
+        let delta = AccountDelta::new(
+            account_id,
+            AccountStoragePatch::default(),
+            AccountVaultDelta::default(),
+            AccountCodePatch::default(),
+            Felt::ZERO,
+        )
+        .expect("an empty delta is valid");
+        let tx_summary = TransactionSummary::new(
+            delta,
+            InputNotes::new(Vec::new()).expect("no input notes are valid"),
+            RawOutputNotes::new(Vec::new()).expect("no output notes are valid"),
+            BlockNumber::from(0u32),
+            Word::default(),
+            0,
+            TransactionSummaryUserParams::new([Felt::ZERO; 6]),
+        );
+        self.held.insert(
             Self::key(account_id, proposal_id),
-            LocalExecutionReason::of(transaction_type),
+            HeldProposal {
+                local_execution_reason: LocalExecutionReason::of(transaction_type),
+                transaction: HeldTransaction {
+                    nonce: 0,
+                    tx_summary,
+                },
+            },
         );
     }
 
-    /// Admits a GUARDIAN execution of a proposal this client holds. A proposal it does not hold
-    /// is refused: the client cannot tell whether GUARDIAN may execute it.
-    pub(crate) fn admit(&self, account_id: AccountId, proposal_id: &str) -> Result<()> {
-        match self.reasons.get(&Self::key(account_id, proposal_id)) {
-            Some(Some(reason)) => Err(MultisigError::LocalExecutionRequired {
+    /// The transaction of a proposal this client holds.
+    pub(crate) fn transaction(
+        &self,
+        account_id: AccountId,
+        proposal_id: &str,
+    ) -> Option<HeldTransaction> {
+        self.held
+            .get(&Self::key(account_id, proposal_id))
+            .map(|held| held.transaction.clone())
+    }
+
+    /// Admits a GUARDIAN execution of a proposal this client holds and returns its transaction.
+    /// A proposal it does not hold is refused: the client cannot tell whether GUARDIAN may
+    /// execute it.
+    pub(crate) fn admit(
+        &self,
+        account_id: AccountId,
+        proposal_id: &str,
+    ) -> Result<HeldTransaction> {
+        match self.held.get(&Self::key(account_id, proposal_id)) {
+            Some(HeldProposal {
+                local_execution_reason: Some(reason),
+                ..
+            }) => Err(MultisigError::LocalExecutionRequired {
                 proposal_id: proposal_id.to_string(),
                 reason: *reason,
             }),
-            Some(None) => Ok(()),
+            Some(held) => Ok(held.transaction.clone()),
             None => Err(MultisigError::ProposalNotHeldLocally {
                 proposal_id: proposal_id.to_string(),
             }),

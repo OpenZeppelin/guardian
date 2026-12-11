@@ -495,6 +495,16 @@ if execution.state == ExecutionState::Failed {
 }
 ```
 
+Before the request, `request_guardian_execution` records the proposal's transaction as pending in
+the Miden client's store (`Client::insert_pending_transaction`, miden-client 0.19.1 or later), so
+the account and its notes, private output notes included, already show it and a sync commits it
+once it lands. It is rolled back (`Client::discard_pending_transaction`) when Guardian refuses
+the request, and when `wait_for_guardian_execution` returns an execution that failed before it
+took a delta nonce; the client finds it in the store by the proposal's notes and approval
+expiration, so this works after a restart too. One that failed later stays pending until a sync
+commits it or it expires. Nothing is recorded when the store does not hold the account at the
+proposal's base state.
+
 `execution_status(&proposal_id)` reads the latest execution once and `current_execution()` the
 account's in-flight one. `wait_for_guardian_execution` only reads: it polls until the execution
 is `committed` or `failed`, backing off from 1 s to 10 s, retries reads that fail with a

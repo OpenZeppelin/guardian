@@ -588,9 +588,21 @@ if (execution.state === 'failed') {
 await multisig.syncState();
 ```
 
-Guardian commits the transaction and pushes its delta, so the local account is behind until the
-client syncs: sync once the execution is `committed`, as the snippets do, before reading the
-account or proposing again.
+Before it asks Guardian to execute, the client records the proposal's signed summary as a
+pending transaction in its Miden store (`insert_pending_transaction` in miden-client 0.19.1,
+`transactions.insertPending` in the web SDK). The store's account and notes, private output
+notes included, then already show the transaction, and a sync commits it once Guardian's
+transaction is in a block, as for one the client submitted itself. Only a guarded multisig
+account's summary can be recorded this way, and only when the store holds the account at the
+state the proposal was built on; otherwise nothing is recorded and the client catches up on its
+next sync. Sync once the execution is `committed`, as the snippets do, before proposing again.
+
+The pending transaction is rolled back when Guardian refuses the request, and when
+`wait_for_guardian_execution` / `waitForGuardianExecution` returns an execution that `failed`
+before it took a delta nonce. One that failed later may still land, so it stays pending until a
+sync commits it or it expires at its approval expiration block. The client finds the transaction
+to roll back in the store, by the proposal's notes and approval expiration, so a restarted client
+that holds the proposal rolls it back too.
 
 Guardian executes a proposal only once its stored copy carries a threshold of approvals, so
 approvals collected off channel are relayed to it before the request, as local execution relays

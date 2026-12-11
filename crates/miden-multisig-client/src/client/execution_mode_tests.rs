@@ -1256,3 +1256,70 @@ async fn a_check_sends_the_payload_a_push_sends_without_the_signature() {
     assert_eq!(signatures.as_array().unwrap().len(), 1);
     assert_eq!(checked, pushed);
 }
+
+/// A Guardian-executable proposal's signed summary is recorded as a pending transaction that
+/// moves the store's account to the proposal's nonce, and a client that only holds the proposal
+/// finds it again in the store and rolls the account back.
+#[tokio::test]
+async fn a_pending_guardian_execution_is_recorded_and_rolled_back_from_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let proposed = propose_as(
+        dir.path(),
+        ProposalExecutionMode::GuardianExecutable,
+        TransactionType::UpdateProcedureThreshold {
+            procedure: ProcedureName::ReceiveAsset,
+            new_threshold: 1,
+        },
+    )
+    .await;
+    let mut client = proposed.client;
+    let account_id = client.require_account().unwrap().id();
+    let before = stored_account(&client, account_id).await;
+    let transaction = crate::local_execution::HeldTransaction {
+        nonce: before.nonce().as_canonical_u64() + 1,
+        tx_summary: proposed.summary,
+    };
+
+    assert!(client.record_pending_execution(&transaction).await.unwrap());
+    assert_eq!(
+        stored_account(&client, account_id)
+            .await
+            .nonce()
+            .as_canonical_u64(),
+        transaction.nonce
+    );
+    assert!(
+        !client.record_pending_execution(&transaction).await.unwrap(),
+        "an account that reflects the proposal is not recorded again"
+    );
+
+    assert!(
+        client
+            .discard_pending_execution(&transaction)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        stored_account(&client, account_id).await.to_commitment(),
+        before.to_commitment()
+    );
+    assert!(
+        !client
+            .discard_pending_execution(&transaction)
+            .await
+            .unwrap(),
+        "a rolled back transaction is no longer pending"
+    );
+}
+
+async fn stored_account(
+    client: &MultisigClient,
+    account_id: miden_protocol::account::AccountId,
+) -> miden_protocol::account::Account {
+    client
+        .miden_client
+        .get_account(account_id)
+        .await
+        .unwrap()
+        .expect("the store holds the account")
+}
