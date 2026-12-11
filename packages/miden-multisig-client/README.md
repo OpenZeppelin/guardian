@@ -838,7 +838,7 @@ if (execution.state === 'failed') {
 ```
 
 Before the request, `requestGuardianExecution` records the proposal's transaction as pending in
-the Miden client's store (`transactions.insertPending`, `@miden-sdk/miden-sdk` 0.19.2 or later),
+the Miden client's store (`transactions.insertPending` in `@miden-sdk/miden-sdk`),
 so the account and its notes, private output notes included, already show it and a sync commits
 it once it lands. It is rolled back (`transactions.discardPending`) when Guardian refuses the
 request, and when `waitForGuardianExecution` returns an execution that failed before it took a

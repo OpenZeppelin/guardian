@@ -589,7 +589,7 @@ await multisig.syncState();
 ```
 
 Before it asks Guardian to execute, the client records the proposal's signed summary as a
-pending transaction in its Miden store (`insert_pending_transaction` in miden-client 0.19.2,
+pending transaction in its Miden store (`insert_pending_transaction` in miden-client 0.19.1,
 `transactions.insertPending` in the web SDK). The store's account and notes, private output
 notes included, then already show the transaction, and a sync commits it once Guardian's
 transaction is in a block, as for one the client submitted itself. Only a guarded multisig

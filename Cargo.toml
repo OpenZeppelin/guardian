@@ -95,6 +95,6 @@ miden-tx = "=0.19.0"
 miden-tx-batch = "=0.19.0"
 miden-node-proto-build = { version = "=0.18.4", default-features = false }
 miden-testing = "=0.19.0"
-miden-client = "=0.19.2"
-miden-client-sqlite-store = "=0.19.2"
+miden-client = "=0.19.1"
+miden-client-sqlite-store = "=0.19.1"
 miden-processor = "=0.36.3"

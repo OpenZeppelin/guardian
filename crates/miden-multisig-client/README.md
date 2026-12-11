@@ -496,7 +496,7 @@ if execution.state == ExecutionState::Failed {
 ```
 
 Before the request, `request_guardian_execution` records the proposal's transaction as pending in
-the Miden client's store (`Client::insert_pending_transaction`, miden-client 0.19.2 or later), so
+the Miden client's store (`Client::insert_pending_transaction`, miden-client 0.19.1 or later), so
 the account and its notes, private output notes included, already show it and a sync commits it
 once it lands. It is rolled back (`Client::discard_pending_transaction`) when Guardian refuses
 the request, and when `wait_for_guardian_execution` returns an execution that failed before it
