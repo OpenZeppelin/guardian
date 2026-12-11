@@ -276,7 +276,17 @@ impl MultisigClient {
         proposal_id: &str,
     ) -> Result<ProposalExecution> {
         let account_id = self.require_account()?.id();
-        self.known_proposals.admit(account_id, proposal_id)?;
+        let transaction = self.known_proposals.admit(account_id, proposal_id)?;
+        let recorded = self.record_pending_execution(&transaction).await?;
+        let requested = self.execute_on_guardian(proposal_id).await;
+        if recorded && requested.is_err() {
+            self.discard_pending_execution(&transaction).await?;
+        }
+        requested
+    }
+
+    async fn execute_on_guardian(&mut self, proposal_id: &str) -> Result<ProposalExecution> {
+        let account_id = self.require_account()?.id();
         let mut guardian = self.create_authenticated_guardian_client().await?;
         guardian
             .execute_delta_proposal(&account_id, proposal_id)
@@ -360,7 +370,12 @@ impl MultisigClient {
             account_id,
             proposal_id,
         };
-        wait.run(&runtime, &mut source).await
+        let execution = wait.run(&runtime, &mut source).await?;
+        if let Some(transaction) = self.known_proposals.transaction(account_id, proposal_id) {
+            self.settle_pending_execution(&transaction, &execution)
+                .await?;
+        }
+        Ok(execution)
     }
 }
 
