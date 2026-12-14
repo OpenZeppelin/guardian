@@ -773,6 +773,152 @@ mod executor {
         proposal_on_chain(true, 1_000, 50).await
     }
 
+    /// The fee a network account's policy charges for a P2ID note sent to it.
+    const SPONSORED_FEE: u64 = 500;
+
+    /// A public network account that prices P2ID notes sent to it at [`SPONSORED_FEE`].
+    fn fee_charging_network_account() -> Account {
+        use miden_protocol::account::AccountBuilder;
+        use miden_standards::account::auth::AuthNetworkAccount;
+        use miden_standards::account::fees::{BasicConstantFeePolicy, FeePolicyManager};
+        use miden_standards::note::{FeeSponsorshipNote, P2idNote};
+
+        let policy = BasicConstantFeePolicy::new().with_fee(
+            P2idNote::script_root(),
+            miden_protocol::asset::AssetAmount::new(SPONSORED_FEE).unwrap(),
+        );
+        let fee_policy_manager = FeePolicyManager::builder()
+            .active_fee_policy(policy.into())
+            .fee_faucet_id(
+                miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET
+                    .try_into()
+                    .unwrap(),
+            )
+            .build();
+        let auth = AuthNetworkAccount::new(
+            BTreeSet::from([P2idNote::script_root(), FeeSponsorshipNote::script_root()]),
+            fee_policy_manager,
+        )
+        .unwrap();
+        AccountBuilder::new([2; 32])
+            .account_type(AccountType::Public)
+            .with_components(auth)
+            .build_existing()
+            .unwrap()
+    }
+
+    /// A proposal on a fee-charging chain whose transaction sends a P2ID note to a network
+    /// account, so paying the fee also funds a sponsorship note for that network note.
+    async fn sponsoring_proposal() -> Proposal {
+        use miden_protocol::asset::FungibleAsset;
+        use miden_protocol::note::{NoteType, PartialNote};
+        use miden_protocol::transaction::RawOutputNote;
+        use miden_standards::note::{NetworkAccountTarget, NoteExecutionHint, P2idNote};
+        use miden_standards::tx_script::SendNotesTransactionScript;
+
+        let cosigners: Vec<SecretKey> = (0..2).map(|_| SecretKey::new()).collect();
+        let commitments: Vec<Word> = cosigners
+            .iter()
+            .map(|key| key.public_key().to_commitment())
+            .collect();
+        let guardian = SecretKey::new();
+        let config =
+            MultisigGuardianConfig::new(2, commitments, guardian.public_key().to_commitment())
+                .with_account_type(AccountType::Public)
+                .with_signature_scheme(SignatureScheme::Falcon);
+        let (id, _vault, storage, code, nonce, _seed) = MultisigGuardianBuilder::new(config)
+            .build_existing()
+            .unwrap()
+            .into_parts();
+        let fee_faucet = miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET
+            .try_into()
+            .unwrap();
+        let payload = FungibleAsset::mock(50);
+        let vault = miden_protocol::asset::AssetVault::new(&[
+            FungibleAsset::new(fee_faucet, 1_000_000).unwrap().into(),
+            payload,
+        ])
+        .unwrap();
+        let account = Account::new_unchecked(id, vault, storage, code, nonce, None);
+
+        let target = fee_charging_network_account();
+        let network_note: Note = P2idNote::builder()
+            .sender(account.id())
+            .target(target.id())
+            .asset(payload)
+            .note_type(NoteType::Public)
+            .attachment(NetworkAccountTarget::new(target.id(), NoteExecutionHint::Always).unwrap())
+            .serial_number(Word::from([Felt::new_unchecked(3); 4]))
+            .build()
+            .unwrap()
+            .into();
+        let send = SendNotesTransactionScript::new(
+            &account.code().interface(account.id()),
+            &[PartialNote::from(network_note.clone())],
+        )
+        .unwrap();
+        let script = send.tx_script().clone();
+
+        let bound = BlockNumber::from(BOUND);
+        let auth_args = MultisigAuthArgs::new(bound, Word::from([Felt::new_unchecked(9); 4]))
+            .with_approval_expiration_delta(NonZeroU32::new(1_000).unwrap())
+            .unwrap()
+            .with_conversion_info(
+                miden_standards::account::auth::FeeConversionInfo::one_to_one(fee_faucet),
+            )
+            .with_max_fee(miden_protocol::asset::AssetAmount::new(100_000).unwrap());
+        let commitment = auth_args.to_commitment();
+
+        let mut chain = MockChainBuilder::with_accounts([account.clone(), target.clone()])
+            .unwrap()
+            .verification_base_fee(50)
+            .build()
+            .unwrap();
+        chain.prove_until_block(bound).unwrap();
+        let foreign_target = chain.get_foreign_account_inputs(target.clone()).unwrap();
+        let summary = match chain
+            .build_transaction(account.id())
+            .authenticator(None)
+            .foreign_accounts(vec![foreign_target])
+            .tx_script(script.clone())
+            .tx_script_args(send.tx_script_args())
+            .expected_output_note(RawOutputNote::Full(network_note.clone()))
+            .add_advice_map_entry(commitment, auth_args.to_elements())
+            .auth_args(commitment)
+            .build()
+            .unwrap()
+            .execute()
+            .await
+            .unwrap_err()
+        {
+            TransactionExecutorError::Unauthorized(summary) => *summary,
+            error => panic!("expected the unsigned abort: {error:?}"),
+        };
+
+        let request = TransactionRequestBuilder::new()
+            .custom_script(script.clone())
+            .script_arg(send.tx_script_args())
+            .expected_output_recipients(vec![network_note.recipient().clone()])
+            .block_numbers([bound])
+            .auth_args(&auth_args)
+            .build()
+            .unwrap();
+        let rpc = Arc::new(MockRpcApi::new(chain));
+        rpc.advance_blocks(60);
+        Proposal {
+            account,
+            cosigners,
+            guardian,
+            request_bytes: miden_client_proto::encode(&request),
+            summary,
+            rpc,
+            script,
+            auth_commitment: commitment,
+            auth_elements: auth_args.to_elements(),
+            auth_args,
+        }
+    }
+
     async fn proposal_on_chain(
         declare_bound_block: bool,
         approval_blocks: u32,
@@ -1403,6 +1549,55 @@ mod executor {
         let mut attempt = executor.prepare(proposal.input(&[0, 1])).await.unwrap();
         attempt.execute(None).await.unwrap();
         attempt.prove().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_sponsoring_execution_settles_the_fee_and_the_sponsorship() {
+        let proposal = sponsoring_proposal().await;
+        assert_eq!(proposal.summary.output_notes().num_notes(), 1);
+        let executor = MidenExecutor::new(
+            proposal.rpc.clone(),
+            Arc::new(LocalTransactionProver::default()),
+        );
+        let mut input = proposal.input(&[0, 1]);
+        input.proposal_payload["metadata"]["proposal_type"] = serde_json::json!("p2id");
+        let mut attempt = executor.prepare(input).await.unwrap();
+        assert!(attempt.requires_guardian_ack());
+        let guardian_key = proposal.guardian.public_key();
+        let ack = crate::services::execute_proposal::GuardianAck {
+            scheme: SignatureScheme::Falcon,
+            signature_hex: format!(
+                "0x{}",
+                hex::encode(
+                    proposal
+                        .guardian
+                        .sign(proposal.summary.to_commitment())
+                        .to_bytes()
+                )
+            ),
+            public_key_hex: String::new(),
+            commitment_hex: guardian_key.to_commitment().to_hex(),
+        };
+        let executed = attempt.execute(Some(ack)).await.unwrap();
+
+        let payload = executed
+            .settled_payload
+            .expect("the fee and sponsorship paid after the summary are recorded");
+        let paid = crate::network::miden::paid_fee::paid_fee(&payload)
+            .unwrap()
+            .expect("a paid fee");
+        assert!(paid.amount().as_u64() > SPONSORED_FEE);
+        let settled = crate::network::miden::MidenNetworkClient::applied_account(
+            Ok(proposal.account.clone()),
+            &proposal.summary,
+            &payload,
+        )
+        .unwrap();
+        assert_eq!(
+            settled.to_commitment().to_hex(),
+            executed.final_account_commitment,
+            "the recorded payment settles the summary into the executed state"
+        );
     }
 
     #[tokio::test(start_paused = true)]

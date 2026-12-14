@@ -28,7 +28,7 @@ use miden_protocol::transaction::{
 };
 use miden_protocol::{Felt, Word};
 use miden_standards::account::auth::Eip712TransactionSummary;
-use miden_standards::note::TxFeeNote;
+use miden_standards::note::{FeeSponsorshipNote, TxFeeNote};
 use miden_tx::auth::UnreachableAuth;
 use miden_tx::{TransactionExecutor, TransactionExecutorError};
 use serde::Deserialize;
@@ -695,7 +695,7 @@ impl MidenAttempt {
         &self,
         executed: &ExecutedTransaction,
     ) -> Result<Option<serde_json::Value>, ExecutionFailure> {
-        let Some(fee) = paid_fee(executed)? else {
+        let Some(fee) = paid_fee(executed, &self.summary)? else {
             return Ok(None);
         };
         let max_fee =
@@ -803,7 +803,7 @@ impl ExecutionAttempt for MidenAttempt {
             })?;
 
         if executed.input_notes().commitment() != self.summary.input_notes().commitment()
-            || signed_output_notes_commitment(&executed)
+            || signed_output_notes_commitment(&executed, &self.summary)
                 != Some(self.summary.output_notes().commitment())
         {
             return Err(ExecutionFailure::new(
@@ -1034,46 +1034,70 @@ pub(super) async fn send_batch(
     }
 }
 
-/// The commitment of the executed output notes the cosigners signed. The kernel creates the fee
-/// note after the auth procedure builds the signed summary, so the summary never holds it.
-fn signed_output_notes_commitment(executed: &ExecutedTransaction) -> Option<Word> {
-    let notes = executed
-        .output_notes()
-        .iter()
-        .filter(|note| !is_fee_note(note))
-        .cloned()
-        .collect();
-    RawOutputNotes::new(notes)
+/// The executed output notes the cosigners signed, then the notes the auth procedure created
+/// after it built the signed summary, or `None` when fewer notes were executed than signed.
+fn split_at_summary<'a>(
+    executed: &'a ExecutedTransaction,
+    summary: &TransactionSummary,
+) -> Option<(Vec<RawOutputNote>, Vec<&'a RawOutputNote>)> {
+    let signed = summary.output_notes().num_notes();
+    let notes: Vec<&RawOutputNote> = executed.output_notes().iter().collect();
+    (notes.len() >= signed).then(|| {
+        let (signed, paid) = notes.split_at(signed);
+        (
+            signed.iter().map(|note| (*note).clone()).collect(),
+            paid.to_vec(),
+        )
+    })
+}
+
+/// The commitment of the executed output notes the cosigners signed. The auth procedure funds
+/// the fee note and the network-note sponsorships after it builds the signed summary, so the
+/// summary never holds them.
+fn signed_output_notes_commitment(
+    executed: &ExecutedTransaction,
+    summary: &TransactionSummary,
+) -> Option<Word> {
+    let (signed, _) = split_at_summary(executed, summary)?;
+    RawOutputNotes::new(signed)
         .ok()
         .map(|notes| notes.commitment())
 }
 
-fn is_fee_note(note: &RawOutputNote) -> bool {
-    note.recipient()
-        .is_some_and(|recipient| recipient.script().root() == TxFeeNote::script_root())
+fn is_payment_note(note: &RawOutputNote) -> bool {
+    note.recipient().is_some_and(|recipient| {
+        let root = recipient.script().root();
+        root == TxFeeNote::script_root() || root == FeeSponsorshipNote::script_root()
+    })
 }
 
-/// The asset of the kernel fee note, which the auth procedure withdrew from the vault after the
-/// signers signed the summary.
-fn paid_fee(executed: &ExecutedTransaction) -> Result<Option<FungibleAsset>, ExecutionFailure> {
-    let mut fee_notes = executed
-        .output_notes()
-        .iter()
-        .filter(|note| is_fee_note(note));
-    let Some(fee_note) = fee_notes.next() else {
-        return Ok(None);
-    };
-    let mut assets = fee_note.assets().iter();
-    match (fee_notes.next(), assets.next(), assets.next()) {
-        (None, Some(asset), None) => asset.as_fungible().map(Some),
-        _ => None,
-    }
-    .ok_or_else(|| {
+/// The total the auth procedure withdrew from the vault after the signers signed the summary:
+/// the fee note plus the sponsorship notes of the network output notes, each carrying a single
+/// asset of the same fungible fee asset.
+fn paid_fee(
+    executed: &ExecutedTransaction,
+    summary: &TransactionSummary,
+) -> Result<Option<FungibleAsset>, ExecutionFailure> {
+    let malformed = || {
         ExecutionFailure::new(
             ExecutionFailureCode::BindingMismatch,
-            "the transaction's fee is not one fee note with a single fungible asset",
+            "the notes created after the signed summary are not fee and sponsorship notes each \
+             carrying one asset of the fee asset",
         )
-    })
+    };
+    let (_, paid) = split_at_summary(executed, summary).ok_or_else(malformed)?;
+    paid.into_iter()
+        .try_fold(None, |total: Option<FungibleAsset>, note| {
+            let mut assets = note.assets().iter();
+            let asset = match (is_payment_note(note), assets.next(), assets.next()) {
+                (true, Some(asset), None) => asset.as_fungible().ok_or_else(malformed)?,
+                _ => return Err(malformed()),
+            };
+            match total {
+                None => Ok(Some(asset)),
+                Some(total) => total.add(asset).map(Some).map_err(|_| malformed()),
+            }
+        })
 }
 
 /// The chain's time per block, measured over the blocks since the attempt's reference block, or
