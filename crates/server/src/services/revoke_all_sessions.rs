@@ -19,7 +19,7 @@ pub struct RevokeAllSessionsParams {
     /// that signs the request.
     pub signer_commitment: String,
     /// `x-signature` signs `SessionRevokeAllMessage(signer_commitment,
-    /// x-timestamp)`: its RPO digest (raw) or its EIP-712 typed data
+    /// x-timestamp)`: its Eidos digest (raw) or its EIP-712 typed data
     /// (`x-auth-format: eip712`).
     pub credentials: Credentials,
 }

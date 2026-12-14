@@ -8,7 +8,7 @@
 
 use guardian_shared::hex::{FromHex, IntoHex};
 use miden_protocol::Word;
-use miden_protocol::crypto::dsa::falcon512_poseidon2::SecretKey;
+use miden_protocol::crypto::dsa::falcon512_eidos::SecretKey;
 use miden_protocol::utils::serde::{Deserializable, Serializable};
 
 type Error = Box<dyn std::error::Error>;

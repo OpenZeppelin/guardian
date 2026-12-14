@@ -81,10 +81,11 @@ impl MultisigClient {
             None,
         )?;
 
-        let tx_summary = crate::transaction::execute_for_summary_at_tip(
+        let (_, tx_summary) = crate::transaction::summary_with_max_fee(
             &mut self.miden_client,
             account_id,
             tx_request,
+            &auth_args,
         )
         .await?;
 

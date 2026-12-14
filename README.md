@@ -8,12 +8,16 @@
 
 Warning: This is a work in progress.
 
-> **Miden version baseline**: the Rust workspace and the TypeScript multisig
-> SDK both track **Miden v0.19** with exact pins (`miden-client`,
-> `miden-protocol`, `miden-standards` and `@miden-sdk/miden-sdk` 0.19.0). Run
-> against a node on 0.18. Accounts, local stores, and networks from v0.16 do
-> not interoperate; see [Troubleshooting](docs/TROUBLESHOOTING.md) and
-> [Miden compatibility](docs/MIDEN_COMPATIBILITY.md).
+> **Miden version baseline**: the Rust workspace tracks the unreleased Miden
+> `next` line through git pins (`miden-protocol`, `miden-standards` and
+> `miden-tx` at protocol `0a5cbc4`, `miden-client` at rust-sdk `ca8f4d7`, node
+> protos at `629ddf2`). The TypeScript multisig SDK stays on `@miden-sdk/miden-sdk`
+> 0.19.0 until a web SDK on that line ships, and does not interoperate with a
+> server built from this workspace: the `next` line changes request auth
+> hashing, Falcon keys, account encoding and procedure roots. Accounts and
+> GUARDIAN stored data from earlier lines do not carry over; see
+> [Troubleshooting](docs/TROUBLESHOOTING.md) and
+> [Miden compatibility](docs/MIDEN_COMPATIBILITY.md#rust-on-the-miden-next-line-unreleased).
 
 ### Documentation
 

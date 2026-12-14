@@ -486,6 +486,13 @@ impl rpc::node_service_server::NodeService for ScriptedNode {
         Err(tonic::Status::unimplemented("scripted node"))
     }
 
+    async fn get_transaction_logs(
+        &self,
+        _: tonic::Request<rpc::GetTransactionLogsRequest>,
+    ) -> std::result::Result<tonic::Response<rpc::GetTransactionLogsResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented("scripted node"))
+    }
+
     async fn submit_proven_tx(
         &self,
         _: tonic::Request<rpc::SubmitProvenTxRequest>,
@@ -567,13 +574,6 @@ impl rpc::node_service_server::NodeService for ScriptedNode {
         &self,
         _: tonic::Request<rpc::SyncChainMmrRequest>,
     ) -> std::result::Result<tonic::Response<rpc::SyncChainMmrResponse>, tonic::Status> {
-        Err(tonic::Status::unimplemented("scripted node"))
-    }
-
-    async fn sync_chain_mmr_v2(
-        &self,
-        _: tonic::Request<rpc::SyncChainMmrV2Request>,
-    ) -> std::result::Result<tonic::Response<rpc::SyncChainMmrV2Response>, tonic::Status> {
         Err(tonic::Status::unimplemented("scripted node"))
     }
 

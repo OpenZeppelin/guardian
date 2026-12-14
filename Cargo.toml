@@ -83,18 +83,19 @@ chrono = "0.4"
 # parameter inference for axum `Query`/`Path` extractors.
 utoipa = { version = "5", features = ["axum_extras"] }
 
-# Miden pins: exact only. The Rust workspace and @miden-sdk/miden-sdk are both
-# on the 0.19 line, pinned to the versions the web SDK's WASM embeds. A pin on
-# either side that changes account code, procedure roots or multisig auth args
-# makes the two clients compute different transaction summary commitments and
-# auth procedure roots; the determinism vectors and the browser parity gate
-# check them.
-miden-protocol = "=0.19.0"
-miden-standards = "=0.19.0"
-miden-tx = "=0.19.0"
-miden-tx-batch = "=0.19.0"
-miden-node-proto-build = { version = "=0.18.4", default-features = false }
-miden-testing = "=0.19.0"
-miden-client = "=0.19.0"
-miden-client-sqlite-store = "=0.19.0"
-miden-processor = "=0.36.3"
+# Miden pins: exact only. The Rust workspace is on the unreleased Miden `next`
+# line through git pins; @miden-sdk/miden-sdk has no build on that line yet, so
+# the TypeScript SDK does not interoperate with it (docs/MIDEN_COMPATIBILITY.md).
+# A pin that changes account code, procedure roots or multisig auth args makes
+# the two clients compute different transaction summary commitments and auth
+# procedure roots; the determinism vectors and the browser parity gate check them.
+miden-protocol = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+miden-standards = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+miden-tx = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+miden-tx-batch = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+miden-node-proto-build = { git = "https://github.com/0xMiden/node", rev = "629ddf23acd8b21ca48911d0ad7293b31b03f95d", default-features = false }
+miden-testing = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
+miden-client = { git = "https://github.com/0xMiden/rust-sdk", rev = "ca8f4d7a205edc4aae604b0a061b707c25115670" }
+miden-client-sqlite-store = { git = "https://github.com/0xMiden/rust-sdk", rev = "ca8f4d7a205edc4aae604b0a061b707c25115670" }
+miden-client-proto = { git = "https://github.com/0xMiden/rust-sdk", rev = "ca8f4d7a205edc4aae604b0a061b707c25115670" }
+miden-processor = "=1.0.0-rc.1"
