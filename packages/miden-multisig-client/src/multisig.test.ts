@@ -11430,6 +11430,7 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
 
     it('records one request at a time, so a concurrent request reads the account the first one left', async () => {
       const { multisig } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
       const events: string[] = [];
       vi.spyOn(multisig as any, 'readStoreAccount').mockImplementation(async () => {
         events.push('read');
@@ -11458,6 +11459,32 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       await Promise.all([first, second]);
 
       expect(events).toEqual(['read', 'recorded', 'read', 'skipped']);
+    });
+
+    it('reloads the account and signer config after recording the pending transaction', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      const record = vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue('0xrecorded');
+      const refresh = vi.spyOn(multisig as any, 'refreshConfigFromStore').mockResolvedValue(undefined);
+
+      await expect(multisig.requestGuardianExecution(proposalId)).resolves.toBe(accepted);
+
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(record.mock.invocationCallOrder[0]).toBeLessThan(refresh.mock.invocationCallOrder[0]);
+      expect(refresh.mock.invocationCallOrder[0]).toBeLessThan(execute.mock.invocationCallOrder[0]);
+    });
+
+    it('reloads the account and signer config after discarding, even when the discard throws', async () => {
+      const { multisig } = holding(publicP2id);
+      const refresh = vi.spyOn(multisig as any, 'refreshConfigFromStore').mockResolvedValue(undefined);
+      vi.spyOn((multisig as any).pendingExecutions, 'discard')
+        .mockResolvedValueOnce(true)
+        .mockRejectedValueOnce(new Error('settings are unavailable'));
+
+      await expect(multisig.discardPendingExecution(proposalId)).resolves.toBe(true);
+      await expect(multisig.discardPendingExecution(proposalId)).rejects.toThrow('settings are unavailable');
+
+      expect(refresh).toHaveBeenCalledTimes(2);
     });
 
     it('asks GUARDIAN to execute without a pending transaction when recording it fails', async () => {

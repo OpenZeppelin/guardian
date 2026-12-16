@@ -1755,9 +1755,16 @@ export class Multisig {
   }
 
   private async rollBackPendingExecution(proposalId: string): Promise<void> {
-    await this.pendingExecutions
-      .discard(proposalId)
-      .catch((rollback) => console.warn(`Rolling back the pending transaction of ${proposalId} failed`, rollback));
+    await this.discardPendingExecution(proposalId).catch((rollback) =>
+      console.warn(`Rolling back the pending transaction of ${proposalId} failed`, rollback),
+    );
+  }
+
+  /** Re-reads the account and signer config after a pending transaction changed the store. */
+  private async refreshConfigAfterPendingChange(): Promise<void> {
+    await this.refreshConfigFromStore().catch((error) =>
+      console.warn('Reloading the account after a pending transaction change failed', error),
+    );
   }
 
   /**
@@ -1775,9 +1782,14 @@ export class Multisig {
   ): Promise<string | null> {
     const recording = this.recordingQueue.then(async () => {
       const account = await this.readStoreAccount();
-      return account === null
-        ? null
-        : await this.pendingExecutions.record(proposalId, proposal, account, readPinnedBase);
+      if (account === null) {
+        return null;
+      }
+      const recorded = await this.pendingExecutions.record(proposalId, proposal, account, readPinnedBase);
+      if (recorded !== null) {
+        await this.refreshConfigAfterPendingChange();
+      }
+      return recorded;
     });
     this.recordingQueue = recording.catch(() => undefined);
     try {
@@ -1809,7 +1821,11 @@ export class Multisig {
    * does, for an app that polls {@link executionStatus} itself. A failure to roll back is thrown.
    */
   async discardPendingExecution(proposalId: string): Promise<boolean> {
-    return this.pendingExecutions.discard(proposalId);
+    try {
+      return await this.pendingExecutions.discard(proposalId);
+    } finally {
+      await this.refreshConfigAfterPendingChange();
+    }
   }
 
   /** The latest Guardian execution of a proposal. */
