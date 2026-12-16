@@ -41,13 +41,6 @@ and `miden-standards` 0.19.0 and VM 0.36.3. Accounts, server data and client sto
 over, and no data reset runs; see
 [Miden 0.19 on both SDKs](#miden-019-on-both-sdks-0210).
 
-The next release moves `miden-client` and `@miden-sdk/miden-sdk` to 0.19.1 (exact), for the
-pending-transaction calls the Guardian execution flow uses; `miden-protocol` and
-`miden-standards` stay at `=0.19.0`. `@miden-sdk/miden-sdk` 0.19.1 embeds `miden-client` 0.19.1,
-`miden-protocol` and `miden-standards` 0.19.0 and VM 0.36.3, so the pins still match. Until it is
-published, install `@openzeppelin/miden-multisig-client` 0.21.0 with `@miden-sdk/miden-sdk`
-0.19.0, as above.
-
 0.19.1 and 0.20.0 keep the 0.19.0 pins.
 
 0.18.2 and 0.18.3 keep the 0.18.1 pins.

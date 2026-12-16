@@ -496,7 +496,7 @@ if execution.state == ExecutionState::Failed {
 ```
 
 Before the request, `request_guardian_execution` records the proposal's transaction as pending in
-the Miden client's store (`Client::insert_pending_transaction`, miden-client 0.19.1 or later),
+the Miden client's store (`Client::insert_pending_transaction`),
 when the store holds the account at the proposal's base state. The account and its notes, private
 output notes included, then already show it, and a sync commits it once it lands. Its ID is kept
 in the store's settings under the proposal, and `pending_execution_transaction_id(&proposal_id)`
@@ -516,11 +516,8 @@ is `failed`; an app that polls `execution_status` itself calls
 land. It returns whether the store held a pending transaction and an error if the rollback fails,
 while a rollback the request or the wait makes is only logged.
 
-miden-client 0.19.1, which this release pins, discards a pending transaction as stale once a sync
-passes 20 blocks after it was recorded, so an execution Guardian has not landed by then leaves the
-store and the client catches up when it syncs after it lands. From miden-client 0.19.2 the pending
-transaction stays until it commits, is rolled back, or the proposal's approval window expires.
-`sync_from_guardian` rolls back a leftover one once Guardian's canonical state holds another
+The pending transaction stays until it commits, is rolled back, or the proposal's approval window
+expires. `sync_from_guardian` rolls back a leftover one once Guardian's canonical state holds another
 commitment at its nonce.
 
 `execution_status(&proposal_id)` reads the latest execution once and `current_execution()` the

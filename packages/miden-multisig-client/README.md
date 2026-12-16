@@ -857,11 +857,8 @@ execution is `failed`; an app that polls `executionStatus` itself calls
 It returns whether the store held a pending transaction and throws if the rollback fails, while a
 rollback the request or the wait makes is only logged.
 
-`@miden-sdk/miden-sdk` 0.19.1, which this release pins, discards a pending transaction as stale once
-a sync passes 20 blocks after it was recorded, so an execution Guardian has not landed by then
-leaves the store and the client catches up when it syncs after it lands. From 0.19.2 the pending
-transaction stays until it commits, is rolled back, or the proposal's approval window expires.
-`syncState` rolls back a leftover one once Guardian's canonical state holds another commitment at
+The pending transaction stays until it commits, is rolled back, or the proposal's approval window
+expires. `syncState` rolls back a leftover one once Guardian's canonical state holds another commitment at
 its nonce.
 
 `executionStatus(proposalId)` reads the latest execution once and `currentExecution()` the

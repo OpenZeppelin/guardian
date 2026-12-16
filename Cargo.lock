@@ -4976,9 +4976,9 @@ dependencies = [
 
 [[package]]
 name = "miden-client"
-version = "0.19.1"
+version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aecf04b35f1358551bfc29c9df5d19748c11a5a4abb6f9ecd669be18fe69e42f"
+checksum = "4f5a642f50a2c306cb98c34ac3af81b721a09a2d305de615c1d2b7425f843dfe"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5033,9 +5033,9 @@ dependencies = [
 
 [[package]]
 name = "miden-client-sqlite-store"
-version = "0.19.1"
+version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed0fb4b3c1fed84c3404655013fb99f3db4d9048aa7fee67aafaec8c8795e13e"
+checksum = "abbc40c51812dc6e161521fd6f18dda5f65ee2f8fd3dd5ae9f10cc72df3c143c"
 dependencies = [
  "anyhow",
  "async-trait",
