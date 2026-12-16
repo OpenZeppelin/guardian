@@ -11428,7 +11428,7 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       await expect(readPinnedBase()).resolves.toBe(base);
     });
 
-    it('records one request at a time, so a concurrent request reads the account the first one left', async () => {
+    it('records one at a time, so a concurrent recording reads the account the one before left', async () => {
       const { multisig } = holding(publicP2id);
       vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
       const events: string[] = [];
@@ -11451,14 +11451,33 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
           return null;
         });
 
-      const first = multisig.requestGuardianExecution(proposalId);
-      const second = multisig.requestGuardianExecution(proposalId);
+      const pinned = async () => '0x' + 'b'.repeat(64);
+      const first = (multisig as any).recordPendingExecution(proposalId, publicP2id, pinned);
+      const second = (multisig as any).recordPendingExecution('0x' + 'c'.repeat(64), publicP2id, pinned);
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(events).toEqual(['read']);
       release();
       await Promise.all([first, second]);
 
       expect(events).toEqual(['read', 'recorded', 'read', 'skipped']);
+    });
+
+    it('shares one request among concurrent requests for the same proposal', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue('0xrecorded');
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+
+      const [first, second] = await Promise.all([
+        multisig.requestGuardianExecution(proposalId),
+        multisig.requestGuardianExecution(proposalId.toUpperCase().replace('0X', '0x')),
+      ]);
+
+      expect(first).toBe(accepted);
+      expect(second).toBe(accepted);
+      expect(execute).toHaveBeenCalledTimes(1);
+      await expect(multisig.requestGuardianExecution(proposalId)).resolves.toBe(accepted);
+      expect(execute).toHaveBeenCalledTimes(2);
     });
 
     it('reloads the account and signer config after recording the pending transaction', async () => {

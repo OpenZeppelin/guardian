@@ -554,6 +554,7 @@ export class Multisig {
   private readonly proverWorkflow: ProverWorkflow;
   private readonly pendingExecutions: PendingGuardianExecutions;
   private pendingChanges: Promise<unknown> = Promise.resolve();
+  private readonly executionRequests = new Map<string, Promise<ProposalExecution>>();
   private readonly rpcConfig: ResolvedRpcConfig;
   private readonly _accountId: string;
   private readonly midenRpcEndpoint: string;
@@ -1674,8 +1675,22 @@ export class Multisig {
    * Approvals collected off channel (an imported, offline-signed proposal) exist only in this
    * client, so the held proposal's verified approvals are relayed to GUARDIAN first, as
    * {@link executeProposal} relays them before its acknowledgement.
+   *
+   * A request for a proposal whose request is still under way shares that request's outcome, so
+   * one request's refusal never rolls back a transaction another request may be executing.
    */
   async requestGuardianExecution(proposalId: string): Promise<ProposalExecution> {
+    const key = proposalId.toLowerCase();
+    const underWay = this.executionRequests.get(key);
+    if (underWay !== undefined) {
+      return underWay;
+    }
+    const request = this.startGuardianExecution(proposalId).finally(() => this.executionRequests.delete(key));
+    this.executionRequests.set(key, request);
+    return request;
+  }
+
+  private async startGuardianExecution(proposalId: string): Promise<ProposalExecution> {
     const proposal = this.getLocalProposal(proposalId);
     if (proposal?.verification.status === 'unchecked') {
       await this.syncChain();
