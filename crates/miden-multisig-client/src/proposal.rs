@@ -426,6 +426,39 @@ pub struct ProposalMetadata {
 }
 
 impl ProposalMetadata {
+    /// The metadata fields that describe the transaction, as canonical JSON: the signers who have
+    /// signed and the summary, which the proposal's ID already binds, are left out, and hex is
+    /// lowercased. Two copies of a proposal's metadata describe the same transaction when their
+    /// fingerprints are equal.
+    pub(crate) fn fingerprint(&self) -> String {
+        let lower = |hex: &Option<String>| hex.as_deref().map(str::to_ascii_lowercase);
+        let lower_all = |hexes: &[String]| -> Vec<String> {
+            hexes.iter().map(|hex| hex.to_ascii_lowercase()).collect()
+        };
+        serde_json::json!({
+            "proposal_type": self.proposal_type,
+            "new_threshold": self.new_threshold,
+            "signer_commitments": lower_all(&self.signer_commitments_hex),
+            "signer_schemes": self.signer_scheme_names,
+            "salt": lower(&self.salt_hex),
+            "recipient": lower(&self.recipient_hex),
+            "faucet_id": lower(&self.faucet_id_hex),
+            "amount": self.amount,
+            "note_type": self.note_type,
+            "reclaim_height": self.reclaim_height,
+            "timelock_height": self.timelock_height,
+            "note_ids": lower_all(&self.note_ids_hex),
+            "consume_notes_metadata_version": self.consume_notes_metadata_version,
+            "consume_notes_notes": self.consume_notes_notes,
+            "new_guardian_pubkey": lower(&self.new_guardian_pubkey_hex),
+            "new_guardian_endpoint": self.new_guardian_endpoint,
+            "target_procedure": self.target_procedure,
+            "required_signatures": self.required_signatures,
+            "bound_block_num": self.bound_block_num,
+        })
+        .to_string()
+    }
+
     pub fn is_consume_notes_v1(&self) -> bool {
         matches!(self.consume_notes_metadata_version, None | Some(1))
     }

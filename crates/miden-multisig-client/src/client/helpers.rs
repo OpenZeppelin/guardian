@@ -333,11 +333,8 @@ impl MultisigClient {
         }
         let target_signers = proposal.target_signers(&account)?;
         if self
-            .pending_execution_transaction_id(&proposal.id)
+            .holds_verified_execution(&proposal.id, &proposal.metadata.fingerprint())
             .await
-            .ok()
-            .flatten()
-            .is_some()
         {
             return Ok(());
         }

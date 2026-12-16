@@ -4,10 +4,10 @@ import {
   type MidenClient,
   type TransactionRecord,
 } from '@miden-sdk/miden-sdk';
-import type { Proposal } from '../types/proposal.js';
+import type { Proposal, ProposalMetadata } from '../types/proposal.js';
 import { base64ToUint8Array, bytesToHex, hexToBytes, normalizeHexWord } from '../utils/encoding.js';
 
-type PendingProposal = Pick<Proposal, 'nonce' | 'txSummary'>;
+type PendingProposal = Pick<Proposal, 'nonce' | 'txSummary' | 'metadata'>;
 
 /**
  * The transactions of proposals that GUARDIAN executes, recorded as pending in this client's
@@ -60,12 +60,40 @@ export class PendingGuardianExecutions {
       }
       throw error;
     }
+    await this.keepVerifiedMetadata(proposalId, proposal.metadata);
     return transactionId;
+  }
+
+  /**
+   * Whether a pending transaction is recorded for `proposalId` and `metadata` is the metadata
+   * the proposal was verified with when it was recorded. While it is, the proposal counts as
+   * verified: the recorded transaction moved the account past the state it is rebuilt on.
+   */
+  async holdsVerified(proposalId: string, metadata: ProposalMetadata): Promise<boolean> {
+    const kept = await this.midenClient.settings.get<ArrayLike<number>>(this.metadataKeyOf(proposalId));
+    if (kept === null || new TextDecoder().decode(Uint8Array.from(kept)) !== metadataFingerprint(metadata)) {
+      return false;
+    }
+    return (await this.find(proposalId)) !== undefined;
+  }
+
+  /**
+   * Keeps the fingerprint of the metadata the recorded proposal was verified with. Without it the
+   * proposal is only verified again by rebuilding it, so a failure is logged.
+   */
+  private async keepVerifiedMetadata(proposalId: string, metadata: ProposalMetadata): Promise<void> {
+    await this.midenClient.settings
+      .set(this.metadataKeyOf(proposalId), new TextEncoder().encode(metadataFingerprint(metadata)))
+      .catch((error) => console.warn(`Keeping the verified metadata of ${proposalId} failed`, error));
+  }
+
+  private async forget(proposalId: string): Promise<void> {
+    await this.midenClient.settings.remove(this.metadataKeyOf(proposalId)).catch(() => undefined);
+    await this.midenClient.settings.remove(this.keyOf(proposalId));
   }
 
   /** The pending transaction recorded for `proposalId`, if the store still holds it. */
   async find(proposalId: string): Promise<TransactionRecord | undefined> {
-    const key = this.keyOf(proposalId);
     const transactionId = await this.keptTransactionId(proposalId);
     if (transactionId === null) {
       return undefined;
@@ -73,7 +101,7 @@ export class PendingGuardianExecutions {
     const pending = await this.midenClient.transactions.list({ account: this.accountId, status: 'pending' });
     const record = pending.find((candidate) => normalizeHexWord(candidate.id().toHex()) === transactionId);
     if (record === undefined) {
-      await this.midenClient.settings.remove(key);
+      await this.forget(proposalId);
     }
     return record;
   }
@@ -90,7 +118,7 @@ export class PendingGuardianExecutions {
     const transactionId = normalizeHexWord(record.id().toHex());
     const discarded = await this.midenClient.transactions.discardPending(record.id());
     if ((await this.keptTransactionId(proposalId)) === transactionId) {
-      await this.midenClient.settings.remove(this.keyOf(proposalId));
+      await this.forget(proposalId);
     }
     return discarded;
   }
@@ -102,7 +130,7 @@ export class PendingGuardianExecutions {
   async discardRecorded(proposalId: string, transactionId: string): Promise<boolean> {
     const discarded = await this.midenClient.transactions.discardPending(normalizeHexWord(transactionId));
     if ((await this.keptTransactionId(proposalId)) === normalizeHexWord(transactionId)) {
-      await this.midenClient.settings.remove(this.keyOf(proposalId));
+      await this.forget(proposalId);
     }
     return discarded;
   }
@@ -112,6 +140,10 @@ export class PendingGuardianExecutions {
     return kept === null ? null : normalizeHexWord(bytesToHex(Uint8Array.from(kept)));
   }
 
+  private metadataKeyOf(proposalId: string): string {
+    return `${this.keyOf(proposalId)}/metadata`;
+  }
+
   private keyOf(proposalId: string): string {
     return `guardian-pending-execution/${this.accountId.toLowerCase()}/${normalizeHexWord(proposalId)}`;
   }
@@ -119,4 +151,30 @@ export class PendingGuardianExecutions {
 
 function summaryOf(proposal: PendingProposal): TransactionSummary {
   return TransactionSummary.deserialize(base64ToUint8Array(proposal.txSummary));
+}
+
+/**
+ * `metadata` as canonical JSON: keys sorted, absent fields dropped and hex lowercased. Two copies
+ * of a proposal's metadata describe the same transaction when their fingerprints are equal.
+ */
+export function metadataFingerprint(metadata: ProposalMetadata): string {
+  return JSON.stringify(canonical(metadata));
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonical);
+  }
+  if (typeof value === 'string') {
+    return /^0x[0-9a-fA-F]+$/.test(value) ? value.toLowerCase() : value;
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, field]) => field !== undefined)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([key, field]) => [key, canonical(field)]),
+    );
+  }
+  return value;
 }

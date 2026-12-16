@@ -2949,7 +2949,7 @@ describe('Multisig', () => {
         signerCommitments: ['0x' + 'a'.repeat(64)],
         guardianCommitment: '0x' + 'c'.repeat(64),
       });
-      vi.spyOn((multisig as any).pendingExecutions, 'find').mockResolvedValue({});
+      const holdsVerified = vi.spyOn((multisig as any).pendingExecutions, 'holdsVerified').mockResolvedValue(true);
       mockFetch.mockResolvedValueOnce({
         ok: true,
         json: async () => ({
@@ -2981,6 +2981,7 @@ describe('Multisig', () => {
 
       expect(listed.verification).toEqual({ status: 'verified' });
       expect(executeForSummaryAtTip).not.toHaveBeenCalled();
+      expect(holdsVerified).toHaveBeenCalledWith(listed.id, listed.metadata);
     });
 
     /// A proposal a 0.18.0 client made names no bound block; the summary does.

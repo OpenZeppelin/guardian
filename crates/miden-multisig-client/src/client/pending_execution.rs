@@ -14,6 +14,11 @@ use super::MultisigClient;
 use crate::error::{MultisigError, Result};
 use crate::local_execution::HeldTransaction;
 
+/// The settings key under which the metadata fingerprint of a recorded proposal is kept.
+fn verified_metadata_key(execution_key: &str) -> String {
+    format!("{execution_key}/metadata")
+}
+
 /// The settings key under which the transaction ID recorded for a proposal is kept.
 pub(super) fn pending_execution_key(account_id: AccountId, proposal_id: &str) -> String {
     format!(
@@ -82,8 +87,48 @@ impl MultisigClient {
                 ),
             }
         }
+        self.keep_verified_metadata(account_id, proposal_id, transaction)
+            .await;
         self.refresh_cached_account_logged().await;
         Ok(Some(id))
+    }
+
+    /// Keeps the fingerprint of the metadata the recorded proposal was verified with. Without it
+    /// the proposal is only verified again by rebuilding it, so a failure is logged.
+    async fn keep_verified_metadata(
+        &mut self,
+        account_id: AccountId,
+        proposal_id: &str,
+        transaction: &HeldTransaction,
+    ) {
+        let key = verified_metadata_key(&pending_execution_key(account_id, proposal_id));
+        if let Err(error) = self
+            .miden_client
+            .set_setting(key, transaction.metadata_fingerprint.clone())
+            .await
+        {
+            tracing::warn!(proposal_id, %error, "keeping the verified metadata failed");
+        }
+    }
+
+    /// Whether a pending transaction is recorded for the proposal and its metadata is the one the
+    /// proposal was verified with when it was recorded. While it is, the proposal counts as
+    /// verified: the recorded transaction moved the account past the state it is rebuilt on.
+    pub(super) async fn holds_verified_execution(
+        &self,
+        proposal_id: &str,
+        metadata_fingerprint: &str,
+    ) -> bool {
+        let Ok(account) = self.require_account() else {
+            return false;
+        };
+        let key = verified_metadata_key(&pending_execution_key(account.id(), proposal_id));
+        let verified = self.miden_client.get_setting::<String>(key).await;
+        matches!(verified, Ok(Some(ref kept)) if kept == metadata_fingerprint)
+            && matches!(
+                self.pending_execution_transaction_id(proposal_id).await,
+                Ok(Some(_))
+            )
     }
 
     /// The ID of the pending transaction this client recorded in its Miden store for a proposal
@@ -198,6 +243,10 @@ impl MultisigClient {
     }
 
     async fn forget_pending_execution(&self, key: String) -> Result<()> {
+        let _ = self
+            .miden_client
+            .remove_setting(verified_metadata_key(&key))
+            .await;
         self.miden_client
             .remove_setting(key)
             .await

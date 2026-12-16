@@ -405,7 +405,7 @@ and a freshly parsed or imported proposal is `Unchecked`.
 `Failed { retryable: true }` means the re-execution hit a transient node
 error and the proposal may verify on the next listing; `retryable: false`
 means it cannot be reproduced (tampered metadata, for example) and has to
-be re-proposed. A proposal whose GUARDIAN execution this client recorded counts as verified while its transaction is pending. Verification is deliberately
+be re-proposed. A proposal whose GUARDIAN execution this client recorded counts as verified while its transaction is pending and its metadata is the one it was verified with when recorded; other metadata is rebuilt and fails. Verification is deliberately
 not part of `ProposalStatus`: a fully signed proposal can be dead, so
 `Ready` keeps meaning "threshold met" and `proposal.is_actionable()`
 answers "verified and ready". `sign_proposal` and `execute_proposal`

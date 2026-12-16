@@ -1503,6 +1503,7 @@ fn empty_transaction(
     )
     .expect("an empty delta is valid");
     crate::local_execution::HeldTransaction {
+        metadata_fingerprint: String::new(),
         nonce: 0,
         tx_summary: TransactionSummary::new(
             delta,
@@ -1660,6 +1661,79 @@ async fn a_refused_retry_keeps_an_earlier_requests_pending_transaction() {
         pending_id(&client, PENDING_PROPOSAL_ID).await,
         Some(earlier)
     );
+}
+
+/// A recorded proposal counts as verified while its metadata is the one it was recorded with:
+/// the recorded transaction moved the account past the state the proposal is rebuilt on. Other
+/// metadata for the same summary is rebuilt, and fails.
+#[tokio::test]
+async fn a_recorded_proposal_counts_as_verified_only_with_the_metadata_it_was_recorded_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut client, mut proposal, transaction) = recorded_proposal(dir.path()).await;
+
+    client
+        .verify_listed_proposal_summary_binding(&mut proposal)
+        .await
+        .expect("the recorded proposal counts as verified");
+
+    proposal.metadata.new_threshold = Some(2);
+    let outcome = client
+        .verify_listed_proposal_summary_binding(&mut proposal)
+        .await;
+    assert!(outcome.is_err(), "other metadata is rebuilt: {outcome:?}");
+    assert!(proposal.verification.is_failed());
+    assert_ne!(
+        proposal.metadata.fingerprint(),
+        transaction.metadata_fingerprint
+    );
+}
+
+async fn recorded_proposal(
+    dir: &std::path::Path,
+) -> (
+    MultisigClient,
+    crate::proposal::Proposal,
+    crate::local_execution::HeldTransaction,
+) {
+    let proposed = propose_served_by(
+        dir,
+        ProposalExecutionMode::GuardianExecutable,
+        ProposalOptions::default(),
+        AccountShape::OneSigner,
+        |_| TransactionType::UpdateProcedureThreshold {
+            procedure: ProcedureName::ReceiveAsset,
+            new_threshold: 1,
+        },
+        MockGuardianService::default(),
+    )
+    .await;
+    let account_id = proposed.client.require_account().unwrap().id();
+    let before = stored_account(&proposed.client, account_id).await;
+    proposed
+        .handle
+        .set_persistent_get_delta_proposal(guardian_client::GetDeltaProposalResponse {
+            success: true,
+            message: String::new(),
+            proposal: Some(super::test_support::pending_proto_delta(
+                &before,
+                1,
+                String::new(),
+                "0x01",
+            )),
+        });
+    let proposal = proposal_of(&proposed, before.nonce().as_canonical_u64() + 1);
+    let transaction = crate::local_execution::HeldTransaction {
+        nonce: proposal.nonce,
+        tx_summary: proposal.tx_summary.clone(),
+        metadata_fingerprint: proposal.metadata.fingerprint(),
+    };
+    let mut client = proposed.client;
+    client
+        .record_pending_execution(&proposal.id, &transaction)
+        .await
+        .unwrap()
+        .expect("recorded");
+    (client, proposal, transaction)
 }
 
 /// A request whose answer was lost may have started the execution, so it keeps the pending
@@ -1900,9 +1974,23 @@ async fn pending_execution_served_by(
         });
     let transaction = crate::local_execution::HeldTransaction {
         nonce: before.nonce().as_canonical_u64() + 1,
-        tx_summary: proposed.summary,
+        tx_summary: proposed.summary.clone(),
+        metadata_fingerprint: proposal_of(&proposed, before.nonce().as_canonical_u64() + 1)
+            .metadata
+            .fingerprint(),
     };
     (proposed.client, proposed.handle, transaction, before)
+}
+
+/// The proposal a cosigner reads from GUARDIAN for the payload `proposed` pushed.
+fn proposal_of(proposed: &Proposed, nonce: u64) -> crate::proposal::Proposal {
+    crate::proposal::Proposal::from(&guardian_client::DeltaObject {
+        account_id: proposed.client.require_account().unwrap().id().to_hex(),
+        nonce,
+        delta_payload: proposed.payload.to_string(),
+        ..Default::default()
+    })
+    .expect("the pushed payload parses as a proposal")
 }
 
 async fn stored_account(

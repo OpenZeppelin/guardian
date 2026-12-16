@@ -69,6 +69,9 @@ impl fmt::Display for LocalExecutionReason {
 pub(crate) struct HeldTransaction {
     pub(crate) nonce: u64,
     pub(crate) tx_summary: TransactionSummary,
+    /// The [`fingerprint`](crate::proposal::ProposalMetadata::fingerprint) of the metadata the
+    /// proposal was verified or built with.
+    pub(crate) metadata_fingerprint: String,
 }
 
 #[derive(Debug)]
@@ -102,6 +105,7 @@ impl KnownProposals {
                 transaction: HeldTransaction {
                     nonce: proposal.nonce,
                     tx_summary: proposal.tx_summary.clone(),
+                    metadata_fingerprint: proposal.metadata.fingerprint(),
                 },
             },
         );

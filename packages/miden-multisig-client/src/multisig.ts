@@ -4040,7 +4040,7 @@ export class Multisig {
       return txSummaryCommitment;
     }
 
-    if ((await this.pendingExecutions.find(proposal.id).catch(() => undefined)) !== undefined) {
+    if (await this.pendingExecutions.holdsVerified(proposal.id, proposal.metadata).catch(() => false)) {
       return txSummaryCommitment;
     }
 

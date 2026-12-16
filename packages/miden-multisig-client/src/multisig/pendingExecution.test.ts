@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TransactionSummary, type Account, type MidenClient, type TransactionRecord } from '@miden-sdk/miden-sdk';
 
-import { PendingGuardianExecutions } from './pendingExecution.js';
+import { PendingGuardianExecutions, metadataFingerprint } from './pendingExecution.js';
+import type { ProposalMetadata } from '../types/proposal.js';
 import { hexToBytes } from '../utils/encoding.js';
 
 vi.mock('@miden-sdk/miden-sdk', () => ({
@@ -47,7 +48,17 @@ function accountAtNonce(nonce: number, commitment = BASE): Account {
 
 const pinnedTo = (base: string) => vi.fn().mockResolvedValue(base);
 
-const proposal = { nonce: 5, txSummary: 'AQID' };
+const metadata: ProposalMetadata = {
+  proposalType: 'p2id',
+  description: '',
+  recipientId: '0xAB' + 'cd'.repeat(14),
+  faucetId: '0x' + 'ef'.repeat(15),
+  amount: '1',
+  saltHex: word('01'),
+};
+const proposal = { nonce: 5, txSummary: 'AQID', metadata };
+const METADATA_KEY = `${KEY}/metadata`;
+const fingerprintBytes = (value: ProposalMetadata) => [...new TextEncoder().encode(metadataFingerprint(value))];
 
 const executions = (client: MidenClient) => new PendingGuardianExecutions(client, ACCOUNT_ID);
 
@@ -63,7 +74,10 @@ describe('PendingGuardianExecutions', () => {
 
     expect(TransactionSummary.deserialize).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]));
     expect(transactions.insertPending).toHaveBeenCalledWith(recorded);
-    expect([...values]).toEqual([[KEY, [...hexToBytes(ORDER_TX)]]]);
+    expect([...values]).toEqual([
+      [KEY, [...hexToBytes(ORDER_TX)]],
+      [METADATA_KEY, fingerprintBytes(metadata)],
+    ]);
   });
 
   it('rolls back a recorded transaction whose ID it cannot keep', async () => {
@@ -187,6 +201,33 @@ describe('PendingGuardianExecutions', () => {
     await expect(executions(client).discardRecorded(PROPOSAL_ID, ORDER_TX)).resolves.toBe(true);
 
     expect(values.size).toBe(0);
+  });
+
+  it('holds a recorded proposal verified only with the metadata it was recorded with', async () => {
+    const { client, values } = midenClient({ pending: [transaction(ORDER_TX)], stored: ORDER_TX });
+    values.set(METADATA_KEY, fingerprintBytes(metadata));
+    const pending = executions(client);
+
+    await expect(
+      pending.holdsVerified(PROPOSAL_ID, { ...metadata, recipientId: metadata.recipientId.toLowerCase() }),
+    ).resolves.toBe(true);
+    await expect(pending.holdsVerified(PROPOSAL_ID, { ...metadata, amount: '100' })).resolves.toBe(false);
+  });
+
+  it('holds nothing verified once the recorded transaction is no longer pending, and forgets both keys', async () => {
+    const { client, values } = midenClient({ stored: ORDER_TX });
+    values.set(METADATA_KEY, fingerprintBytes(metadata));
+
+    await expect(executions(client).holdsVerified(PROPOSAL_ID, metadata)).resolves.toBe(false);
+
+    expect(values.size).toBe(0);
+  });
+
+  it('fingerprints metadata independently of key order, absent fields and hex casing', () => {
+    const { saltHex, ...rest } = metadata;
+    const reordered = { noteType: undefined, ...rest, saltHex: saltHex?.toUpperCase().replace('0X', '0x') };
+    expect(metadataFingerprint(reordered as ProposalMetadata)).toBe(metadataFingerprint(metadata));
+    expect(metadataFingerprint({ ...metadata, amount: '2' })).not.toBe(metadataFingerprint(metadata));
   });
 
   it('discards nothing for a proposal it recorded nothing for', async () => {
