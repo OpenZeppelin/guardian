@@ -10,6 +10,21 @@ import { base64ToUint8Array, bytesToHex, hexToBytes, normalizeHexWord } from '..
 type PendingProposal = Pick<Proposal, 'nonce' | 'txSummary' | 'metadata'>;
 
 /**
+ * A recording whose transaction ID could not be kept nor the transaction rolled back.
+ * `transactionId` names the transaction it left pending in the store.
+ */
+export class UnkeptPendingTransactionError extends Error {
+  constructor(
+    readonly transactionId: string,
+    cause: unknown,
+    readonly rollback: unknown,
+  ) {
+    super(`The pending transaction ${transactionId} could not be kept nor rolled back`, { cause });
+    this.name = 'UnkeptPendingTransactionError';
+  }
+}
+
+/**
  * The transactions of proposals that GUARDIAN executes, recorded as pending in this client's
  * Miden store so their account and note changes, private output notes included, are local
  * before the transaction lands and a sync commits them. Each record's transaction ID is kept in
@@ -29,7 +44,7 @@ export class PendingGuardianExecutions {
    * `readPinnedBase` returns: on any other state the summary would not apply as executed, and
    * the client catches up on its next sync instead. A transaction whose ID cannot be kept is
    * rolled back, since nothing could find it again by its proposal; when that rollback fails too,
-   * its ID is still returned, so the request can settle it.
+   * it throws {@link UnkeptPendingTransactionError}, which names the transaction left pending.
    */
   async record(
     proposalId: string,
@@ -52,11 +67,7 @@ export class PendingGuardianExecutions {
       try {
         await this.midenClient.transactions.discardPending(inserted);
       } catch (rollback) {
-        console.warn(
-          `The pending transaction ${transactionId} of ${proposalId} could not be kept nor rolled back`,
-          { error, rollback },
-        );
-        return transactionId;
+        throw new UnkeptPendingTransactionError(transactionId, error, rollback);
       }
       throw error;
     }

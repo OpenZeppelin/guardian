@@ -309,7 +309,7 @@ impl MultisigClient {
 
     /// Records the proposal's transaction as pending before GUARDIAN executes it. Recording is
     /// not required for the execution, so a failure to record, such as an unreachable Miden node,
-    /// is logged and the request goes on without it.
+    /// is logged and the request goes on with the transaction the failure left pending, if any.
     async fn record_or_warn(
         &mut self,
         proposal_id: &str,
@@ -320,13 +320,14 @@ impl MultisigClient {
             .await
         {
             Ok(recorded) => recorded,
-            Err(error) => {
+            Err(failure) => {
                 tracing::warn!(
                     proposal_id,
-                    %error,
-                    "recording the pending transaction failed; requesting its execution without it"
+                    error = %failure.error,
+                    pending = ?failure.pending,
+                    "recording the pending transaction failed; requesting its execution with what it left pending"
                 );
-                None
+                failure.pending
             }
         }
     }

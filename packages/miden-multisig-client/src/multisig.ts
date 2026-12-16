@@ -30,7 +30,7 @@ import {
   type ExecutionWaitOptions,
 } from './multisig/guardianExecution.js';
 import { GuardianExecutionInDoubtError, isConclusiveRefusal } from './multisig/executionDoubt.js';
-import { PendingGuardianExecutions } from './multisig/pendingExecution.js';
+import { PendingGuardianExecutions, UnkeptPendingTransactionError } from './multisig/pendingExecution.js';
 import type { ProcedureName } from './procedures.js';
 import type { MidenClient, OutputNoteRecord } from '@miden-sdk/miden-sdk';
 import {
@@ -1820,7 +1820,14 @@ export class Multisig {
       if (account === null) {
         return null;
       }
-      const recorded = await this.pendingExecutions.record(proposalId, proposal, account, readPinnedBase);
+      const recorded = await this.pendingExecutions
+        .record(proposalId, proposal, account, readPinnedBase)
+        .catch(async (error: unknown) => {
+          if (error instanceof UnkeptPendingTransactionError) {
+            await this.refreshConfigAfterPendingChange();
+          }
+          throw error;
+        });
       if (recorded !== null) {
         await this.refreshConfigAfterPendingChange();
       }
@@ -1829,11 +1836,12 @@ export class Multisig {
     try {
       return await recording;
     } catch (error) {
+      const pending = error instanceof UnkeptPendingTransactionError ? error.transactionId : null;
       console.warn(
-        `Recording the pending transaction of ${proposalId} failed; requesting its execution without it`,
-        error,
+        `Recording the pending transaction of ${proposalId} failed; requesting its execution with what it left pending`,
+        { error, pending },
       );
-      return null;
+      return pending;
     }
   }
 

@@ -23,6 +23,7 @@ import {
 } from '@openzeppelin/guardian-client';
 import { BoundBlockMismatchError } from './multisig/authArgErrors.js';
 import { GuardianExecutionInDoubtError } from './multisig/executionDoubt.js';
+import { UnkeptPendingTransactionError } from './multisig/pendingExecution.js';
 import {
   buildUpdateProcedureThresholdTransactionRequest,
   buildUpdateGuardianTransactionRequest,
@@ -11463,6 +11464,21 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       expect(events).toEqual(['read', 'recorded', 'read', 'skipped']);
     });
 
+    it('keeps the transaction an unkept recording left pending and reloads the account', async () => {
+      const { multisig } = holding(publicP2id);
+      const refresh = vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockRejectedValue(
+        new UnkeptPendingTransactionError('0xleft', new Error('settings'), new Error('rollback')),
+      );
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      const recorded = await (multisig as any).recordPendingExecution(proposalId, publicP2id, async () => '0x');
+
+      expect(recorded).toBe('0xleft');
+      expect(refresh).toHaveBeenCalledTimes(1);
+    });
+
     it('shares one request among concurrent requests for the same proposal', async () => {
       const { multisig, execute } = holding(publicP2id);
       vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
@@ -11547,7 +11563,10 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       expect(execute).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining('Recording the pending transaction'),
-        expect.objectContaining({ message: 'the node is unreachable' }),
+        expect.objectContaining({
+          error: expect.objectContaining({ message: 'the node is unreachable' }),
+          pending: null,
+        }),
       );
     });
 

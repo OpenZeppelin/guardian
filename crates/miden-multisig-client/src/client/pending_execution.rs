@@ -19,6 +19,23 @@ fn verified_metadata_key(execution_key: &str) -> String {
     format!("{execution_key}/metadata")
 }
 
+/// A recording that failed. `pending` names the transaction it left pending in the store, when
+/// neither its ID could be kept nor the transaction rolled back.
+#[derive(Debug)]
+pub(super) struct RecordingFailure {
+    pub(super) error: MultisigError,
+    pub(super) pending: Option<TransactionId>,
+}
+
+impl From<MultisigError> for RecordingFailure {
+    fn from(error: MultisigError) -> Self {
+        Self {
+            error,
+            pending: None,
+        }
+    }
+}
+
 /// The settings key under which the transaction ID recorded for a proposal is kept.
 pub(super) fn pending_execution_key(account_id: AccountId, proposal_id: &str) -> String {
     format!(
@@ -33,13 +50,13 @@ impl MultisigClient {
     /// does not. It records only when the store's account is at the state GUARDIAN pinned the
     /// proposal to: on any other state the summary would not apply as executed, and the client
     /// catches up on its next sync instead. A transaction whose ID cannot be kept is rolled back,
-    /// since nothing could find it again by its proposal; when that rollback fails too, its ID is
-    /// still returned, so the request can settle it.
+    /// since nothing could find it again by its proposal; when that rollback fails too, the
+    /// failure names the transaction left pending, so the request can settle it.
     pub(super) async fn record_pending_execution(
         &mut self,
         proposal_id: &str,
         transaction: &HeldTransaction,
-    ) -> Result<Option<TransactionId>> {
+    ) -> std::result::Result<Option<TransactionId>, RecordingFailure> {
         let account_id = self.require_account()?.id();
         let account = self
             .miden_client
@@ -72,25 +89,40 @@ impl MultisigClient {
             .set_setting(pending_execution_key(account_id, proposal_id), id)
             .await;
         if let Err(error) = kept {
-            match self.miden_client.discard_pending_transaction(id).await {
-                Ok(_) => {
-                    return Err(MultisigError::miden_client_with_context(
-                        "failed to keep the pending transaction's ID, so it was rolled back",
-                        error,
-                    ));
-                }
-                Err(rollback) => tracing::warn!(
-                    proposal_id,
-                    %error,
-                    %rollback,
-                    "the pending transaction's ID could not be kept nor the transaction rolled back"
-                ),
-            }
+            return Err(self.unkept_recording(id, error).await);
         }
         self.keep_verified_metadata(account_id, proposal_id, transaction)
             .await;
         self.refresh_cached_account_logged().await;
         Ok(Some(id))
+    }
+
+    /// Rolls back a pending transaction whose ID could not be kept. When the rollback fails, the
+    /// failure names the transaction, which stays pending.
+    async fn unkept_recording(
+        &mut self,
+        id: TransactionId,
+        error: miden_client::ClientError,
+    ) -> RecordingFailure {
+        match self.miden_client.discard_pending_transaction(id).await {
+            Ok(_) => MultisigError::miden_client_with_context(
+                "failed to keep the pending transaction's ID, so it was rolled back",
+                error,
+            )
+            .into(),
+            Err(rollback) => {
+                self.refresh_cached_account_logged().await;
+                RecordingFailure {
+                    error: MultisigError::miden_client_with_context(
+                        format!(
+                            "failed to keep the pending transaction's ID, and rolling it back failed: {rollback}"
+                        ),
+                        error,
+                    ),
+                    pending: Some(id),
+                }
+            }
+        }
     }
 
     /// Keeps the fingerprint of the metadata the recorded proposal was verified with. Without it

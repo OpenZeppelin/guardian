@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TransactionSummary, type Account, type MidenClient, type TransactionRecord } from '@miden-sdk/miden-sdk';
 
-import { PendingGuardianExecutions, metadataFingerprint } from './pendingExecution.js';
+import { PendingGuardianExecutions, UnkeptPendingTransactionError, metadataFingerprint } from './pendingExecution.js';
 import type { ProposalMetadata } from '../types/proposal.js';
 import { hexToBytes } from '../utils/encoding.js';
 
@@ -175,15 +175,19 @@ describe('PendingGuardianExecutions', () => {
     expect(values.get(KEY)).toEqual([...hexToBytes(OTHER_TX)]);
   });
 
-  it('returns the ID of a transaction it could neither keep nor roll back', async () => {
+  it('throws the ID and both errors of a transaction it could neither keep nor roll back', async () => {
     const { client, transactions, settings } = midenClient();
-    settings.set.mockRejectedValueOnce(new Error('settings are unavailable'));
-    transactions.discardPending.mockRejectedValueOnce(new Error('the store is closed'));
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const keepError = new Error('settings are unavailable');
+    const rollbackError = new Error('the store is closed');
+    settings.set.mockRejectedValueOnce(keepError);
+    transactions.discardPending.mockRejectedValueOnce(rollbackError);
 
-    await expect(
-      executions(client).record(PROPOSAL_ID, proposal, accountAtNonce(4), pinnedTo(BASE)),
-    ).resolves.toBe(ORDER_TX);
+    const failure = await executions(client)
+      .record(PROPOSAL_ID, proposal, accountAtNonce(4), pinnedTo(BASE))
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(UnkeptPendingTransactionError);
+    expect(failure).toMatchObject({ transactionId: ORDER_TX, cause: keepError, rollback: rollbackError });
   });
 
   it('discards a recorded transaction by its ID and keeps a key naming another one', async () => {
