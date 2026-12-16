@@ -553,7 +553,7 @@ export class Multisig {
   private readonly midenClient: MidenClient;
   private readonly proverWorkflow: ProverWorkflow;
   private readonly pendingExecutions: PendingGuardianExecutions;
-  private recordingQueue: Promise<unknown> = Promise.resolve();
+  private pendingChanges: Promise<unknown> = Promise.resolve();
   private readonly rpcConfig: ResolvedRpcConfig;
   private readonly _accountId: string;
   private readonly midenRpcEndpoint: string;
@@ -1760,6 +1760,16 @@ export class Multisig {
     );
   }
 
+  /**
+   * Runs `change` after every pending-transaction change queued before it, so recordings and
+   * discards each see the store the one before left.
+   */
+  private queuePendingChange<T>(change: () => Promise<T>): Promise<T> {
+    const queued = this.pendingChanges.then(change);
+    this.pendingChanges = queued.catch(() => undefined);
+    return queued;
+  }
+
   /** Re-reads the account and signer config after a pending transaction changed the store. */
   private async refreshConfigAfterPendingChange(): Promise<void> {
     await this.refreshConfigFromStore().catch((error) =>
@@ -1772,15 +1782,15 @@ export class Multisig {
    * it, so its account and note changes are local and a sync commits it. Returns its ID, or
    * `null` when it records nothing. Recording is not required for the execution, so a failure
    * to record, such as an unreachable Miden node, is logged and the request goes on without it.
-   * Recordings run one at a time, so concurrent requests each see the account the one before
-   * left and the same transaction is never recorded twice.
+   * Recordings and discards run one at a time, so concurrent requests each see the account the
+   * one before left and the same transaction is never recorded twice.
    */
   private async recordPendingExecution(
     proposalId: string,
     proposal: Proposal,
     readPinnedBase: () => Promise<string>,
   ): Promise<string | null> {
-    const recording = this.recordingQueue.then(async () => {
+    const recording = this.queuePendingChange(async () => {
       const account = await this.readStoreAccount();
       if (account === null) {
         return null;
@@ -1791,7 +1801,6 @@ export class Multisig {
       }
       return recorded;
     });
-    this.recordingQueue = recording.catch(() => undefined);
     try {
       return await recording;
     } catch (error) {
@@ -1821,11 +1830,13 @@ export class Multisig {
    * does, for an app that polls {@link executionStatus} itself. A failure to roll back is thrown.
    */
   async discardPendingExecution(proposalId: string): Promise<boolean> {
-    try {
-      return await this.pendingExecutions.discard(proposalId);
-    } finally {
-      await this.refreshConfigAfterPendingChange();
-    }
+    return this.queuePendingChange(async () => {
+      try {
+        return await this.pendingExecutions.discard(proposalId);
+      } finally {
+        await this.refreshConfigAfterPendingChange();
+      }
+    });
   }
 
   /** The latest Guardian execution of a proposal. */

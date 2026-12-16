@@ -57,11 +57,10 @@ export class PendingGuardianExecutions {
   /** The pending transaction recorded for `proposalId`, if the store still holds it. */
   async find(proposalId: string): Promise<TransactionRecord | undefined> {
     const key = this.keyOf(proposalId);
-    const kept = await this.midenClient.settings.get<ArrayLike<number>>(key);
-    if (kept === null) {
+    const transactionId = await this.keptTransactionId(proposalId);
+    if (transactionId === null) {
       return undefined;
     }
-    const transactionId = normalizeHexWord(bytesToHex(Uint8Array.from(kept)));
     const pending = await this.midenClient.transactions.list({ account: this.accountId, status: 'pending' });
     const record = pending.find((candidate) => normalizeHexWord(candidate.id().toHex()) === transactionId);
     if (record === undefined) {
@@ -70,15 +69,26 @@ export class PendingGuardianExecutions {
     return record;
   }
 
-  /** Rolls back the pending transaction recorded for `proposalId`, if the store holds it. */
+  /**
+   * Rolls back the pending transaction recorded for `proposalId`, if the store holds it. Its key
+   * is removed only while it still names that transaction, so a newer recording stays findable.
+   */
   async discard(proposalId: string): Promise<boolean> {
     const record = await this.find(proposalId);
     if (record === undefined) {
       return false;
     }
+    const transactionId = normalizeHexWord(record.id().toHex());
     const discarded = await this.midenClient.transactions.discardPending(record.id());
-    await this.midenClient.settings.remove(this.keyOf(proposalId));
+    if ((await this.keptTransactionId(proposalId)) === transactionId) {
+      await this.midenClient.settings.remove(this.keyOf(proposalId));
+    }
     return discarded;
+  }
+
+  private async keptTransactionId(proposalId: string): Promise<string | null> {
+    const kept = await this.midenClient.settings.get<ArrayLike<number>>(this.keyOf(proposalId));
+    return kept === null ? null : normalizeHexWord(bytesToHex(Uint8Array.from(kept)));
   }
 
   private keyOf(proposalId: string): string {

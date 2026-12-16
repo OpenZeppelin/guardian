@@ -11487,6 +11487,35 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       expect(refresh).toHaveBeenCalledTimes(2);
     });
 
+    it('runs a discard after a recording already under way', async () => {
+      const { multisig } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      const events: string[] = [];
+      let release: () => void = () => undefined;
+      const insert = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockImplementationOnce(async () => {
+        await insert;
+        events.push('recorded');
+        return '0xrecorded';
+      });
+      vi.spyOn((multisig as any).pendingExecutions, 'discard').mockImplementationOnce(async () => {
+        events.push('discarded');
+        return true;
+      });
+
+      const request = multisig.requestGuardianExecution(proposalId);
+      const discard = multisig.discardPendingExecution(proposalId);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(events).toEqual([]);
+      release();
+      await Promise.all([request, discard]);
+
+      expect(events).toEqual(['recorded', 'discarded']);
+    });
+
     it('asks GUARDIAN to execute without a pending transaction when recording it fails', async () => {
       const { multisig, execute } = holding(publicP2id);
       vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});

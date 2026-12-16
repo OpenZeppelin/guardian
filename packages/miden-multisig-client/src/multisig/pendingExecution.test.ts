@@ -149,6 +149,18 @@ describe('PendingGuardianExecutions', () => {
     expect(values.size).toBe(0);
   });
 
+  it('keeps the key of a newer recording made while it discarded', async () => {
+    const { client, transactions, values } = midenClient({ pending: [transaction(ORDER_TX)], stored: ORDER_TX });
+    transactions.discardPending.mockImplementationOnce(async () => {
+      values.set(KEY, [...hexToBytes(OTHER_TX)]);
+      return true;
+    });
+
+    await expect(executions(client).discard(PROPOSAL_ID)).resolves.toBe(true);
+
+    expect(values.get(KEY)).toEqual([...hexToBytes(OTHER_TX)]);
+  });
+
   it('discards nothing for a proposal it recorded nothing for', async () => {
     const { client, transactions } = midenClient({ pending: [transaction(ORDER_TX)] });
 
