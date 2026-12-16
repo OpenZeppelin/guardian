@@ -105,10 +105,11 @@ What a run does:
    running, with only the image changed, and waits up to 20 minutes for the
    rollout to stabilize.
 
-The run summary records the deployed image URI and the previous task-definition
-ARN. There is no automatic rollback: if a rollout fails, the summary prints the
-`aws ecs update-service` command to restore the previous revision, or re-run the
-workflow with the previously deployed version.
+The run summary records the deployed ECR image (as `<stack>-server@<digest>`)
+and the previous task definition (as `family:revision`). There is no automatic
+rollback: if a rollout fails, the summary prints the `aws ecs update-service`
+command to restore the previous revision, or re-run the workflow with the
+previously deployed version.
 
 The workflow only rolls out an image. When a release also changes the task
 definition (new environment variables, secrets, or IAM grants in `infra/`),
@@ -121,12 +122,14 @@ release images are built with the `postgres` feature only.
 One-time setup per target (infra):
 
 - A GitHub environment named after the network (`devnet` / `testnet`) with
-  variables `AWS_REGION`, `ROLE_FOR_OIDC` (role trusted for GitHub OIDC),
-  `ROLE_TO_ASSUME` (deploy role reached via role chaining), and `STACK_NAME`
-  (`guardian` / `guardian-prod`). Add required reviewers on `testnet`.
+  variables `AWS_REGION` and `STACK_NAME` (`guardian` / `guardian-prod`), and
+  secrets `ROLE_FOR_OIDC` (role trusted for GitHub OIDC) and `ROLE_TO_ASSUME`
+  (deploy role reached via role chaining). Add required reviewers on
+  `testnet`.
 - Each environment must restrict **deployment branches** to `main`. Without
   that, anyone able to dispatch the workflow could run an edited copy of it
-  from a feature branch and obtain the environment's AWS OIDC identity.
+  from a feature branch and obtain the environment's AWS OIDC identity and
+  read its secrets.
 - The IAM roles the workflow assumes (bootstrap role → deploy role, scoped to
   the deployable stacks) are managed by `infra/oidc.tf` on one stack; see the
   [GitHub OIDC deploy roles runbook](./runbooks/github-oidc-deploy-roles.md)

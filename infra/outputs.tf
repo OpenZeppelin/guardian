@@ -326,11 +326,11 @@ output "server_log_errors_alarm_name" {
 }
 
 output "github_oidc_role_arn" {
-  description = "OIDC bootstrap role ARN for the AWS Deploy workflow (GitHub environment variable ROLE_FOR_OIDC)"
+  description = "OIDC bootstrap role ARN for the AWS Deploy workflow (GitHub environment secret ROLE_FOR_OIDC)"
   value       = var.github_oidc_enabled ? aws_iam_role.github_oidc[0].arn : ""
 }
 
 output "github_deploy_role_arn" {
-  description = "Deploy role ARN for the AWS Deploy workflow (GitHub environment variable ROLE_TO_ASSUME)"
+  description = "Deploy role ARN for the AWS Deploy workflow (GitHub environment secret ROLE_TO_ASSUME)"
   value       = var.github_oidc_enabled ? aws_iam_role.github_deploy[0].arn : ""
 }
