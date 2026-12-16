@@ -22,12 +22,15 @@ import type {
 import { BoundBlockMismatchError, ProposalSaltMalformedError } from './multisig/authArgErrors.js';
 import {
   assertGuardianMayExecute,
+  executionRefusal,
   ExecutionWait,
   refusingExecutionWith,
   refusingWith,
   startWaitRuntime,
   type ExecutionWaitOptions,
 } from './multisig/guardianExecution.js';
+import { GuardianExecutionInDoubtError, isConclusiveRefusal } from './multisig/executionDoubt.js';
+import { PendingGuardianExecutions } from './multisig/pendingExecution.js';
 import type { ProcedureName } from './procedures.js';
 import type { MidenClient, OutputNoteRecord } from '@miden-sdk/miden-sdk';
 import {
@@ -549,6 +552,8 @@ export class Multisig {
   private readonly signer: Signer;
   private readonly midenClient: MidenClient;
   private readonly proverWorkflow: ProverWorkflow;
+  private readonly pendingExecutions: PendingGuardianExecutions;
+  private recordingQueue: Promise<unknown> = Promise.resolve();
   private readonly rpcConfig: ResolvedRpcConfig;
   private readonly _accountId: string;
   private readonly midenRpcEndpoint: string;
@@ -609,6 +614,7 @@ export class Multisig {
       this.midenClient,
       proverConfig ?? resolveProverConfig(undefined, midenClient.defaultProver),
     );
+    this.pendingExecutions = new PendingGuardianExecutions(this.midenClient, this._accountId);
     this.rpcConfig = rpcConfig ?? resolveRpcConfig(undefined);
   }
 
@@ -1004,7 +1010,7 @@ export class Multisig {
    * (e.g. the UI) observe the current state instead of a stale snapshot.
    */
   async syncState(): Promise<SyncStateResult> {
-    const localAccount = await this.readStoreAccount();
+    let localAccount = await this.readStoreAccount();
 
     if (localAccount) {
       const head = await this.guardian.getCanonicalNonce(this._accountId);
@@ -1013,6 +1019,9 @@ export class Multisig {
       if (this.guardianIsNotAhead(localAccount, localNonce, head.commitment, guardianNonce)) {
         this.refreshConfigFromAccount(localAccount);
         return { source: 'local', localNonce, guardianNonce };
+      }
+      if (guardianNonce === localNonce && (await this.discardSupersededTransaction(localAccount))) {
+        localAccount = await this.readStoreAccount();
       }
     }
 
@@ -1036,6 +1045,26 @@ export class Multisig {
     this.refreshConfigFromAccount(accountForConfigRefresh);
 
     return { source: 'guardian', state };
+  }
+
+  /**
+   * Rolls back the pending transaction the local account reflects, a GUARDIAN execution left over
+   * for example, once GUARDIAN's canonical state holds another commitment at the same nonce:
+   * another transaction landed there, so it can no longer land. A failure to roll back is logged
+   * and the local state kept.
+   */
+  private async discardSupersededTransaction(localAccount: Account): Promise<boolean> {
+    const localCommitment = normalizeHexWord(localAccount.to_commitment().toHex());
+    try {
+      const pending = await this.midenClient.transactions.list({ account: this._accountId, status: 'pending' });
+      const superseded = pending.find(
+        (record) => normalizeHexWord(record.finalAccountState().toHex()) === localCommitment,
+      );
+      return superseded === undefined ? false : await this.midenClient.transactions.discardPending(superseded.id());
+    } catch (error) {
+      console.warn('Rolling back a superseded pending transaction failed', error);
+      return false;
+    }
   }
 
   /**
@@ -1665,6 +1694,7 @@ export class Multisig {
       proposalId,
       normalizedProposalId,
       approvals,
+      proposal,
     ));
   }
 
@@ -1672,12 +1702,114 @@ export class Multisig {
     proposalId: string,
     normalizedProposalId: string,
     approvals: ProposalSignatureEntry[],
+    proposal: Proposal,
   ): Promise<ProposalExecution> {
+    let stored: DeltaObject | undefined;
     if (approvals.length > 0) {
-      const stored = await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId);
+      stored = await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId);
       await this.relayCollectedApprovals(normalizedProposalId, approvals, stored);
     }
-    return this.guardian.executeDeltaProposal(this._accountId, proposalId);
+    const readPinnedBase = async () =>
+      (stored ?? (await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId))).prevCommitment;
+    const recordedTransactionId = await this.recordPendingExecution(proposalId, proposal, readPinnedBase);
+    try {
+      return await this.guardian.executeDeltaProposal(this._accountId, proposalId);
+    } catch (error) {
+      throw await this.failedRequestError(proposalId, recordedTransactionId, error);
+    }
+  }
+
+  /**
+   * The error of an execution request that failed. A refusal GUARDIAN answered, other than a busy
+   * one, proves the request started nothing, so the transaction it recorded is rolled back and the
+   * refusal is thrown. Any other failure may have started the execution, and a pending transaction
+   * an earlier request left may still land: the pending transaction stays and the request throws
+   * {@link GuardianExecutionInDoubtError}.
+   */
+  private async failedRequestError(
+    proposalId: string,
+    recordedTransactionId: string | null,
+    requestError: unknown,
+  ): Promise<unknown> {
+    if (isConclusiveRefusal(requestError) && recordedTransactionId !== null) {
+      await this.rollBackPendingExecution(proposalId);
+      return requestError;
+    }
+    return this.inDoubt(proposalId, recordedTransactionId, requestError);
+  }
+
+  private async inDoubt(
+    proposalId: string,
+    recordedTransactionId: string | null,
+    requestError: unknown,
+  ): Promise<unknown> {
+    const pendingTransactionId =
+      recordedTransactionId ?? (await this.pendingExecutionTransactionId(proposalId).catch(() => null));
+    return pendingTransactionId === null
+      ? requestError
+      : new GuardianExecutionInDoubtError({
+          proposalId,
+          pendingTransactionId,
+          cause: executionRefusal(proposalId, requestError),
+        });
+  }
+
+  private async rollBackPendingExecution(proposalId: string): Promise<void> {
+    await this.pendingExecutions
+      .discard(proposalId)
+      .catch((rollback) => console.warn(`Rolling back the pending transaction of ${proposalId} failed`, rollback));
+  }
+
+  /**
+   * Records the proposal's transaction as pending in the Miden store before GUARDIAN executes
+   * it, so its account and note changes are local and a sync commits it. Returns its ID, or
+   * `null` when it records nothing. Recording is not required for the execution, so a failure
+   * to record, such as an unreachable Miden node, is logged and the request goes on without it.
+   * Recordings run one at a time, so concurrent requests each see the account the one before
+   * left and the same transaction is never recorded twice.
+   */
+  private async recordPendingExecution(
+    proposalId: string,
+    proposal: Proposal,
+    readPinnedBase: () => Promise<string>,
+  ): Promise<string | null> {
+    const recording = this.recordingQueue.then(async () => {
+      const account = await this.readStoreAccount();
+      return account === null
+        ? null
+        : await this.pendingExecutions.record(proposalId, proposal, account, readPinnedBase);
+    });
+    this.recordingQueue = recording.catch(() => undefined);
+    try {
+      return await recording;
+    } catch (error) {
+      console.warn(
+        `Recording the pending transaction of ${proposalId} failed; requesting its execution without it`,
+        error,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * The ID of the pending transaction this client recorded in its Miden store for a proposal
+   * when it asked GUARDIAN to execute it, or `null` when the store holds none: nothing was
+   * recorded, or it has since been committed or discarded. Track the transaction with it as
+   * with one this client submitted, for example with `midenClient.transactions.waitFor`.
+   */
+  async pendingExecutionTransactionId(proposalId: string): Promise<string | null> {
+    const record = await this.pendingExecutions.find(proposalId);
+    return record === undefined ? null : normalizeHexWord(record.id().toHex());
+  }
+
+  /**
+   * Rolls back the pending transaction this client recorded for a proposal when it asked GUARDIAN
+   * to execute it, restoring the account and releasing its notes, and returns whether the store
+   * held one. Call it once GUARDIAN reports the execution `failed`, as {@link waitForGuardianExecution}
+   * does, for an app that polls {@link executionStatus} itself. A failure to roll back is thrown.
+   */
+  async discardPendingExecution(proposalId: string): Promise<boolean> {
+    return this.pendingExecutions.discard(proposalId);
   }
 
   /** The latest Guardian execution of a proposal. */
@@ -1692,15 +1824,21 @@ export class Multisig {
 
   /**
    * Wait for a requested Guardian execution to finish and resolve with it once `committed` or
-   * `failed`. Status reads that fail with a retryable or transport error are retried; any other
-   * error is thrown. Past `options.deadlineMs` it throws `GuardianExecutionWaitTimeoutError`.
-   * It never requests execution, so call {@link requestGuardianExecution} first.
+   * `failed`, rolling back the proposal's pending transaction on `failed`: GUARDIAN reports a
+   * failure only once the transaction cannot land. Status reads that fail with a retryable or
+   * transport error are retried; any other error is thrown. Past `options.deadlineMs` it throws
+   * `GuardianExecutionWaitTimeoutError`. It never requests execution, so call
+   * {@link requestGuardianExecution} first.
    */
   async waitForGuardianExecution(proposalId: string, options: ExecutionWaitOptions = {}): Promise<ProposalExecution> {
-    return new ExecutionWait(proposalId, options).run(
+    const execution = await new ExecutionWait(proposalId, options).run(
       () => this.guardian.getDeltaProposalExecution(this._accountId, proposalId),
       startWaitRuntime(),
     );
+    if (execution.state === 'failed') {
+      await this.rollBackPendingExecution(proposalId);
+    }
+    return execution;
   }
 
   /**
@@ -3847,6 +3985,10 @@ export class Multisig {
       // Re-execution would mutate the WASM account twice. The proposal ID,
       // the salt above and the guardian endpoint commitment provide the
       // binding checks for this type.
+      return txSummaryCommitment;
+    }
+
+    if ((await this.pendingExecutions.find(proposal.id).catch(() => undefined)) !== undefined) {
       return txSummaryCommitment;
     }
 

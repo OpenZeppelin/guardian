@@ -1,0 +1,167 @@
+//! Transactions of proposals that GUARDIAN executes, recorded as pending in the client's Miden
+//! store so their account and note changes, private output notes included, are local before the
+//! transaction lands and a sync commits them. Each record's transaction ID is kept in the store's
+//! settings under its proposal, so a record is found and rolled back by that ID, after a restart
+//! too: the transactions of competing proposals can share their notes and expiration, and only the
+//! ID tells them apart. Mirrors the TypeScript SDK's `PendingGuardianExecutions`.
+
+use miden_client::store::TransactionFilter;
+use miden_client::transaction::TransactionStatus;
+use miden_protocol::account::AccountId;
+use miden_protocol::transaction::TransactionId;
+
+use super::MultisigClient;
+use crate::error::{MultisigError, Result};
+use crate::local_execution::HeldTransaction;
+
+/// The settings key under which the transaction ID recorded for a proposal is kept.
+pub(super) fn pending_execution_key(account_id: AccountId, proposal_id: &str) -> String {
+    format!(
+        "guardian-pending-execution/{}/{}",
+        account_id.to_hex().to_lowercase(),
+        proposal_id.trim_start_matches("0x").to_ascii_lowercase()
+    )
+}
+
+impl MultisigClient {
+    /// Records a held proposal's transaction as pending and returns its ID, or `None` when it
+    /// does not. It records only when the store's account is at the state GUARDIAN pinned the
+    /// proposal to: on any other state the summary would not apply as executed, and the client
+    /// catches up on its next sync instead. A transaction whose ID cannot be kept is rolled back,
+    /// since nothing could find it again.
+    pub(super) async fn record_pending_execution(
+        &mut self,
+        proposal_id: &str,
+        transaction: &HeldTransaction,
+    ) -> Result<Option<TransactionId>> {
+        let account_id = self.require_account()?.id();
+        let account = self
+            .miden_client
+            .get_account(account_id)
+            .await
+            .map_err(|error| {
+                MultisigError::miden_client_with_context("failed to read the account", error)
+            })?;
+        let Some(account) = account else {
+            return Ok(None);
+        };
+        if account.nonce().as_canonical_u64() >= transaction.nonce {
+            return Ok(None);
+        }
+        if account.to_commitment() != self.get_pinned_base(&account_id, proposal_id).await? {
+            return Ok(None);
+        }
+        let id = self
+            .miden_client
+            .insert_pending_transaction(&transaction.tx_summary)
+            .await
+            .map_err(|error| {
+                MultisigError::miden_client_with_context(
+                    "failed to record the transaction as pending",
+                    error,
+                )
+            })?;
+        let kept = self
+            .miden_client
+            .set_setting(pending_execution_key(account_id, proposal_id), id)
+            .await;
+        if let Err(error) = kept {
+            let _ = self.miden_client.discard_pending_transaction(id).await;
+            return Err(MultisigError::miden_client_with_context(
+                "failed to keep the pending transaction's ID, so it was rolled back",
+                error,
+            ));
+        }
+        self.refresh_cached_account_logged().await;
+        Ok(Some(id))
+    }
+
+    /// The ID of the pending transaction this client recorded in its Miden store for a proposal
+    /// it asked GUARDIAN to execute, or `None` when the store holds none: nothing was recorded,
+    /// or it has since been committed or discarded. Track the transaction with it as with one
+    /// this client submitted. Mirrors the TypeScript SDK's `pendingExecutionTransactionId`.
+    pub async fn pending_execution_transaction_id(
+        &self,
+        proposal_id: &str,
+    ) -> Result<Option<TransactionId>> {
+        let account_id = self.require_account()?.id();
+        let key = pending_execution_key(account_id, proposal_id);
+        let Some(id) = self
+            .miden_client
+            .get_setting::<TransactionId>(key.clone())
+            .await
+            .map_err(|error| {
+                MultisigError::miden_client_with_context(
+                    "failed to read the pending transaction's ID",
+                    error,
+                )
+            })?
+        else {
+            return Ok(None);
+        };
+        let uncommitted = self
+            .miden_client
+            .get_transactions(TransactionFilter::Uncommitted)
+            .await
+            .map_err(|error| {
+                MultisigError::miden_client_with_context(
+                    "failed to read pending transactions",
+                    error,
+                )
+            })?;
+        let pending = uncommitted
+            .iter()
+            .any(|record| record.id == id && matches!(record.status, TransactionStatus::Pending));
+        if pending {
+            return Ok(Some(id));
+        }
+        self.forget_pending_execution(key).await?;
+        Ok(None)
+    }
+
+    /// Rolls back the pending transaction this client recorded for a proposal when it asked
+    /// GUARDIAN to execute it, restoring the account and releasing its notes, and returns whether
+    /// the store held one. Call it once GUARDIAN reports the execution `failed`, as
+    /// [`wait_for_guardian_execution`](Self::wait_for_guardian_execution) does, for an app that
+    /// polls [`execution_status`](Self::execution_status) itself. Mirrors the TypeScript SDK's
+    /// `discardPendingExecution`.
+    pub async fn discard_pending_execution(&mut self, proposal_id: &str) -> Result<bool> {
+        let Some(id) = self.pending_execution_transaction_id(proposal_id).await? else {
+            return Ok(false);
+        };
+        let discarded = self
+            .miden_client
+            .discard_pending_transaction(id)
+            .await
+            .map_err(|error| {
+                MultisigError::miden_client_with_context(
+                    "failed to discard the pending transaction",
+                    error,
+                )
+            })?;
+        let account_id = self.require_account()?.id();
+        self.forget_pending_execution(pending_execution_key(account_id, proposal_id))
+            .await?;
+        self.refresh_cached_account_logged().await;
+        Ok(discarded)
+    }
+
+    async fn refresh_cached_account_logged(&mut self) {
+        if let Err(error) = self.refresh_cached_account_from_store().await {
+            tracing::warn!(%error, "reloading the account after a pending transaction change failed");
+        }
+    }
+
+    async fn forget_pending_execution(&self, key: String) -> Result<()> {
+        self.miden_client
+            .remove_setting(key)
+            .await
+            .map(|_| ())
+            .map_err(|error| {
+                MultisigError::miden_client_with_context(
+                    "failed to forget the pending transaction's ID",
+                    error,
+                )
+            })
+    }
+}

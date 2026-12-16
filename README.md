@@ -9,8 +9,8 @@
 Warning: This is a work in progress.
 
 > **Miden version baseline**: the Rust workspace and the TypeScript multisig
-> SDK both track **Miden v0.19** with exact pins (`miden-client`,
-> `miden-protocol`, `miden-standards` and `@miden-sdk/miden-sdk` 0.19.0). Run
+> SDK both track **Miden v0.19** with exact pins (`miden-protocol` and
+> `miden-standards` 0.19.0, `miden-client` and `@miden-sdk/miden-sdk` 0.19.1). Run
 > against a node on 0.18. Accounts, local stores, and networks from v0.16 do
 > not interoperate; see [Troubleshooting](docs/TROUBLESHOOTING.md) and
 > [Miden compatibility](docs/MIDEN_COMPATIBILITY.md).

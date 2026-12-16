@@ -758,7 +758,7 @@ others; only the check itself writes `verified`, and a freshly parsed,
 imported or created proposal is `unchecked`. `retryable: true` means the
 re-execution hit a transient node error and the proposal may verify on
 the next sync; `retryable: false` means it cannot be reproduced (tampered
-metadata, for example) and has to be re-proposed. Verification is deliberately not part of `status`: a fully
+metadata, for example) and has to be re-proposed. A proposal whose GUARDIAN execution this client recorded counts as verified while its transaction is pending. Verification is deliberately not part of `status`: a fully
 signed proposal can be dead, so `'ready'` keeps meaning "threshold met"
 and `isProposalActionable(proposal)` answers "verified and ready".
 `signProposal` and `executeProposal` re-verify the one proposal they act
@@ -836,6 +836,28 @@ if (execution.state === 'failed') {
   console.error(execution.error?.code, execution.error?.message);
 }
 ```
+
+Before the request, `requestGuardianExecution` records the proposal's transaction as pending in
+the Miden store (`transactions.insertPending` in `@miden-sdk/miden-sdk`), when the store holds the
+account at the proposal's base state. The account and its notes, private output notes included,
+then already show it, and a sync commits it once it lands. Its ID is kept in the store's settings
+under the proposal, and `pendingExecutionTransactionId(proposalId)` returns it, or `null`. A
+failure to record, such as an unreachable Miden node, is logged and the request goes on without it.
+
+When the request fails, a client-error (4xx) refusal Guardian answered, other than a busy one, rolls back the
+transaction this request recorded and is thrown. Any other failure (a lost answer, a server error,
+a busy refusal) may have started the execution, and a pending transaction an earlier request left
+may still land: the pending transaction stays and the request throws
+`GuardianExecutionInDoubtError` with `proposalId`, `pendingTransactionId` and the request's error
+as `cause`. The app decides when such a transaction can no longer land, for example once Guardian keeps
+reporting no execution of the proposal, and calls `discardPendingExecution(proposalId)`.
+`waitForGuardianExecution` rolls the pending transaction back when the execution is `failed`; an
+app that polls `executionStatus` itself calls `discardPendingExecution` then. It returns whether
+the store held a pending transaction and throws if the rollback fails, while a rollback the
+request or the wait makes is only logged. From `@miden-sdk/miden-sdk` 0.19.2, a sync never discards the pending transaction as
+stale: it stays until it commits, is rolled back, or the proposal's approval window expires.
+`syncState` rolls back a leftover one once Guardian's canonical state holds another commitment at
+its nonce.
 
 `executionStatus(proposalId)` reads the latest execution once and `currentExecution()` the
 account's in-flight one. `waitForGuardianExecution(proposalId, options)` only reads: it polls

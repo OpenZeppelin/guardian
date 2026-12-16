@@ -332,6 +332,15 @@ impl MultisigClient {
             )));
         }
         let target_signers = proposal.target_signers(&account)?;
+        if self
+            .pending_execution_transaction_id(&proposal.id)
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            return Ok(());
+        }
         // The rebuild reads the chain's fee faucet from the synced protocol
         // configuration and executes at the tip, so the store has to have
         // synced to the block the summary binds; a cosigner that has only

@@ -353,9 +353,8 @@ impl MultisigClient {
         Ok(())
     }
 
-    async fn refresh_cached_account_from_store(&mut self) -> Result<()> {
-        if let Some(current) = self.account.take() {
-            let account_id = current.id();
+    pub(super) async fn refresh_cached_account_from_store(&mut self) -> Result<()> {
+        if let Some(account_id) = self.account.as_ref().map(MultisigAccount::id) {
             let account_record = self
                 .miden_client
                 .get_account(account_id)
@@ -492,6 +491,46 @@ impl MultisigClient {
         }
     }
 
+    /// Rolls back the pending transaction the local account reflects, a GUARDIAN execution left
+    /// over for example, once GUARDIAN's canonical state holds another commitment at the same
+    /// nonce: another transaction landed there, so it can no longer land. A failure to roll back
+    /// is logged and the local state kept.
+    pub(super) async fn discard_superseded_transaction(&mut self, local_commitment: Word) -> bool {
+        let Ok(account) = self.require_account() else {
+            return false;
+        };
+        let account_id = account.id();
+        let pending = match self
+            .miden_client
+            .get_transactions(TransactionFilter::Uncommitted)
+            .await
+        {
+            Ok(pending) => pending,
+            Err(error) => {
+                tracing::warn!(%error, "failed to read pending transactions; keeping the local state");
+                return false;
+            }
+        };
+        let Some(superseded) = pending.into_iter().find(|record| {
+            matches!(record.status, TransactionStatus::Pending)
+                && record.details.account_id == account_id
+                && record.details.final_account_state == local_commitment
+        }) else {
+            return false;
+        };
+        match self
+            .miden_client
+            .discard_pending_transaction(superseded.id)
+            .await
+        {
+            Ok(discarded) => discarded,
+            Err(error) => {
+                tracing::warn!(%error, "rolling back a superseded pending transaction failed");
+                false
+            }
+        }
+    }
+
     /// Internal sync from GUARDIAN that returns whether the account was updated.
     ///
     /// Starts with the canonical-nonce pre-check (issue #191): when GUARDIAN's
@@ -517,6 +556,13 @@ impl MultisigClient {
                 ))
             })?;
         let head = CanonicalHead::from_response(&head)?;
+        if head.nonce == local_nonce
+            && head.commitment != local_commitment
+            && self.discard_superseded_transaction(local_commitment).await
+        {
+            self.refresh_cached_account_from_store().await?;
+            return Box::pin(self.sync_from_guardian_internal()).await;
+        }
         let mut abandoned_against = None;
         if head.is_not_ahead_of(local_nonce, local_commitment) {
             if head.commitment == local_commitment
