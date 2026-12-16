@@ -139,10 +139,10 @@ impl MultisigClient {
                     error,
                 )
             })?;
+        self.refresh_cached_account_logged().await;
         let account_id = self.require_account()?.id();
         self.forget_pending_execution(pending_execution_key(account_id, proposal_id))
             .await?;
-        self.refresh_cached_account_logged().await;
         Ok(discarded)
     }
 
