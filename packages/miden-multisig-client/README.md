@@ -844,18 +844,23 @@ then already show it, and a sync commits it once it lands. Its ID is kept in the
 under the proposal, and `pendingExecutionTransactionId(proposalId)` returns it, or `null`. A
 failure to record, such as an unreachable Miden node, is logged and the request goes on without it.
 
-When the request fails, a client-error (4xx) refusal Guardian answered, other than a busy one, rolls back the
-transaction this request recorded and is thrown. Any other failure (a lost answer, a server error,
-a busy refusal) may have started the execution, and a pending transaction an earlier request left
-may still land: the pending transaction stays and the request throws
-`GuardianExecutionInDoubtError` with `proposalId`, `pendingTransactionId` and the request's error
-as `cause`. The app decides when such a transaction can no longer land, for example once Guardian keeps
-reporting no execution of the proposal, and calls `discardPendingExecution(proposalId)`.
-`waitForGuardianExecution` rolls the pending transaction back when the execution is `failed`; an
-app that polls `executionStatus` itself calls `discardPendingExecution` then. It returns whether
-the store held a pending transaction and throws if the rollback fails, while a rollback the
-request or the wait makes is only logged. From `@miden-sdk/miden-sdk` 0.19.2, a sync never discards the pending transaction as
-stale: it stays until it commits, is rolled back, or the proposal's approval window expires.
+When the request fails, a client-error (4xx) refusal Guardian answered, other than a busy one, rolls
+back the transaction this request recorded and is thrown. Any other failure (a lost answer, a server
+error, a busy refusal) may have started the execution, and a pending transaction an earlier request
+left may still land: the pending transaction stays and the request throws
+`GuardianExecutionInDoubtError` with `proposalId`, `pendingTransactionId` and the request's error as
+`cause`. Guardian reporting no execution of the proposal does not settle it, since a request still
+on its way can start one later. A request for a proposal whose request is still under way shares
+that request's outcome. `waitForGuardianExecution` rolls the pending transaction back when the
+execution is `failed`; an app that polls `executionStatus` itself calls
+`discardPendingExecution(proposalId)` then, or once it otherwise knows the transaction cannot land.
+It returns whether the store held a pending transaction and throws if the rollback fails, while a
+rollback the request or the wait makes is only logged.
+
+`@miden-sdk/miden-sdk` 0.19.1, which this release pins, discards a pending transaction as stale once
+a sync passes 20 blocks after it was recorded, so an execution Guardian has not landed by then
+leaves the store and the client catches up when it syncs after it lands. From 0.19.2 the pending
+transaction stays until it commits, is rolled back, or the proposal's approval window expires.
 `syncState` rolls back a leftover one once Guardian's canonical state holds another commitment at
 its nonce.
 
