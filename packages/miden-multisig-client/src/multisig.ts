@@ -1747,7 +1747,7 @@ export class Multisig {
     requestError: unknown,
   ): Promise<unknown> {
     if (isConclusiveRefusal(requestError) && recordedTransactionId !== null) {
-      await this.rollBackPendingExecution(proposalId);
+      await this.rollBackRecordedExecution(proposalId, recordedTransactionId);
       return requestError;
     }
     return this.inDoubt(proposalId, recordedTransactionId, requestError);
@@ -1773,6 +1773,16 @@ export class Multisig {
     await this.discardPendingExecution(proposalId).catch((rollback) =>
       console.warn(`Rolling back the pending transaction of ${proposalId} failed`, rollback),
     );
+  }
+
+  private async rollBackRecordedExecution(proposalId: string, transactionId: string): Promise<void> {
+    await this.queuePendingChange(async () => {
+      try {
+        return await this.pendingExecutions.discardRecorded(proposalId, transactionId);
+      } finally {
+        await this.refreshConfigAfterPendingChange();
+      }
+    }).catch((rollback) => console.warn(`Rolling back the pending transaction of ${proposalId} failed`, rollback));
   }
 
   /**

@@ -161,6 +161,34 @@ describe('PendingGuardianExecutions', () => {
     expect(values.get(KEY)).toEqual([...hexToBytes(OTHER_TX)]);
   });
 
+  it('returns the ID of a transaction it could neither keep nor roll back', async () => {
+    const { client, transactions, settings } = midenClient();
+    settings.set.mockRejectedValueOnce(new Error('settings are unavailable'));
+    transactions.discardPending.mockRejectedValueOnce(new Error('the store is closed'));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await expect(
+      executions(client).record(PROPOSAL_ID, proposal, accountAtNonce(4), pinnedTo(BASE)),
+    ).resolves.toBe(ORDER_TX);
+  });
+
+  it('discards a recorded transaction by its ID and keeps a key naming another one', async () => {
+    const { client, transactions, values } = midenClient({ stored: OTHER_TX });
+
+    await expect(executions(client).discardRecorded(PROPOSAL_ID, ORDER_TX)).resolves.toBe(true);
+
+    expect(transactions.discardPending).toHaveBeenCalledWith(ORDER_TX);
+    expect(values.get(KEY)).toEqual([...hexToBytes(OTHER_TX)]);
+  });
+
+  it('discards a recorded transaction by its ID and forgets the key naming it', async () => {
+    const { client, values } = midenClient({ stored: ORDER_TX });
+
+    await expect(executions(client).discardRecorded(PROPOSAL_ID, ORDER_TX)).resolves.toBe(true);
+
+    expect(values.size).toBe(0);
+  });
+
   it('discards nothing for a proposal it recorded nothing for', async () => {
     const { client, transactions } = midenClient({ pending: [transaction(ORDER_TX)] });
 

@@ -361,21 +361,21 @@ impl MultisigClient {
     ) -> MultisigError {
         match failure {
             StatusReadFailure::Connection(error) => {
-                if recorded.is_some() {
-                    self.roll_back_pending_execution(proposal_id).await;
+                if let Some(id) = recorded {
+                    self.roll_back_recorded_execution(proposal_id, id).await;
                 }
                 error
             }
-            StatusReadFailure::Guardian(error)
-                if recorded.is_some() && is_conclusive_refusal(&error) =>
-            {
-                self.roll_back_pending_execution(proposal_id).await;
-                execution_refusal(error, proposal_id)
-            }
-            StatusReadFailure::Guardian(error) => {
-                self.in_doubt(proposal_id, recorded, execution_refusal(error, proposal_id))
-                    .await
-            }
+            StatusReadFailure::Guardian(error) => match recorded {
+                Some(id) if is_conclusive_refusal(&error) => {
+                    self.roll_back_recorded_execution(proposal_id, id).await;
+                    execution_refusal(error, proposal_id)
+                }
+                _ => {
+                    self.in_doubt(proposal_id, recorded, execution_refusal(error, proposal_id))
+                        .await
+                }
+            },
         }
     }
 
@@ -402,6 +402,16 @@ impl MultisigClient {
                 cause: Box::new(cause),
             },
             None => cause,
+        }
+    }
+
+    async fn roll_back_recorded_execution(&mut self, proposal_id: &str, id: TransactionId) {
+        if let Err(rollback) = self.discard_recorded_execution(proposal_id, id).await {
+            tracing::warn!(
+                proposal_id,
+                error = %rollback,
+                "rolling back the pending transaction failed"
+            );
         }
     }
 

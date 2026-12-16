@@ -28,7 +28,8 @@ impl MultisigClient {
     /// does not. It records only when the store's account is at the state GUARDIAN pinned the
     /// proposal to: on any other state the summary would not apply as executed, and the client
     /// catches up on its next sync instead. A transaction whose ID cannot be kept is rolled back,
-    /// since nothing could find it again.
+    /// since nothing could find it again by its proposal; when that rollback fails too, its ID is
+    /// still returned, so the request can settle it.
     pub(super) async fn record_pending_execution(
         &mut self,
         proposal_id: &str,
@@ -66,11 +67,20 @@ impl MultisigClient {
             .set_setting(pending_execution_key(account_id, proposal_id), id)
             .await;
         if let Err(error) = kept {
-            let _ = self.miden_client.discard_pending_transaction(id).await;
-            return Err(MultisigError::miden_client_with_context(
-                "failed to keep the pending transaction's ID, so it was rolled back",
-                error,
-            ));
+            match self.miden_client.discard_pending_transaction(id).await {
+                Ok(_) => {
+                    return Err(MultisigError::miden_client_with_context(
+                        "failed to keep the pending transaction's ID, so it was rolled back",
+                        error,
+                    ));
+                }
+                Err(rollback) => tracing::warn!(
+                    proposal_id,
+                    %error,
+                    %rollback,
+                    "the pending transaction's ID could not be kept nor the transaction rolled back"
+                ),
+            }
         }
         self.refresh_cached_account_logged().await;
         Ok(Some(id))
@@ -143,6 +153,41 @@ impl MultisigClient {
         let account_id = self.require_account()?.id();
         self.forget_pending_execution(pending_execution_key(account_id, proposal_id))
             .await?;
+        Ok(discarded)
+    }
+
+    /// Rolls back the pending transaction a request recorded, by its ID, and forgets its proposal's
+    /// key while the key still names it.
+    pub(super) async fn discard_recorded_execution(
+        &mut self,
+        proposal_id: &str,
+        id: TransactionId,
+    ) -> Result<bool> {
+        let discarded = self
+            .miden_client
+            .discard_pending_transaction(id)
+            .await
+            .map_err(|error| {
+                MultisigError::miden_client_with_context(
+                    "failed to discard the pending transaction",
+                    error,
+                )
+            })?;
+        self.refresh_cached_account_logged().await;
+        let key = pending_execution_key(self.require_account()?.id(), proposal_id);
+        let kept = self
+            .miden_client
+            .get_setting::<TransactionId>(key.clone())
+            .await
+            .map_err(|error| {
+                MultisigError::miden_client_with_context(
+                    "failed to read the pending transaction's ID",
+                    error,
+                )
+            })?;
+        if kept == Some(id) {
+            self.forget_pending_execution(key).await?;
+        }
         Ok(discarded)
     }
 

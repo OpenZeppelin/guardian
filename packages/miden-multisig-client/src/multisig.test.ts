@@ -11561,22 +11561,27 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
         vi.spyOn(held.multisig as any, 'readStoreAccount').mockResolvedValue({});
         vi.spyOn((held.multisig as any).pendingExecutions, 'record').mockResolvedValue(recorded ? RECORDED_TX : null);
         const discard = vi.spyOn((held.multisig as any).pendingExecutions, 'discard').mockResolvedValue(true);
+        const discardRecorded = vi
+          .spyOn((held.multisig as any).pendingExecutions, 'discardRecorded')
+          .mockResolvedValue(true);
+        vi.spyOn(held.multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
         const find = vi
           .spyOn((held.multisig as any).pendingExecutions, 'find')
           .mockResolvedValue({ id: () => ({ toHex: () => LEFTOVER_TX }) });
         const status = vi.spyOn(guardian, 'getDeltaProposalExecution');
-        return { ...held, discard, find, status };
+        return { ...held, discard, discardRecorded, find, status };
       }
 
       it('rolls back and rethrows a refusal GUARDIAN answered, without reading the execution', async () => {
-        const { multisig, execute, discard, status } = recordedRequest();
+        const { multisig, execute, discard, discardRecorded, status } = recordedRequest();
         execute.mockRejectedValueOnce(guardianError(409, 'GUARDIAN_EXECUTION_CONFLICT'));
 
         const error = await multisig.requestGuardianExecution(proposalId).catch((e: unknown) => e);
 
         expect(error).toBeInstanceOf(GuardianExecutionRefusedError);
         expect((error as GuardianExecutionRefusedError).code).toBe('GUARDIAN_EXECUTION_CONFLICT');
-        expect(discard).toHaveBeenCalledWith(proposalId);
+        expect(discardRecorded).toHaveBeenCalledWith(proposalId, RECORDED_TX);
+        expect(discard).not.toHaveBeenCalled();
         expect(status).not.toHaveBeenCalled();
       });
 
@@ -11642,8 +11647,8 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       });
 
       it('keeps the refusal when rolling back the pending transaction fails', async () => {
-        const { multisig, execute, discard } = recordedRequest();
-        discard.mockRejectedValue(new Error('the store is closed'));
+        const { multisig, execute, discardRecorded } = recordedRequest();
+        discardRecorded.mockRejectedValue(new Error('the store is closed'));
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         execute.mockRejectedValueOnce(guardianError(409, 'GUARDIAN_EXECUTION_CONFLICT'));
 

@@ -28,7 +28,8 @@ export class PendingGuardianExecutions {
    * It records only when `account` is at the state GUARDIAN pinned the proposal to, which
    * `readPinnedBase` returns: on any other state the summary would not apply as executed, and
    * the client catches up on its next sync instead. A transaction whose ID cannot be kept is
-   * rolled back, since nothing could find it again.
+   * rolled back, since nothing could find it again by its proposal; when that rollback fails too,
+   * its ID is still returned, so the request can settle it.
    */
   async record(
     proposalId: string,
@@ -48,7 +49,15 @@ export class PendingGuardianExecutions {
     try {
       await this.midenClient.settings.set(this.keyOf(proposalId), hexToBytes(transactionId));
     } catch (error) {
-      await this.midenClient.transactions.discardPending(inserted).catch(() => false);
+      try {
+        await this.midenClient.transactions.discardPending(inserted);
+      } catch (rollback) {
+        console.warn(
+          `The pending transaction ${transactionId} of ${proposalId} could not be kept nor rolled back`,
+          { error, rollback },
+        );
+        return transactionId;
+      }
       throw error;
     }
     return transactionId;
@@ -81,6 +90,18 @@ export class PendingGuardianExecutions {
     const transactionId = normalizeHexWord(record.id().toHex());
     const discarded = await this.midenClient.transactions.discardPending(record.id());
     if ((await this.keptTransactionId(proposalId)) === transactionId) {
+      await this.midenClient.settings.remove(this.keyOf(proposalId));
+    }
+    return discarded;
+  }
+
+  /**
+   * Rolls back the pending transaction a request recorded, by its ID, and forgets its proposal's
+   * key while the key still names it.
+   */
+  async discardRecorded(proposalId: string, transactionId: string): Promise<boolean> {
+    const discarded = await this.midenClient.transactions.discardPending(normalizeHexWord(transactionId));
+    if ((await this.keptTransactionId(proposalId)) === normalizeHexWord(transactionId)) {
       await this.midenClient.settings.remove(this.keyOf(proposalId));
     }
     return discarded;
