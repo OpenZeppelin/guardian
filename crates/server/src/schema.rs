@@ -200,7 +200,7 @@ diesel::table! {
 diesel::table! {
     /// Representation of the `auth_sessions` table.
     ///
-    /// Shared operator/EVM session store for horizontal scaling (issue #242).
+    /// Shared session store for horizontal scaling (issue #242).
     auth_sessions (realm, token_digest) {
         realm -> Text,
         token_digest -> Bytea,
@@ -214,7 +214,7 @@ diesel::table! {
 diesel::table! {
     /// Representation of the `auth_challenges` table.
     ///
-    /// Shared operator/EVM login-challenge store for horizontal scaling
+    /// Shared operator login-challenge store for horizontal scaling
     /// (issue #242). Composite key `(realm, challenge_key)`.
     auth_challenges (realm, challenge_key) {
         realm -> Text,

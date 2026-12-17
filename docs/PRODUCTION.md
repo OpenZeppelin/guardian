@@ -596,7 +596,7 @@ Full configuration and a dev walkthrough are in
 ## Upgrading to Miden 0.17
 
 > **One-time, irreversible: the first 0.17 deploy wipes all pre-0.17 Miden
-> account data. EVM accounts are unaffected.** Stored 0.16 Miden states, deltas,
+> account data.** Stored 0.16 Miden states, deltas,
 > proposals, and metadata can no longer be deserialized or recomputed, and cannot
 > be migrated. For what changed on the Miden side and why none of it survives, see
 > [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#guardian-018x-and-019x-on-miden-017).
@@ -778,7 +778,7 @@ behavior:
 ## Upgrading to Miden 0.16
 
 > **One-time, irreversible: the first 0.16 deploy wipes all pre-0.16 Miden
-> account data. EVM accounts are unaffected.** Stored 0.15 Miden states, deltas,
+> account data.** Stored 0.15 Miden states, deltas,
 > proposals, and metadata can no longer be deserialized or recomputed, and cannot
 > be migrated. For what changed on the Miden side and why none of it survives, see
 > [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#guardian-017x-on-miden-016).
@@ -827,7 +827,7 @@ Operator actions, in order:
    and will not deserialize.
 5. **Recreate and re-register accounts.** There is no in-place account
    migration; users re-establish custody accounts and register them on the
-   Guardian. EVM accounts continue operating unchanged.
+   Guardian.
 6. **Discard all pending and offline proposals.** Exported proposal files and
    unexecuted pending proposals from 0.15 are bound to the old summary layout
    and procedure roots, so they can never execute.
