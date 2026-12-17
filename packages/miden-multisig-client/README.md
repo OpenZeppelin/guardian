@@ -214,6 +214,50 @@ select (for example `select falcon`). Through 0.18.3, `PublicKeyFormat.parse`
 labelled every 32-byte input `falcon`; callers that read its `scheme` must now
 handle `null`.
 
+#### Wallets that refuse raw words
+
+A wallet may refuse `signBytes(data, 'word')`, because it will not sign what it
+cannot show (Bread 1.18.1 and later does, for every account type). Such a
+wallet offers dedicated requests instead, and `MidenWalletSigner` uses them
+when the wallet object passed to it has them:
+
+```typescript
+const signer = new MidenWalletSigner(
+  {
+    signBytes: (data, kind) => adapter.signBytes(data, kind),
+    // Guardian authentication: an account request, a lookup, a session grant or a revoke-all.
+    requestGuardianAuth: (request) => adapter.requestGuardianAuth(request),
+    // Proposal approval: the wallet receives the transaction summary and shows it.
+    requestProposalApproval: (request) => adapter.requestProposalApproval(request),
+  },
+  commitment,
+  scheme,
+  undefined,
+  publicKeyHex,
+  { guardianEndpoint: 'https://guardian.example' },
+);
+```
+
+The adapter calls above stand for whatever your wallet adapter names them; the
+signer only needs the two functions.
+
+- `requestGuardianAuth` receives a `WalletGuardianAuthRequest`: its `kind`, the
+  fields that kind is made of, the signer's key commitment, the Guardian
+  endpoint when you gave one, and the `digest` the signer computed.
+- `requestProposalApproval` receives a `WalletProposalApprovalRequest`: the
+  base64 transaction summary, its commitment, the multisig account id, and the
+  same key commitment and endpoint.
+- Both return a `WalletCosignature`: the raw signature in hex (no scheme tag
+  byte), the scheme, the commitment the wallet signed, and for ECDSA the public
+  key.
+
+The signer rejects an answer whose `signedCommitment` is not the one it
+requested, whose scheme is not the signer's, or whose ECDSA public key does not
+match the signer's commitment. With `requestProposalApproval` present, the
+multisig client approves proposals through `Signer.signProposal`, which carries
+the summary, and `signCommitment` throws: the wallet has nothing to show for a
+bare commitment. A wallet without these functions is used as before.
+
 The nested `prover` configuration is optional. Without it, the injected Miden
 client's prover is preserved. By default, cloneable remote provers get two total
 attempts; endpoint-less injected provers, including local and callback provers,

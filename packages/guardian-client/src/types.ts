@@ -21,6 +21,15 @@ export interface Signer {
   signCommitment(commitmentHex: string): Promise<string> | string;
 
   /**
+   * Approve a proposal with its transaction summary in hand, for signers that
+   * show the transaction before they sign (a wallet that refuses a bare
+   * commitment). The result is a signature over `commitment`, exactly as
+   * {@link signCommitment} returns it. Optional: when absent, proposals are
+   * approved through {@link signCommitment}.
+   */
+  signProposal?(proposal: ProposalToSign): Promise<string> | string;
+
+  /**
    * Sign the lookup-bound digest for `/state/lookup`. The implementation
    * Raw signers sign `LookupAuthMessage::to_word(timestamp_ms, key_commitment)`;
    * EIP-712 signers sign that hash as `GuardianLookup(bytes32 lookupHash)`.
@@ -53,6 +62,16 @@ export interface Signer {
     signerCommitment: string,
     timestampMs: number
   ): Promise<string> | string;
+}
+
+/** A proposal as a signer that shows it before signing receives it. */
+export interface ProposalToSign {
+  /** Hex commitment of the transaction summary: the proposal id, and what is signed. */
+  commitment: string;
+  /** Base64 of the serialized `TransactionSummary`. */
+  txSummary: string;
+  /** Hex id of the multisig account the proposal belongs to. */
+  accountId: string;
 }
 
 /**

@@ -1,8 +1,8 @@
-import type { RequestAuthPayload, SessionGrantFields } from '@openzeppelin/guardian-client';
+import type { ProposalToSign, RequestAuthPayload, SessionGrantFields } from '@openzeppelin/guardian-client';
 import type { Signer, SignatureScheme } from '../types.js';
 import { AuthDigest } from '../utils/digest.js';
 import { EcdsaFormat } from '../utils/ecdsa.js';
-import { bytesToHex, normalizeHexWord } from '../utils/encoding.js';
+import { bytesToHex, ensureHexPrefix, normalizeHexWord } from '../utils/encoding.js';
 import { lookupAuthDigest } from '../lookupAuth.js';
 import { sessionGrantDigest, sessionRevokeAllDigest } from '../session/grant.js';
 import {
@@ -10,7 +10,7 @@ import {
   FALCON_AUTH_SCHEME_ID,
   tryComputeEcdsaCommitmentHex,
 } from '../utils/signature.js';
-import { wordToBytes } from '../utils/word.js';
+import { wordToBytes, wordToHex } from '../utils/word.js';
 
 export interface WalletSigningContext {
   /**
@@ -28,6 +28,85 @@ export interface WalletSigningContext {
    * be recovered, and the signer fails closed when `publicKey` is read.
    */
   signBytes(data: Uint8Array, kind: 'word' | 'signingInputs'): Promise<Uint8Array>;
+
+  /**
+   * Ask the wallet to authenticate to a Guardian with a request it can read
+   * and show, instead of a raw word. A wallet that refuses raw words (it must
+   * not sign what it cannot display) offers this. When present, every Guardian
+   * authentication this signer produces goes through it and `signBytes` is not
+   * used for them.
+   */
+  requestGuardianAuth?(request: WalletGuardianAuthRequest): Promise<WalletCosignature>;
+
+  /**
+   * Ask the wallet to approve a multisig proposal from its transaction
+   * summary, which the wallet deserializes, shows and commits to itself. When
+   * present, proposals are approved only through it: this signer then refuses
+   * {@link MidenWalletSigner.signCommitment}, which has no summary to show.
+   */
+  requestProposalApproval?(request: WalletProposalApprovalRequest): Promise<WalletCosignature>;
+}
+
+/** What every dedicated Guardian authentication request carries. */
+interface WalletGuardianAuthBase {
+  version: 1;
+  /** The Guardian this signer talks to, when the app told the signer. */
+  guardianEndpoint?: string;
+  /** Hex commitment of the key the wallet is asked to sign with. */
+  signerCommitment: string;
+  /**
+   * Hex digest this signer computed for the request. The wallet recomputes it
+   * from the fields; this value lets it detect a mismatch, and the signer
+   * requires the wallet to report having signed exactly it.
+   */
+  digest: string;
+}
+
+/**
+ * A Guardian authentication the wallet is asked to sign, named for what it is.
+ * `accountRequest` authenticates one request for one account (`requestPayload`
+ * holds the canonical request bytes; absent for a request without a body);
+ * `lookup` finds the accounts of a key; `sessionGrant` and `sessionRevokeAll`
+ * start and end delegated sessions.
+ */
+export type WalletGuardianAuthRequest = WalletGuardianAuthBase &
+  (
+    | { kind: 'accountRequest'; accountId: string; timestamp: number; requestPayload?: Uint8Array }
+    | { kind: 'lookup'; keyCommitment: string; timestampMs: number }
+    | { kind: 'sessionGrant'; grant: SessionGrantFields }
+    | { kind: 'sessionRevokeAll'; timestampMs: number }
+  );
+
+/** A multisig proposal the wallet is asked to approve. */
+export interface WalletProposalApprovalRequest {
+  version: 1;
+  /** Base64 of the serialized `TransactionSummary`. */
+  txSummary: string;
+  /** Hex commitment of that summary, as this signer computed it. */
+  commitment: string;
+  /** Hex id of the multisig account the proposal belongs to. */
+  multisigAccountId: string;
+  /** The Guardian this signer talks to, when the app told the signer. */
+  guardianEndpoint?: string;
+  /** Hex commitment of the key the wallet is asked to sign with. */
+  signerCommitment: string;
+}
+
+/** The wallet's answer to a dedicated request. */
+export interface WalletCosignature {
+  /** Hex of the raw signature, without the SDK's leading scheme tag byte. */
+  signature: string;
+  scheme: SignatureScheme;
+  /** Hex ECDSA public key (33 or 65 bytes); required to be the signer's key when present. */
+  publicKey?: string;
+  /** Hex commitment the wallet signed. Must be the one that was requested. */
+  signedCommitment: string;
+}
+
+/** Settings of a {@link MidenWalletSigner} beyond its key. */
+export interface MidenWalletSignerOptions {
+  /** The Guardian this signer talks to; passed to the wallet so it can show it. */
+  guardianEndpoint?: string;
 }
 
 export class MidenWalletSigner implements Signer {
@@ -39,6 +118,15 @@ export class MidenWalletSigner implements Signer {
   private resolvedPublicKey: string | null;
   private lastSignedMessage: Uint8Array | null = null;
   private lastSignature: Uint8Array | null = null;
+  private readonly guardianEndpoint: string | undefined;
+  /** The ECDSA public key a dedicated request's answer carried. */
+  private walletPublicKey: string | null = null;
+  /**
+   * Approve a proposal from its transaction summary. Defined only for a wallet
+   * that offers {@link WalletSigningContext.requestProposalApproval}, so the
+   * multisig client hands the summary over exactly when the wallet can use it.
+   */
+  readonly signProposal?: (proposal: ProposalToSign) => Promise<string>;
 
   constructor(
     wallet: WalletSigningContext,
@@ -46,11 +134,28 @@ export class MidenWalletSigner implements Signer {
     scheme: SignatureScheme,
     localAuthSigner?: Signer,
     publicKey?: string,
+    options: MidenWalletSignerOptions = {},
   ) {
     this.wallet = wallet;
     this.commitment = commitment;
     this.scheme = scheme;
     this.localAuthSigner = localAuthSigner ?? null;
+    this.guardianEndpoint = options.guardianEndpoint;
+    const requestProposalApproval = wallet.requestProposalApproval?.bind(wallet);
+    if (requestProposalApproval) {
+      this.signProposal = async (proposal) =>
+        this.acceptCosignature(
+          await requestProposalApproval({
+            version: 1,
+            txSummary: proposal.txSummary,
+            commitment: proposal.commitment,
+            multisigAccountId: proposal.accountId,
+            ...this.endpointField(),
+            signerCommitment: this.commitment,
+          }),
+          proposal.commitment,
+        );
+    }
 
     if (scheme === 'ecdsa') {
       this.explicitPublicKey = publicKey == null ? null : validateEcdsaPublicKeyHex(publicKey);
@@ -84,6 +189,10 @@ export class MidenWalletSigner implements Signer {
 
     if (this.localAuthSigner !== null) {
       return this.verifyAndCache(validateEcdsaPublicKeyHex(this.localAuthSigner.publicKey), false);
+    }
+
+    if (this.walletPublicKey !== null) {
+      return this.verifyAndCache(this.walletPublicKey, false);
     }
 
     if (this.lastSignature === null || this.lastSignedMessage === null) {
@@ -146,7 +255,7 @@ export class MidenWalletSigner implements Signer {
       return this.localAuthSigner.signAccountIdWithTimestamp(accountId, timestamp);
     }
     const word = AuthDigest.fromAccountIdWithTimestamp(accountId, timestamp);
-    return this.signWord(word);
+    return this.signAuth(word, { kind: 'accountRequest', accountId, timestamp });
   }
 
   async signRequest(
@@ -157,10 +266,21 @@ export class MidenWalletSigner implements Signer {
     if (this.localAuthSigner?.signRequest) {
       return this.localAuthSigner.signRequest(accountId, timestamp, requestPayload);
     }
-    return this.signWord(AuthDigest.fromRequest(accountId, timestamp, requestPayload));
+    return this.signAuth(AuthDigest.fromRequest(accountId, timestamp, requestPayload), {
+      kind: 'accountRequest',
+      accountId,
+      timestamp,
+      requestPayload: requestPayload.toBytes(),
+    });
   }
 
   async signCommitment(commitmentHex: string): Promise<string> {
+    if (this.signProposal) {
+      throw new Error(
+        'MidenWalletSigner: this wallet approves a proposal only with its transaction summary; ' +
+          'use signProposal.',
+      );
+    }
     const word = AuthDigest.fromCommitmentHex(commitmentHex);
     return this.signWord(word);
   }
@@ -174,7 +294,7 @@ export class MidenWalletSigner implements Signer {
       return this.localAuthSigner.signLookupMessage(keyCommitmentHex, timestampMs);
     }
     const digest = lookupAuthDigest(timestampMs, keyCommitmentHex);
-    return this.signWord(digest);
+    return this.signAuth(digest, { kind: 'lookup', keyCommitment: keyCommitmentHex, timestampMs });
   }
 
   /**
@@ -185,7 +305,7 @@ export class MidenWalletSigner implements Signer {
     if (this.localAuthSigner?.signSessionGrant) {
       return this.localAuthSigner.signSessionGrant(grant);
     }
-    return this.signWord(sessionGrantDigest(grant));
+    return this.signAuth(sessionGrantDigest(grant), { kind: 'sessionGrant', grant });
   }
 
   /** Sign a session revoke-all with the same signer as request authentication. */
@@ -193,7 +313,60 @@ export class MidenWalletSigner implements Signer {
     if (this.localAuthSigner?.signSessionRevokeAll) {
       return this.localAuthSigner.signSessionRevokeAll(signerCommitment, timestampMs);
     }
-    return this.signWord(sessionRevokeAllDigest(signerCommitment, timestampMs));
+    return this.signAuth(sessionRevokeAllDigest(signerCommitment, timestampMs), {
+      kind: 'sessionRevokeAll',
+      timestampMs,
+    });
+  }
+
+  /**
+   * Sign a Guardian authentication digest: through the wallet's dedicated
+   * request when it offers one, as a raw word otherwise.
+   */
+  private async signAuth(word: AuthWord, request: AuthRequestFields): Promise<string> {
+    const requestGuardianAuth = this.wallet.requestGuardianAuth?.bind(this.wallet);
+    if (!requestGuardianAuth) return this.signWord(word);
+    const digest = normalizeHexWord(wordToHex(word as never));
+    return this.acceptCosignature(
+      await requestGuardianAuth({
+        version: 1,
+        ...this.endpointField(),
+        signerCommitment: this.commitment,
+        ...request,
+        digest,
+      }),
+      digest,
+    );
+  }
+
+  private endpointField(): { guardianEndpoint?: string } {
+    return this.guardianEndpoint === undefined ? {} : { guardianEndpoint: this.guardianEndpoint };
+  }
+
+  /**
+   * Take the signature out of a dedicated request's answer, after checking the
+   * wallet signed the commitment that was requested, with this signer's scheme
+   * and, for ECDSA, with this signer's key.
+   */
+  private acceptCosignature(cosignature: WalletCosignature, requestedCommitment: string): string {
+    if (cosignature.scheme !== this.scheme) {
+      throw new Error(
+        `MidenWalletSigner: the wallet signed with ${cosignature.scheme} but this signer is ` +
+          `configured for ${this.scheme}; select ${cosignature.scheme}.`,
+      );
+    }
+    const signed = normalizeHexWord(cosignature.signedCommitment);
+    const requested = normalizeHexWord(requestedCommitment);
+    if (signed !== requested) {
+      throw new Error(`MidenWalletSigner: the wallet signed ${signed}, not the requested ${requested}.`);
+    }
+    if (this.scheme === 'ecdsa' && cosignature.publicKey !== undefined && this.explicitPublicKey === null) {
+      // Checked against the commitment like an explicit key, here and on every
+      // later read until the SDK can compute the commitment.
+      this.walletPublicKey = validateEcdsaPublicKeyHex(cosignature.publicKey);
+      this.verifyAndCache(this.walletPublicKey, false);
+    }
+    return ensureHexPrefix(cosignature.signature);
   }
 
   private async signWord(word: { toFelts: () => Array<{ asInt: () => bigint }> }): Promise<string> {
@@ -212,6 +385,15 @@ export class MidenWalletSigner implements Signer {
     return bytesToHex(rawSignature);
   }
 }
+
+type AuthWord = { toFelts: () => Array<{ asInt: () => bigint }> };
+
+/** The fields that name one kind of Guardian authentication; the signer adds the rest. */
+type AuthRequestFields =
+  | { kind: 'accountRequest'; accountId: string; timestamp: number; requestPayload?: Uint8Array }
+  | { kind: 'lookup'; keyCommitment: string; timestampMs: number }
+  | { kind: 'sessionGrant'; grant: SessionGrantFields }
+  | { kind: 'sessionRevokeAll'; timestampMs: number };
 
 /**
  * Reject a wallet signature whose scheme tag names the other scheme.

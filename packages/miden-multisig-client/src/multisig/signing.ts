@@ -21,10 +21,19 @@ export function toGuardianSignature(
   return { scheme: 'falcon', signature: signatureHex };
 }
 
+/**
+ * The signer's approval of a proposal. A signer that shows the transaction
+ * before signing (`signProposal`) is given the summary when the caller has it;
+ * every other signer signs the commitment.
+ */
 export async function buildGuardianSignatureFromSigner(
   signer: Signer,
   commitment: string,
+  proposal?: { txSummary: string; accountId: string },
 ): Promise<ProposalSignature> {
-  const signatureHex = await signer.signCommitment(commitment);
+  const signatureHex =
+    signer.signProposal && proposal
+      ? await signer.signProposal({ commitment, ...proposal })
+      : await signer.signCommitment(commitment);
   return toGuardianSignature(signer.scheme, signatureHex, signer.publicKey, signer.proposalMessageFormat);
 }

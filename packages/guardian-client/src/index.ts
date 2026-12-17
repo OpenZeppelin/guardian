@@ -81,6 +81,7 @@ export type {
   PubkeyResponse,
   StatusResponse,
   SessionsStatus,
+  ProposalToSign,
   SessionGrantFields,
   SessionRequestSigner,
   SessionEndReason,

@@ -1553,7 +1553,10 @@ export class Multisig {
       ? [
           {
             signerId: normalizeHexWord(this.signer.commitment),
-            signature: await buildGuardianSignatureFromSigner(this.signer, commitment),
+            signature: await buildGuardianSignatureFromSigner(this.signer, commitment, {
+              txSummary: draft.txSummaryBase64,
+              accountId: this._accountId,
+            }),
           },
         ]
       : [];
@@ -2812,6 +2815,7 @@ export class Multisig {
     const signature: ProposalSignature = await buildGuardianSignatureFromSigner(
       this.signer,
       commitmentToSign,
+      { txSummary: proposal.txSummary, accountId: this._accountId },
     );
 
     const signedDelta = await this.guardian.signDeltaProposal({
@@ -3745,7 +3749,10 @@ export class Multisig {
     }
 
     // Sign the commitment
-    const signature = await buildGuardianSignatureFromSigner(this.signer, commitmentToSign);
+    const signature = await buildGuardianSignatureFromSigner(this.signer, commitmentToSign, {
+      txSummary: proposal.txSummary,
+      accountId: this._accountId,
+    });
 
     // Add signature to local proposal
     const signatures = [
