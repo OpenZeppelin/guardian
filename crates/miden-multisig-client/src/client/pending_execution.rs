@@ -23,14 +23,14 @@ fn verified_metadata_key(execution_key: &str) -> String {
 /// neither its ID could be kept nor the transaction rolled back.
 #[derive(Debug)]
 pub(super) struct RecordingFailure {
-    pub(super) error: MultisigError,
+    pub(super) error: Box<MultisigError>,
     pub(super) pending: Option<TransactionId>,
 }
 
 impl From<MultisigError> for RecordingFailure {
     fn from(error: MultisigError) -> Self {
         Self {
-            error,
+            error: Box::new(error),
             pending: None,
         }
     }
@@ -113,12 +113,12 @@ impl MultisigClient {
             Err(rollback) => {
                 self.refresh_cached_account_logged().await;
                 RecordingFailure {
-                    error: MultisigError::miden_client_with_context(
+                    error: Box::new(MultisigError::miden_client_with_context(
                         format!(
                             "failed to keep the pending transaction's ID, and rolling it back failed: {rollback}"
                         ),
                         error,
-                    ),
+                    )),
                     pending: Some(id),
                 }
             }
