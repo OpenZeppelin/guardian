@@ -1,5 +1,5 @@
 crates/miden-multisig-client/src/client/account.rs sync d1377d59279df94d
-crates/miden-multisig-client/src/client/account.rs sync_from_guardian_internal bf05aa6640f4bc90
+crates/miden-multisig-client/src/client/account.rs sync_from_guardian_internal 11f9af9ccd5883ba
 crates/miden-multisig-client/src/client/account.rs ensure_safe_to_overwrite_local_state 046d268e04e3ba2a
 crates/miden-multisig-client/src/client/account.rs is_not_ahead_of 286eda41c75ccd11
 crates/miden-multisig-client/src/client/account.rs local_state_abandoned cebae2e719cb189b
@@ -10,7 +10,7 @@ crates/miden-multisig-client/src/client/account.rs input_notes_to_carry 44b86b68
 crates/miden-multisig-client/src/client/account.rs roll_back_store 5f46a0058036a888
 crates/miden-multisig-client/src/client/helpers.rs fresh_miden_client ff55b02b7854bac8
 crates/miden-multisig-client/src/client/helpers.rs reset_miden_client b7ebd76158dcf15a
-crates/miden-multisig-client/src/client/account.rs refresh_cached_account_from_store f84880103ebe7f28
+crates/miden-multisig-client/src/client/account.rs refresh_cached_account_from_store 5a6d58f04838ab69
 crates/miden-multisig-client/src/client/helpers.rs finalize_transaction dcd71a15af86617f
 crates/miden-multisig-client/src/client/helpers.rs rebuilds_local_state_from_delta e505dcca5111be28
 crates/miden-multisig-client/src/client/helpers.rs submit_transaction_at_tip 868a7b51b15f9fa7
@@ -18,7 +18,7 @@ crates/miden-multisig-client/src/client/helpers.rs get_guardian_ack_signature 67
 crates/miden-multisig-client/src/client/proposals.rs execute_proposal 0ae7632c3d6f2cd7
 crates/miden-multisig-client/src/client/proposals.rs propose_transaction_with_options 076e1703b567767d
 crates/miden-multisig-client/src/client/offline.rs execute_imported_proposal 371832148205f50f
-packages/miden-multisig-client/src/multisig.ts syncState 252041231e9081ca
+packages/miden-multisig-client/src/multisig.ts syncState baf16e589b664f1f
 packages/miden-multisig-client/src/multisig.ts guardianIsNotAhead a82c485575fba4fb
 packages/miden-multisig-client/src/multisig.ts refreshConfigFromAccount 960b589470a50b96
 packages/miden-multisig-client/src/multisig.ts refreshConfigFromStore 514a0e803597e19b
@@ -41,3 +41,16 @@ packages/miden-multisig-client/src/multisig.ts pushDraft d422be3e5043e0f6
 packages/miden-multisig-client/src/multisig.ts submitTransaction 9e4761cb3a1172b1
 packages/miden-multisig-client/src/state/adopt.ts isSafeToAdoptGuardianState d30804918814dff2
 packages/miden-multisig-client/src/prover/workflow.ts submit 34c1dded2dedbc5c
+crates/miden-multisig-client/src/client/account.rs settle_superseded_transaction f9547b900a91cd7b
+crates/miden-multisig-client/src/client/account.rs superseded_transaction eae3faa23de5ef51
+crates/miden-multisig-client/src/client/account.rs chain_holds 156f76a3fc86db58
+crates/miden-multisig-client/src/client/pending_execution.rs record_pending_execution ef04c3ba28ef935d
+crates/miden-multisig-client/src/client/guardian_execution.rs request_guardian_execution 17f895b47c0330f2
+crates/miden-multisig-client/src/client/guardian_execution.rs wait_for_guardian_execution 4125f06e467b28df
+packages/miden-multisig-client/src/multisig/pendingExecution.ts settleSuperseded 4f691e4d422f9c9e
+packages/miden-multisig-client/src/multisig/pendingExecution.ts pendingAt 72a396092af0360f
+packages/miden-multisig-client/src/multisig/pendingExecution.ts record 368502d7af80e31e
+packages/miden-multisig-client/src/multisig.ts requestGuardianExecution bb6886bfd80fa9ce
+packages/miden-multisig-client/src/multisig.ts waitForGuardianExecution 045fa907eb559c57
+packages/miden-multisig-client/src/multisig.ts settleSupersededTransaction 47ed324525678d7f
+packages/miden-multisig-client/src/client.ts adoptGuardianAccount 31bdd83207388bcf
