@@ -66,18 +66,18 @@ pub enum Auth {
         cosigners: Vec<MidenCosigner>,
         guardian_scheme: SignatureScheme,
     },
-    /// EVM ECDSA account signer snapshot
-    EvmEcdsa { signers: Vec<String> },
 }
+
+const SIGNER_COMMITMENT_HEX_LENGTH: usize = 64;
 
 impl Auth {
     /// The scheme of the account's GUARDIAN key: the ACK identity this
     /// server signs the account's deltas with and the key its guardian slot
-    /// must hold. EVM accounts have no GUARDIAN key; their signers are ECDSA.
+    /// must hold.
     pub fn guardian_scheme(&self) -> SignatureScheme {
         match self {
             Auth::MidenFalconRpo { .. } => SignatureScheme::Falcon,
-            Auth::MidenEcdsa { .. } | Auth::EvmEcdsa { .. } => SignatureScheme::Ecdsa,
+            Auth::MidenEcdsa { .. } => SignatureScheme::Ecdsa,
             Auth::Miden {
                 guardian_scheme, ..
             } => *guardian_scheme,
@@ -86,12 +86,6 @@ impl Auth {
 
     /// The scheme a cosigner is registered under, or `None` when
     /// `commitment` is not a Miden cosigner of the account.
-    ///
-    /// EVM accounts have no Miden cosigners, so this is always `None` for
-    /// them. Session verification never sees one, because
-    /// `resolve_account_with` refuses an EVM account before it verifies a
-    /// session, and the filesystem cosigner lookup relies on this `None` to
-    /// leave EVM accounts out.
     pub fn signer_scheme(&self, commitment: &str) -> Option<SignatureScheme> {
         match self {
             Auth::MidenFalconRpo {
@@ -107,12 +101,10 @@ impl Auth {
                 .iter()
                 .find(|cosigner| cosigner.commitment == commitment)
                 .map(|cosigner| cosigner.scheme),
-            Auth::EvmEcdsa { .. } => None,
         }
     }
 
-    /// The Miden cosigners with their schemes, in declaration order. Empty
-    /// for EVM accounts.
+    /// The Miden cosigners with their schemes, in declaration order.
     pub fn cosigners(&self) -> Vec<MidenCosigner> {
         match self {
             Auth::MidenFalconRpo {
@@ -128,7 +120,6 @@ impl Auth {
                 })
                 .collect(),
             Auth::Miden { cosigners, .. } => cosigners.clone(),
-            Auth::EvmEcdsa { .. } => Vec::new(),
         }
     }
 
@@ -164,7 +155,6 @@ impl Auth {
             Auth::MidenFalconRpo { .. } => "miden_falcon",
             Auth::MidenEcdsa { .. } => "miden_ecdsa",
             Auth::Miden { .. } => "miden",
-            Auth::EvmEcdsa { .. } => "evm",
         }
     }
 
@@ -212,12 +202,10 @@ impl Auth {
                         })
                 }
             }
-            Auth::EvmEcdsa { .. } => crate::metadata::network::normalize_evm_address(pubkey_hex),
         }
     }
 
-    /// The authorized signer commitments, in declaration order (`signers`
-    /// for EVM accounts).
+    /// The authorized signer commitments, in declaration order.
     pub fn cosigner_commitments(&self) -> Vec<String> {
         match self {
             Auth::MidenFalconRpo {
@@ -230,23 +218,14 @@ impl Auth {
                 .iter()
                 .map(|cosigner| cosigner.commitment.clone())
                 .collect(),
-            Auth::EvmEcdsa { signers } => signers.clone(),
-        }
-    }
-
-    fn signer_commitment_hex_length(&self) -> usize {
-        match self {
-            Auth::EvmEcdsa { .. } => 40,
-            Auth::MidenFalconRpo { .. } | Auth::MidenEcdsa { .. } | Auth::Miden { .. } => 64,
         }
     }
 
     /// Returns whether a signer commitment uses the scheme's canonical
     /// lowercase, `0x`-prefixed representation.
     pub fn is_canonical_signer_commitment(&self, commitment: &str) -> bool {
-        let expected_hex_length = self.signer_commitment_hex_length();
         let hex = commitment.strip_prefix("0x").unwrap_or("");
-        hex.len() == expected_hex_length
+        hex.len() == SIGNER_COMMITMENT_HEX_LENGTH
             && hex
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -265,10 +244,9 @@ impl Auth {
         let mut seen = HashSet::with_capacity(commitments.len());
         for commitment in &commitments {
             if !self.is_canonical_signer_commitment(commitment) {
-                let expected_hex_length = self.signer_commitment_hex_length();
                 return Err(format!(
                     "authorized signer entry '{commitment}' is not canonical \
-                     (expected 0x followed by {expected_hex_length} lowercase hex digits)"
+                     (expected 0x followed by {SIGNER_COMMITMENT_HEX_LENGTH} lowercase hex digits)"
                 ));
             }
             if !seen.insert(commitment) {
@@ -293,14 +271,6 @@ impl Auth {
     /// only lock that cosigner out, since no key of another scheme has its
     /// commitment.
     pub fn with_chain_cosigners(&self, chain: Vec<ChainCosigner>) -> Self {
-        if let Auth::EvmEcdsa { .. } = self {
-            return Auth::EvmEcdsa {
-                signers: chain
-                    .into_iter()
-                    .map(|cosigner| cosigner.commitment)
-                    .collect(),
-            };
-        }
         let guardian_scheme = self.guardian_scheme();
         let cosigners: Vec<MidenCosigner> = chain
             .into_iter()
@@ -451,10 +421,6 @@ impl Auth {
                     .collect();
                 Self::single_scheme(scheme, authorized).verify(account_id, credentials)
             }
-            Auth::EvmEcdsa { .. } => {
-                let _ = credentials;
-                Err("EVM request auth requires network-aware verification".to_string())
-            }
         }
     }
 }
@@ -499,13 +465,6 @@ impl TryFrom<crate::api::grpc::guardian::AuthConfig> for Auth {
                     })
                     .collect::<Result<Vec<_>, String>>()?,
                 guardian_scheme: SignatureScheme::from(&miden_auth.guardian_scheme)?,
-            }),
-            Some(auth_config::AuthType::EvmEcdsa(evm_auth)) => Ok(Auth::EvmEcdsa {
-                signers: evm_auth
-                    .signers
-                    .into_iter()
-                    .map(|signer| crate::metadata::network::normalize_evm_address(&signer))
-                    .collect::<Result<Vec<_>, _>>()?,
             }),
             None => {
                 tracing::warn!("Auth type not specified in AuthConfig");
@@ -779,15 +738,6 @@ mod tests {
         };
         assert_eq!(uniform.auth_scheme_label(), "ecdsa");
         assert_eq!(uniform.schemes_in_use(), vec![SignatureScheme::Ecdsa]);
-
-        let evm = Auth::EvmEcdsa {
-            signers: vec!["0x1111111111111111111111111111111111111111".to_string()],
-        };
-        assert!(evm.cosigners().is_empty());
-        assert_eq!(
-            evm.signer_scheme("0x1111111111111111111111111111111111111111"),
-            None
-        );
     }
 
     #[test]

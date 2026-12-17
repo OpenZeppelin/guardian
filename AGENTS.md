@@ -7,11 +7,10 @@ It is optimized for safe, cross-layer changes in a multi-language codebase.
 
 Work from the bottom up:
 
-1. `crates/server` (core system of record — gRPC, HTTP REST, operator dashboard, optional EVM)
+1. `crates/server` (core system of record: gRPC, HTTP REST, operator dashboard)
 2. Base clients (one per server surface)
    - `crates/client` + `packages/guardian-client` (Rust gRPC + TS HTTP REST for the per-account API)
    - `packages/guardian-operator-client` (TS HTTP client for the operator dashboard surface)
-   - `packages/guardian-evm-client` (TS HTTP client for the feature-gated EVM surface)
 3. Higher-level SDKs
    - `crates/miden-multisig-client` + `packages/miden-multisig-client` (multisig flow on top of base clients)
 4. `examples/` (verification and debugging surfaces)
@@ -20,17 +19,15 @@ Work from the bottom up:
    - `examples/rust` = low-level Rust integration examples
    - `examples/smoke-web` = TS multisig smoke harness
    - `examples/operator-smoke-web` = operator dashboard auth + account-API smoke harness
-   - `examples/evm-smoke-web` = EVM proposal lifecycle smoke harness
 
 If a behavior changes in a lower layer, verify and propagate impact upward across every relevant base client.
 
 ## 2) Repo Map
 
-- `crates/server`: GUARDIAN server — gRPC + HTTP + `/dashboard/*` + feature-gated `/evm/*`, storage, metadata, auth, canonicalization jobs
+- `crates/server`: GUARDIAN server: gRPC + HTTP + `/dashboard/*`, storage, metadata, auth, canonicalization jobs
 - `crates/client`: Rust gRPC client SDK (per-account API)
 - `packages/guardian-client`: TS HTTP REST client SDK (per-account API)
 - `packages/guardian-operator-client`: TS HTTP client for the operator dashboard surface (`/dashboard/*`); session-cookie auth, permission vocabulary
-- `packages/guardian-evm-client`: TS HTTP client for the feature-gated EVM surface (`/evm/*`)
 - `crates/miden-multisig-client`: Rust multisig SDK on top of Miden + GUARDIAN
 - `packages/miden-multisig-client`: TS multisig SDK on top of Miden + GUARDIAN
 - `crates/shared`: shared Rust primitives/utilities
@@ -63,14 +60,13 @@ Use this when changing endpoints, payloads, status enums, signatures, or auth be
      types, auth behavior, or a feature-gated route MUST update the `#[utoipa::path]`
      annotation and `#[derive(utoipa::ToSchema)]`/`IntoParams` derives, then
      regenerate the committed specs:
-     `cargo run --features evm --bin gen-openapi -- docs`
-     (CI fails on drift via `cargo run --features evm --bin gen-openapi -- --check docs`).
+     `cargo run --bin gen-openapi -- docs`
+     (CI fails on drift via `cargo run --bin gen-openapi -- --check docs`).
 2. Update Rust client compatibility:
    - `crates/client` (proto, request/response mapping, auth/signature handling)
 3. Update TS client compatibility (each affected surface):
    - `packages/guardian-client/src/server-types.ts` — per-account API
    - `packages/guardian-operator-client` — when `/dashboard/*` shapes, permission vocabulary, or session/cookie semantics change
-   - `packages/guardian-evm-client` — when `/evm/*` shapes change
    - request/response adapters and tests in each touched package
 4. Update multisig SDK layers if proposal/state shape changed:
    - `crates/miden-multisig-client`
@@ -79,7 +75,6 @@ Use this when changing endpoints, payloads, status enums, signatures, or auth be
    - `examples/demo` for the Rust CLI multisig flow
    - `examples/web` / `examples/smoke-web` for the TS multisig flow
    - `examples/operator-smoke-web` for dashboard / operator-client changes
-   - `examples/evm-smoke-web` for EVM proposal flow changes
 6. Run targeted tests, then broader suite.
 
 ## 5) Layer-Specific Guidance
@@ -100,7 +95,7 @@ Use this when changing endpoints, payloads, status enums, signatures, or auth be
 - When a diff changes a function listed in a `.agents/skills/verify-*/mirrored.txt`, run that skill's `check.sh`. Update the model if behaviour changed; run `check.sh --accept-drift` only after checking every drifted function is mechanical.
 - On hot request paths (per-request auth, session reads and the nonce poll, state reads, pushes), follow the `guardian-postgres-hot-path` skill: statements prepared once (Diesel DSL or `define_sql_function!`, never raw `sql_query`), one database call per request, no commit or per-request lock on a read, hot handler spans at `debug`, and a measurement before claiming a performance change.
 - Put tests compiled only with the `postgres` feature under a module path containing `postgres`. Mark live-database tests ignored; `scripts/test-postgres.sh` discovers the ignored tests using that module-path filter.
-- Keep shared server layers network-agnostic. Put Miden/EVM-specific logic in `src/network/*`, and dispatch from services/builders via account network config rather than embedding network-specific assumptions in shared modules.
+- Keep shared server layers network-agnostic. Put network-specific logic (today only Miden) in `src/network/*`, and dispatch from services/builders via account network config rather than embedding network-specific assumptions in shared modules.
 - Secret-bearing fields (keys, tokens, credential URLs, DB/RPC URLs) must use a wrapper from `src/secret/` (`FixedKey<N>`, `SecretBytes`, `SecretString`, `CredentialUrl`) — never bind a raw `String`/`Vec<u8>` to a config field or struct. Read-and-wrap in one expression. See `CONTRIBUTING.md` ("Secrets in server memory").
 
 ### Rust GUARDIAN Client (`crates/client`)
@@ -122,12 +117,6 @@ Use this when changing endpoints, payloads, status enums, signatures, or auth be
 - When the server's permission vocabulary (`dashboard:read`, `accounts:pause`, `policies:write`) or allowlist payload shape changes, update `permissions.ts` and the allowlist parsing tests in the same PR.
 - Validate cookie / session expectations when changing `/dashboard/auth/*` shapes; the operator allowlist is hot-reloaded on every challenge and authenticated request, so don't add restart-required assumptions.
 - The matching smoke harness is `examples/operator-smoke-web`.
-
-### TS EVM Client (`packages/guardian-evm-client`)
-
-- Feature-gated against the server's `evm` build feature. Treat the client as optional in cross-layer changes — only touch it when server `/evm/*` shapes move.
-- The allowed chain set is derived from `GUARDIAN_EVM_RPC_URLS` keys on the server side; the client should not maintain its own allowlist.
-- Validate against `examples/evm-smoke-web` when changing proposal shapes, session auth, or finality logic.
 
 ### Rust Multisig SDK (`crates/miden-multisig-client`)
 
@@ -175,7 +164,6 @@ cd packages
 npm ci
 npm test -w @openzeppelin/guardian-client
 npm test -w @openzeppelin/guardian-operator-client
-npm test -w @openzeppelin/guardian-evm-client
 npm run build -w @openzeppelin/guardian-client
 npm test -w @openzeppelin/miden-multisig-client
 ```
@@ -210,7 +198,6 @@ Before finishing, confirm all are true:
 2. Protocol/data-shape changes reflected in every affected client surface.
    - Per-account API change → `crates/client` **and** `packages/guardian-client` in the same PR.
    - Dashboard `/dashboard/*` change → `packages/guardian-operator-client` in the same PR.
-   - EVM `/evm/*` change → `packages/guardian-evm-client` in the same PR.
 3. Tests updated where behavior changed.
 4. At least one upstream consumer validated for changed lower-layer behavior.
 5. README/docs touched if external behavior changed. A public API or config
@@ -227,10 +214,9 @@ Common mappings:
 - Server or API behavior -> `spec/`, `docs/CONCEPTS.md`, SDK docs
 - Multisig SDK behavior -> `docs/MULTISIG_SDK.md`, `crates/miden-multisig-client/README.md`, `packages/miden-multisig-client/README.md`, `examples/demo`, `examples/web`, `examples/smoke-web`
 - Miden version support, cross-line breaking changes, data resets -> `docs/MIDEN_COMPATIBILITY.md` (facts live there; `docs/PRODUCTION.md` keeps operator steps and `docs/TROUBLESHOOTING.md` keeps symptoms)
-- New or changed public API, builder option, or config field on a published crate or package -> that crate's or package's own `README.md`, in the same PR. These READMEs are the crates.io and npm landing pages, so a field documented only in `docs/` is invisible to every consumer who never opens the repo. Published surfaces: `crates/shared`, `crates/client`, `crates/contracts`, `crates/guardian-module-sdk`, `crates/miden-multisig-client`, `packages/guardian-client`, `packages/guardian-evm-client`, `packages/guardian-operator-client`, `packages/miden-multisig-client`. Keep relative links out of npm READMEs; they resolve only on GitHub.
+- New or changed public API, builder option, or config field on a published crate or package -> that crate's or package's own `README.md`, in the same PR. These READMEs are the crates.io and npm landing pages, so a field documented only in `docs/` is invisible to every consumer who never opens the repo. Published surfaces: `crates/shared`, `crates/client`, `crates/contracts`, `crates/guardian-module-sdk`, `crates/miden-multisig-client`, `packages/guardian-client`, `packages/guardian-operator-client`, `packages/miden-multisig-client`. Keep relative links out of npm READMEs; they resolve only on GitHub.
 - Operator/dashboard behavior -> `docs/DASHBOARD.md`, `docs/PRODUCTION.md`, `examples/operator-smoke-web`
 - Policy modules (catalog, pipeline, operator module routes, module protocol) -> `docs/guides/policy-modules/`, `docs/runbooks/policy-modules.md`, `docs/rfcs/0002-guardian-modules.md`, `crates/guardian-module-sdk/README.md`, `docs/DASHBOARD.md`
-- EVM proposal behavior -> `speckit/features/001-evm-proposal-support/`, `packages/guardian-evm-client`, `examples/evm-smoke-web`
 - Deployment, config, infrastructure, or secrets -> `docs/PRODUCTION.md`, `docs/architecture/infra.md`, `docs/runbooks/secrets.md`, `docs/SERVER_AWS_DEPLOY.md`, `infra/README.md`
 - Local dev or test startup -> `README.md`, `CONTRIBUTING.md`, relevant example README or quickstart
 - Qualification scenarios, the coverage matrix, or the treasury runbook -> `docs/QUALIFICATION.md`; scenario sources live in `qualification/manifest/` and `manifest.json` must be regenerated

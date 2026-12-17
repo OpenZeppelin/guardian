@@ -261,8 +261,8 @@ pub trait MetadataStore: Send + Sync {
     /// The primary-key order makes the walk a stable rotation: unlike
     /// `updated_at`, an account's ID never moves, so a cursor never skips
     /// or repeats an account while the fleet is written to. Filtering at
-    /// the store keeps every page slot useful (EVM rows and busy accounts
-    /// never take one). Only ids leave the store: the sweep reads each
+    /// the store keeps every page slot useful (busy accounts never take
+    /// one). Only ids leave the store: the sweep reads each
     /// row fresh when it visits it, so one row that fails to parse fails
     /// that visit instead of the whole page.
     async fn list_release_sweep_ids(
@@ -327,9 +327,6 @@ pub trait MetadataStore: Send + Sync {
 
     /// Find every account whose Miden cosigner-commitment authorization set
     /// contains the given commitment. Used by the `/state/lookup` endpoint.
-    ///
-    /// EVM accounts (`Auth::EvmEcdsa`) store signers in `signers` rather than
-    /// `cosigner_commitments` and MUST never match.
     ///
     /// `commitment` is expected to be a `0x`-prefixed lowercase hex string;
     /// format validation is the caller's responsibility.
@@ -409,8 +406,8 @@ pub trait MetadataStore: Send + Sync {
     /// guards: unreleased Miden accounts, split into those the release
     /// sweep can act on (the filter of [`Self::list_release_sweep_ids`])
     /// and those with a candidate in flight, which belong to the push path
-    /// for now. Ids this server does not know, released accounts and EVM
-    /// rows are in neither list. Block watch (issue #585) calls this once
+    /// for now. Ids this server does not know and released accounts are
+    /// in neither list. Block watch (issue #585) calls this once
     /// per block; implementations bound the size of each statement.
     async fn filter_release_sweep_ids(
         &self,

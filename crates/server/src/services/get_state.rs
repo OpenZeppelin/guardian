@@ -30,13 +30,6 @@ pub async fn get_state(state: &AppState, params: GetStateParams) -> Result<GetSt
         guardian_shared::session_request::SessionOperation::GetState,
     )
     .await?;
-    if resolved.metadata.network_config.is_evm() {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "get_state".to_string(),
-        });
-    }
-
     let mut account_state = resolved
         .storage
         .pull_state(&params.account_id)

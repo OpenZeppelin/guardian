@@ -747,7 +747,7 @@ pub const REGISTRY: &[MetricDef] = &[
         kind: MetricKind::Counter,
         labels: &[LABEL_KIND],
         help: "Accounts created on this instance since process start, by network kind \
-               (miden, evm). Counter complement of the guardian_accounts gauge so \
+               (miden). Counter complement of the guardian_accounts gauge so \
                rate()/increase() work.",
     },
     MetricDef {

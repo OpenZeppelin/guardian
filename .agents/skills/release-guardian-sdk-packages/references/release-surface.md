@@ -29,13 +29,10 @@ in-repo package for install/test/publish. Do not use the `workspace:` protocol.
 
 1. `@openzeppelin/guardian-client`
    - manifest: `packages/guardian-client/package.json`
-2. `@openzeppelin/guardian-evm-client`
-   - manifest: `packages/guardian-evm-client/package.json`
-   - no internal release dependencies
-3. `@openzeppelin/miden-multisig-client`
+2. `@openzeppelin/miden-multisig-client`
    - manifest: `packages/miden-multisig-client/package.json`
    - internal release dependency: `@openzeppelin/guardian-client`
-4. `@openzeppelin/guardian-operator-client`
+3. `@openzeppelin/guardian-operator-client`
    - manifest: `packages/guardian-operator-client/package.json`
    - no internal release dependencies
 
@@ -46,7 +43,6 @@ in-repo package for install/test/publish. Do not use the `workspace:` protocol.
 - `crates/contracts/Cargo.toml`
 - `crates/miden-multisig-client/Cargo.toml`
 - `packages/guardian-client/package.json`
-- `packages/guardian-evm-client/package.json`
 - `packages/miden-multisig-client/package.json`
 - `packages/guardian-operator-client/package.json`
 - `packages/package-lock.json`
@@ -92,7 +88,6 @@ OIDC trusted publishing is the only publication authentication path.
 cd packages
 npm ci
 npm publish -w @openzeppelin/guardian-client --access public
-npm publish -w @openzeppelin/guardian-evm-client --access public
 npm publish -w @openzeppelin/miden-multisig-client --access public
 npm publish -w @openzeppelin/guardian-operator-client --access public
 ```

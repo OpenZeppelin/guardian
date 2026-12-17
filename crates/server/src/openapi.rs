@@ -6,12 +6,11 @@
 //!
 //! Guardian exposes two HTTP surfaces, both documented here: the
 //! **client** API (`tag = "client"`) consumed by SDKs/packages, and the
-//! operator **dashboard** API (`tag = "dashboard"`). The feature-gated
-//! **evm** surface is included when the `evm` feature is on.
+//! operator **dashboard** API (`tag = "dashboard"`).
 //!
-//! Four documents are produced (see the `gen-openapi` binary):
+//! Three documents are produced (see the `gen-openapi` binary):
 //!   - the combined spec ([`openapi`]) served at `GET /api-docs/openapi.json`,
-//!   - a per-surface spec for each of client / dashboard / evm, which map
+//!   - a per-surface spec for each of client / dashboard, which map
 //!     to the existing client packages and keep SDK generation scoped.
 
 use serde::Serialize;
@@ -93,8 +92,6 @@ pub const SEC_SIGNATURE: &str = "x-signature";
 pub const SEC_TIMESTAMP: &str = "x-timestamp";
 /// Security scheme name for the operator dashboard session cookie.
 pub const SEC_OPERATOR_SESSION: &str = "operator_session";
-/// Security scheme name for the EVM session cookie.
-pub const SEC_EVM_SESSION: &str = "evm_session";
 
 fn add_client_schemes(components: &mut utoipa::openapi::Components) {
     // Per-account Miden requests carry three signed headers; all three
@@ -122,13 +119,6 @@ fn add_operator_scheme(components: &mut utoipa::openapi::Components) {
     );
 }
 
-fn add_evm_scheme(components: &mut utoipa::openapi::Components) {
-    components.add_security_scheme(
-        SEC_EVM_SESSION,
-        SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new("guardian_evm_session"))),
-    );
-}
-
 /// Registers the signed-header schemes used by the client API.
 pub struct ClientSecurityAddon;
 impl Modify for ClientSecurityAddon {
@@ -142,14 +132,6 @@ pub struct DashboardSecurityAddon;
 impl Modify for DashboardSecurityAddon {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
         add_operator_scheme(openapi.components.get_or_insert_with(Default::default));
-    }
-}
-
-/// Registers the EVM-session cookie scheme used by the EVM API.
-pub struct EvmSecurityAddon;
-impl Modify for EvmSecurityAddon {
-    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        add_evm_scheme(openapi.components.get_or_insert_with(Default::default));
     }
 }
 
@@ -280,33 +262,6 @@ pub struct ClientApiDoc;
 )]
 pub struct DashboardApiDoc;
 
-/// Feature-gated EVM API surface (EVM-session cookie auth).
-#[cfg(feature = "evm")]
-#[derive(OpenApi)]
-#[openapi(
-    info(
-        title = "Guardian EVM API",
-        description = "EVM smart-account Guardian HTTP API (the `evm` feature).",
-        license(name = "AGPL-3.0", identifier = "AGPL-3.0"),
-    ),
-    paths(
-        crate::api::evm::challenge_evm_session,
-        crate::api::evm::verify_evm_session,
-        crate::api::evm::logout_evm_session,
-        crate::api::evm::register_evm_account,
-        crate::api::evm::create_evm_proposal,
-        crate::api::evm::list_evm_proposals,
-        crate::api::evm::get_evm_proposal,
-        crate::api::evm::approve_evm_proposal,
-        crate::api::evm::get_executable_evm_proposal,
-        crate::api::evm::cancel_evm_proposal,
-    ),
-    components(schemas(ApiErrorResponse, ApiErrorMeta)),
-    modifiers(&EvmSecurityAddon, &CommonResponsesAddon),
-    tags((name = "evm", description = "EVM smart-account API.")),
-)]
-pub struct EvmApiDoc;
-
 fn with_version(mut doc: utoipa::openapi::OpenApi) -> utoipa::openapi::OpenApi {
     doc.info.version = env!("CARGO_PKG_VERSION").to_string();
     doc
@@ -322,29 +277,16 @@ pub fn dashboard_openapi() -> utoipa::openapi::OpenApi {
     with_version(DashboardApiDoc::openapi())
 }
 
-/// EVM-only spec (`docs/openapi-evm.json`). Only available when the
-/// `evm` feature is enabled.
-#[cfg(feature = "evm")]
-pub fn evm_openapi() -> utoipa::openapi::OpenApi {
-    with_version(EvmApiDoc::openapi())
-}
-
 /// Build the combined OpenAPI document for the running server build.
-/// EVM paths/schemas are merged in only when the `evm` feature is active
-/// so the spec always reflects the routes actually mounted. Security
-/// schemes for every merged surface are (re)applied explicitly so they
-/// are present regardless of `merge` semantics.
+/// Security schemes for every merged surface are (re)applied explicitly so
+/// they are present regardless of `merge` semantics.
 pub fn openapi() -> utoipa::openapi::OpenApi {
     let mut doc = ClientApiDoc::openapi();
     doc.merge(DashboardApiDoc::openapi());
-    #[cfg(feature = "evm")]
-    doc.merge(EvmApiDoc::openapi());
 
     let components = doc.components.get_or_insert_with(Default::default);
     add_client_schemes(components);
     add_operator_scheme(components);
-    #[cfg(feature = "evm")]
-    add_evm_scheme(components);
 
     doc.info.title = "Guardian API".to_string();
     doc.info.description = Some(
@@ -502,28 +444,6 @@ mod tests {
                 .unwrap()
                 .contains_key("/configure"),
             "dashboard spec must not contain client paths"
-        );
-    }
-
-    #[cfg(feature = "evm")]
-    #[test]
-    fn openapi_spec_includes_evm_paths_when_feature_enabled() {
-        let json = serde_json::to_value(openapi()).unwrap();
-        let paths = json["paths"].as_object().unwrap();
-        assert!(paths.contains_key("/evm/proposals"), "evm path missing");
-
-        let evm = serde_json::to_value(evm_openapi()).unwrap();
-        assert!(
-            evm["paths"]
-                .as_object()
-                .unwrap()
-                .contains_key("/evm/proposals")
-        );
-        assert!(
-            evm["components"]["securitySchemes"]
-                .as_object()
-                .unwrap()
-                .contains_key(SEC_EVM_SESSION)
         );
     }
 }

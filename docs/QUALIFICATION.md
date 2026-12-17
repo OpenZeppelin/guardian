@@ -5,8 +5,7 @@ image against a real database over real sockets, driven by both base clients
 and both multisig SDKs, with the multisig flows executing real transactions on
 public Miden networks.
 
-Scope is the Miden system. The EVM surface is out of scope and the operator
-surface is still being brought in, so a green result does **not** mean every
+Scope is the Miden system. The operator surface is still being brought in, so a green result does **not** mean every
 Guardian feature works. Every result states what it does not cover.
 
 ## Two profiles

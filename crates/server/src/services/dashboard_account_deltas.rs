@@ -66,7 +66,7 @@ pub struct DashboardDeltaEntry {
 
     /// Spread from the persisted `DeltaMetadata` column. `None` for
     /// rows that predate the push-time pipeline or carry an undecodable
-    /// payload (EVM, schema drift) — clients render as "metadata
+    /// payload (schema drift): clients render as "metadata
     /// unavailable".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<DashboardDeltaCategory>,
@@ -443,8 +443,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 
@@ -552,8 +550,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         };
 
         let err = list_account_deltas(&state, "0xacc", 50, None)
@@ -645,8 +641,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         };
 
         let limit = 5;

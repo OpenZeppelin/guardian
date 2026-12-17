@@ -67,7 +67,6 @@ pub fn qualification_claim(
 /// surface uncovered, so the caller passes whether one actually passed.
 pub fn not_covered(operator_covered: bool) -> Vec<String> {
     let mut entries = vec![
-        "EVM proposal surface (out of scope)".to_string(),
         "mixed-scheme accounts through the multisig SDKs (capability gap: neither SDK builds one \
          yet; the server is qualified against the driver's own mixed-scheme account)"
             .to_string(),

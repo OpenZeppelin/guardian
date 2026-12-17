@@ -49,7 +49,7 @@ start** rather than falling back to per-process state.
 
 ## Behavior across replicas
 
-- **Operator & EVM login**: a challenge issued on one replica verifies on any
+- **Operator login**: a challenge issued on one replica verifies on any
   other; an established session is honored everywhere; logout and expiry are
   effective fleet-wide.
 - **Canonicalization** runs on exactly one replica at a time via a Postgres

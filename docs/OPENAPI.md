@@ -11,23 +11,19 @@ the committed files fall out of sync (see below).
 
 Guardian exposes two HTTP surfaces — the **client** API (tag `client`)
 consumed by SDKs/packages and the operator **dashboard** API (tag
-`dashboard`) — plus the feature-gated EVM API (tag `evm`). Four specs are
-committed under [`docs/`](.), generated with the `evm` feature so they
-document every route:
+`dashboard`). Three specs are committed under [`docs/`](.):
 
 | File | Contents | Maps to |
 | --- | --- | --- |
-| [`openapi.json`](./openapi.json) | combined client + dashboard + evm | served at runtime |
+| [`openapi.json`](./openapi.json) | combined client + dashboard | served at runtime |
 | [`openapi-client.json`](./openapi-client.json) | client API only | `packages/guardian-client` |
 | [`openapi-dashboard.json`](./openapi-dashboard.json) | dashboard API only | `packages/guardian-operator-client` |
-| [`openapi-evm.json`](./openapi-evm.json) | EVM API only | `packages/guardian-evm-client` |
 
 Splitting per surface keeps SDK generation scoped and avoids exposing
 unrelated schemas to a given client.
 
 **Served at runtime:** `GET /api-docs/openapi.json` returns the combined
-spec for the routes the running binary actually mounts (EVM routes appear
-only when the server is built with `--features evm`).
+spec for the routes the running binary mounts.
 
 Point any OpenAPI tooling — Swagger UI, ReDoc, or a client-SDK
 generator — at any of these.
@@ -42,22 +38,19 @@ The specs declare security schemes so tools render auth correctly:
   its root alias `/`) carry no requirement.
 - **Dashboard API** — the `guardian_operator_session` cookie
   (`operator_session`). The login challenge/verify endpoints are public.
-- **EVM API** — the `guardian_evm_session` cookie (`evm_session`). The
-  challenge/verify endpoints are public.
 
 ## Regenerating the checked-in files
 
-Run the `gen-openapi` binary with the `evm` feature, writing into
-`docs/`:
+Run the `gen-openapi` binary, writing into `docs/`:
 
 ```sh
-cargo run --features evm --bin gen-openapi -- docs
+cargo run --bin gen-openapi -- docs
 ```
 
 To verify the committed files are current without writing (what CI runs):
 
 ```sh
-cargo run --features evm --bin gen-openapi -- --check docs
+cargo run --bin gen-openapi -- --check docs
 ```
 
 Regenerate and commit the specs whenever you add or change an HTTP

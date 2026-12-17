@@ -55,13 +55,6 @@ pub async fn sign_delta_proposal(
     )
     .await?;
     ensure_account_active_metadata(&resolved.metadata)?;
-    if resolved.metadata.network_config.is_evm() {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "delta_proposal".to_string(),
-        });
-    }
-
     let mut delta_proposal =
         load_pending_proposal(&resolved, &account_id, &normalized_commitment).await?;
 

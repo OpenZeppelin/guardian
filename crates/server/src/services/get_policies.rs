@@ -1,4 +1,4 @@
-use crate::error::{GuardianError, Result};
+use crate::error::Result;
 use crate::metadata::auth::Credentials;
 use crate::modules::disclosure::PolicyEntry;
 use crate::services::resolve_account_for_read;
@@ -23,19 +23,13 @@ pub async fn get_policies(
     state: &AppState,
     params: GetPoliciesParams,
 ) -> Result<GetPoliciesResult> {
-    let resolved = resolve_account_for_read(
+    resolve_account_for_read(
         state,
         &params.account_id,
         &params.credentials,
         guardian_shared::session_request::SessionOperation::GetPolicies,
     )
     .await?;
-    if resolved.metadata.network_config.is_evm() {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "get_policies".to_string(),
-        });
-    }
     let policies = match state.modules.as_deref() {
         Some(modules) => modules.disclosed(&params.account_id).await?,
         None => Vec::new(),

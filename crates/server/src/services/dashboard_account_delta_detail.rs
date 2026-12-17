@@ -334,8 +334,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 
@@ -592,7 +590,7 @@ mod tests {
 
     #[tokio::test]
     async fn include_raw_emits_warning_when_payload_has_no_raw_blob() {
-        let delta = canonical_delta_with_payload(12, serde_json::json!({"evm": "0xfeedface"}));
+        let delta = canonical_delta_with_payload(12, serde_json::json!({"unknown": "0xfeedface"}));
         let state = build_state(Ok(Some(falcon_metadata())), Ok(delta)).await;
         let detail = get_account_delta_detail(
             &state,
@@ -615,12 +613,12 @@ mod tests {
 
     #[tokio::test]
     async fn undecodable_payload_returns_200_with_decode_warning() {
-        let delta = canonical_delta_with_payload(8, serde_json::json!({"evm": "0xfeedface"}));
+        let delta = canonical_delta_with_payload(8, serde_json::json!({"unknown": "0xfeedface"}));
         let state = build_state(Ok(Some(falcon_metadata())), Ok(delta)).await;
         let detail =
             get_account_delta_detail(&state, TEST_ACCOUNT_ID, 8, DetailIncludeFlags::default())
                 .await
-                .expect("EVM-shaped payload still produces a detail response");
+                .expect("an undecodable payload still produces a detail response");
         assert!(detail.input_notes.is_empty());
         assert!(detail.output_notes.is_empty());
         assert!(detail.vault_changes.is_empty());
@@ -668,8 +666,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         };
 
         let listing = list_account_deltas(&state, TEST_ACCOUNT_ID, 10, None)

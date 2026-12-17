@@ -3,8 +3,8 @@
 //! Decodes the persisted `TransactionSummary`, optionally lifts a
 //! matching `delta_proposals` row's metadata as operator intent, then
 //! derives `category`, `note_counts`, `asset`, and `counterparty`.
-//! Returns `None` when nothing meaningful can be derived (e.g. EVM
-//! deltas); the column is persisted NULL in that case.
+//! Returns `None` when nothing meaningful can be derived (e.g. an
+//! undecodable payload); the column is persisted NULL in that case.
 
 use miden_protocol::transaction::TransactionSummary;
 use serde_json::Value;
@@ -385,7 +385,7 @@ mod tests {
 
     #[test]
     fn build_with_undecodable_delta_payload_returns_none() {
-        let payload = json!({"evm": "0xfeedface"});
+        let payload = json!({"unknown": "0xfeedface"});
         let metadata = build_metadata(&payload, None);
         assert!(metadata.is_none());
     }

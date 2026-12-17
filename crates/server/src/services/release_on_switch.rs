@@ -254,11 +254,6 @@ pub async fn release_if_guardian_switched(
     delta_nonce: u64,
     new_commitment: &str,
 ) {
-    // EVM accounts have no on-chain guardian binding to compare.
-    if metadata.network_config.is_evm() {
-        return;
-    }
-
     let own_commitment = own_guardian_commitment(state, metadata);
 
     let Some(new_guardian_commitment) =
@@ -418,8 +413,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(auditor),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 
@@ -692,28 +685,6 @@ mod tests {
         let state = state_with(network, metadata_store.clone(), auditor.clone()).await;
 
         release_if_guardian_switched(&state, &miden_meta("acc-1"), None, 7, "0xc").await;
-
-        assert!(metadata_store.set_released_calls.lock().unwrap().is_empty());
-        assert!(auditor.snapshot().is_empty());
-    }
-
-    #[tokio::test]
-    async fn evm_accounts_are_skipped() {
-        // Even with a differing commitment, EVM accounts must never
-        // release — there is no on-chain guardian binding.
-        let network = MockNetworkClient::new();
-        let metadata_store = MockMetadataStore::new();
-        let auditor = CapturingAuditor::new();
-        let state = state_with(network, metadata_store.clone(), auditor.clone()).await;
-
-        let mut meta = miden_meta("evm:1:0xabc");
-        meta.network_config = NetworkConfig::Evm {
-            chain_id: 1,
-            account_address: "0xabc".into(),
-            multisig_validator_address: "0xdef".into(),
-        };
-
-        release_if_guardian_switched(&state, &meta, Some("0xother_guardian"), 7, "0xc").await;
 
         assert!(metadata_store.set_released_calls.lock().unwrap().is_empty());
         assert!(auditor.snapshot().is_empty());

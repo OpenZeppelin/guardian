@@ -43,13 +43,6 @@ pub async fn push_delta(state: &AppState, params: PushDeltaParams) -> Result<Pus
     )
     .await?;
     ensure_account_active_metadata(&resolved.metadata)?;
-    if resolved.metadata.network_config.is_evm() {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "push_delta".to_string(),
-        });
-    }
-
     let mut current_state = resolved
         .storage
         .pull_state(&params.delta.account_id)

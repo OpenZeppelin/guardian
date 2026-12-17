@@ -559,10 +559,10 @@ export class GuardianOperatorHttpClient {
    * fungible/non-fungible vault. The endpoint distinguishes its
    * failure modes via the FR-045 error taxonomy:
    *
-   * - `400 unsupported_for_network` — the account's `network_config`
-   *   is EVM. The snapshot endpoint is Miden-only by construction;
-   *   this is a permanent condition for the account on this surface,
-   *   not a transient failure.
+   * - `400 unsupported_for_network`: the account's network has no
+   *   snapshot on this surface. A permanent condition, not a transient
+   *   failure. Every account is a Miden account today, so current
+   *   servers do not return it.
    * - `404 account_not_found` — no metadata exists.
    * - `503 account_data_unavailable` — metadata exists but the state
    *   row cannot be loaded, or the stored blob fails to deserialize
@@ -629,8 +629,8 @@ export class GuardianOperatorHttpClient {
   /**
    * List the per-account in-flight multisig proposal queue for
    * `accountId`, paginated newest-first by `(nonce DESC, commitment
-   * DESC)`. Single-key Miden and EVM accounts always return an empty
-   * page per FR-017. Spec reference:
+   * DESC)`. Single-key Miden accounts always return an empty page per
+   * FR-017. Spec reference:
    * `005-operator-dashboard-metrics` US4.
    */
   async listAccountProposals(
@@ -677,8 +677,7 @@ export class GuardianOperatorHttpClient {
   /**
    * Cross-account in-flight proposal feed. Paginated newest-first by
    * `originating_timestamp DESC`. Takes no `status` filter — every
-   * entry is in-flight by definition. EVM accounts do not appear in
-   * v1 per FR-017. Spec reference:
+   * entry is in-flight by definition. Spec reference:
    * `005-operator-dashboard-metrics` US7.
    */
   async listGlobalProposals(

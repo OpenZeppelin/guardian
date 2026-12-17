@@ -20,11 +20,6 @@ on:
         type: boolean
         required: false
         default: false
-      guardian-evm-client:
-        description: "Publish @openzeppelin/guardian-evm-client"
-        type: boolean
-        required: false
-        default: false
       guardian-operator-client:
         description: "Publish @openzeppelin/guardian-operator-client"
         type: boolean
@@ -62,7 +57,6 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           GUARDIAN_CLIENT: ${{ inputs['guardian-client'] }}
-          GUARDIAN_EVM_CLIENT: ${{ inputs['guardian-evm-client'] }}
           GUARDIAN_OPERATOR_CLIENT: ${{ inputs['guardian-operator-client'] }}
           MIDEN_MULTISIG_CLIENT: ${{ inputs['miden-multisig-client'] }}
         run: |
@@ -74,13 +68,11 @@ jobs:
           if [[ "${EVENT_NAME}" == "release" ]]; then
             packages+=(
               "guardian-client"
-              "guardian-evm-client"
               "guardian-operator-client"
               "miden-multisig-client"
             )
           else
             [[ "${GUARDIAN_CLIENT}" == "true" ]] && packages+=("guardian-client")
-            [[ "${GUARDIAN_EVM_CLIENT}" == "true" ]] && packages+=("guardian-evm-client")
             [[ "${GUARDIAN_OPERATOR_CLIENT}" == "true" ]] && packages+=("guardian-operator-client")
             [[ "${MIDEN_MULTISIG_CLIENT}" == "true" ]] && packages+=("miden-multisig-client")
           fi

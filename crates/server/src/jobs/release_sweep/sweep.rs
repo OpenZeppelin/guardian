@@ -578,7 +578,7 @@ impl ReleaseSweeper {
     ) -> Result<VisitOutcome> {
         let account_id = metadata.account_id.as_str();
         // The row may have changed since the block was processed.
-        if metadata.network_config.is_evm() || metadata.released_at.is_some() {
+        if metadata.released_at.is_some() {
             self.sweep.forget_account(account_id);
             return Ok(VisitOutcome::Checked);
         }
@@ -665,10 +665,9 @@ impl ReleaseSweeper {
         let account_id = metadata.account_id.as_str();
 
         // The store filters these out of the rotation; the checks stay for
-        // re-checks and for rows that changed since they were listed. EVM
-        // accounts have no on-chain guardian binding; a released row has
-        // nothing left to decide.
-        if metadata.network_config.is_evm() || metadata.released_at.is_some() {
+        // re-checks and for rows that changed since they were listed. A
+        // released row has nothing left to decide.
+        if metadata.released_at.is_some() {
             self.sweep.forget_account(account_id);
             return Ok(VisitOutcome::Checked);
         }
@@ -2872,12 +2871,6 @@ mod tests {
     async fn an_observed_account_that_changed_since_the_block_is_not_probed() {
         let mut busy = miden_meta(ACCOUNT);
         busy.has_pending_candidate = true;
-        let mut evm = miden_meta(ACCOUNT);
-        evm.network_config = NetworkConfig::Evm {
-            chain_id: 1,
-            account_address: "0xabc".into(),
-            multisig_validator_address: "0xdef".into(),
-        };
         let mut released = miden_meta(ACCOUNT);
         released.released_at = Some(chrono::Utc::now());
         // A candidate in flight: the observation waits for the push path
@@ -2891,7 +2884,7 @@ mod tests {
         assert_eq!(h.visit_observed(ON_CHAIN).await, VisitOutcome::Waiting);
         h.assert_no_chain_reads();
         assert!(released_ids(&h.metadata).is_empty());
-        for row in [Some(evm), Some(released), None] {
+        for row in [Some(released), None] {
             let h = harness(
                 MockStorageBackend::new(),
                 MockNetworkClient::new(),
@@ -4076,16 +4069,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn evm_released_and_vanished_rows_are_not_probed() {
-        let mut evm = miden_meta(ACCOUNT);
-        evm.network_config = NetworkConfig::Evm {
-            chain_id: 1,
-            account_address: "0xabc".into(),
-            multisig_validator_address: "0xdef".into(),
-        };
+    async fn released_and_vanished_rows_are_not_probed() {
         let mut released = miden_meta(ACCOUNT);
         released.released_at = Some(chrono::Utc::now());
-        for row in [Some(evm), Some(released), None] {
+        for row in [Some(released), None] {
             let h = harness(
                 MockStorageBackend::new(),
                 MockNetworkClient::new(),

@@ -161,7 +161,7 @@ TLC could not run the model; its first error lines are printed.
   skips the pin check when the old Guardian does not serve it; Rust checks
   a switch's pinned base against the pre-switch Guardian that serves it,
   like any other proposal), offline import/export, custom
-  proposals, EVM proposals, the pending-proposal limit, and every queue
+  proposals, the pending-proposal limit, and every queue
   race covered by `verify-candidate-queue`.
 - Without `base_commitment` Guardian cannot know which state a proposer
   built a summary on: it pins to the queue tail. A proposer whose local

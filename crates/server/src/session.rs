@@ -1,4 +1,4 @@
-//! Miden account sessions (issue #219); EVM sessions live in `evm::session`.
+//! Miden account sessions (issue #219).
 //!
 //! A wallet signs a session grant once to authorize a client-held P-256
 //! delegated signer; afterwards that key signs ordinary per-account requests
@@ -33,7 +33,7 @@ pub const READ_RECORD_RETAIN_MS: i64 = crate::metadata::auth::SESSION_READ_SKEW_
 pub const READ_RECORD_AHEAD_MS: i64 = 60 * 60 * 1_000;
 
 /// Default and upper bound of the maximum lifetime: 8 hours, as for operator
-/// and EVM sessions. Operators may only shorten it.
+/// sessions. Operators may only shorten it.
 pub const DEFAULT_SESSION_MAX_TTL_SECONDS: u32 = 8 * 60 * 60;
 /// SDKs request this much less than the advertised maximum, so client clock
 /// drift cannot push a grant over it.
@@ -123,7 +123,7 @@ impl MidenSession {
                 guardian_commitment,
                 network,
             }),
-            SessionSubject::Operator { .. } | SessionSubject::Evm { .. } => None,
+            SessionSubject::Operator { .. } => None,
         }
     }
 
@@ -304,7 +304,7 @@ impl MidenSessions {
                 SessionSubject::Miden {
                     signer_commitment, ..
                 } => Some(signer_commitment),
-                SessionSubject::Operator { .. } | SessionSubject::Evm { .. } => None,
+                SessionSubject::Operator { .. } => None,
             }))
     }
 

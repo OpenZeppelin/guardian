@@ -8,8 +8,8 @@ configuration, and runbook docs.
 
 Every production Guardian, wherever it runs, has the same shape:
 
-- The **Postgres** storage backend: `GUARDIAN_SERVER_FEATURES=postgres`, plus
-  `evm` when EVM proposal support is required. Guardian execution is always built in and
+- The **Postgres** storage backend: `GUARDIAN_SERVER_FEATURES=postgres`.
+  Guardian execution is always built in and
   stays off until a prover is configured. The prover sees every executed transaction's full
   inputs (private account state, cosigner signatures, Guardian's acknowledgement), so it must
   be one you trust or host yourself
@@ -147,7 +147,7 @@ Before treating a deployment as production-ready:
   its topology: `GUARDIAN_MAX_REPLICAS`, the cursor secret, metrics, and CORS.
   The [production guide](./guides/production/README.md#b2-configure) has the
   table.
-- Build with `postgres`, plus `evm` if the EVM API must be served.
+- Build with `postgres`.
 - Establish a stable ACK identity once. AWS: `DEPLOY_STAGE=prod
   ./scripts/aws-deploy.sh bootstrap-ack-keys`. Self-managed:
   `GUARDIAN_ACK_SECRET_PROVIDER=file` with two owner-only key files written by
@@ -577,11 +577,13 @@ none and behavior is unchanged.
 - Enable against an **empty** store. The server writes a one-time marker on the
   first encrypted write and then refuses to mix plaintext and ciphertext, so it
   fails fast if a key is configured against a store that already holds plaintext
-  records. For Miden-only deployments the Miden 0.17 reset (which purges Miden
-  account data) is the natural enablement window; deployments that also retain EVM
-  account rows — which the reset preserves — must clear or migrate those
-  plaintext records before enabling encryption, or the first encrypted write will
-  fail fast against the mixed store.
+  records. The Miden 0.17 reset (which purges Miden account data) is the natural
+  enablement window.
+- Guardian no longer supports EVM accounts (EVM support moved to the
+  guardian-coordinator repository). A store written by an earlier EVM-enabled
+  build may still hold EVM account rows, since the Miden resets preserve them;
+  this server cannot read them, so remove them before running it against that
+  store.
 - Startup is fail-fast: a missing/malformed/wrong-length key, or more than one
   key source, prevents startup rather than degrading to plaintext.
 - Key rotation, on either source: add a new entry to `keys` and move `active`;
@@ -594,7 +596,7 @@ Full configuration and a dev walkthrough are in
 ## Upgrading to Miden 0.17
 
 > **One-time, irreversible: the first 0.17 deploy wipes all pre-0.17 Miden
-> account data. EVM accounts are unaffected.** Stored 0.16 Miden states, deltas,
+> account data.** Stored 0.16 Miden states, deltas,
 > proposals, and metadata can no longer be deserialized or recomputed, and cannot
 > be migrated. For what changed on the Miden side and why none of it survives, see
 > [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#guardian-018x-and-019x-on-miden-017).
@@ -776,7 +778,7 @@ behavior:
 ## Upgrading to Miden 0.16
 
 > **One-time, irreversible: the first 0.16 deploy wipes all pre-0.16 Miden
-> account data. EVM accounts are unaffected.** Stored 0.15 Miden states, deltas,
+> account data.** Stored 0.15 Miden states, deltas,
 > proposals, and metadata can no longer be deserialized or recomputed, and cannot
 > be migrated. For what changed on the Miden side and why none of it survives, see
 > [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#guardian-017x-on-miden-016).
@@ -825,7 +827,7 @@ Operator actions, in order:
    and will not deserialize.
 5. **Recreate and re-register accounts.** There is no in-place account
    migration; users re-establish custody accounts and register them on the
-   Guardian. EVM accounts continue operating unchanged.
+   Guardian.
 6. **Discard all pending and offline proposals.** Exported proposal files and
    unexecuted pending proposals from 0.15 are bound to the old summary layout
    and procedure roots, so they can never execute.
@@ -847,7 +849,7 @@ and metadata directories, and preserve the keystore directory.
 | Understand the AWS topology and Terraform ownership | [`architecture/infra.md`](./architecture/infra.md) |
 | Understand server storage modes and why prod uses Postgres | [`architecture/services.md`](./architecture/services.md#storage-modes) |
 | Check runtime and deploy-time env vars | [`CONFIGURATION.md`](./CONFIGURATION.md) |
-| Bootstrap, replace, or respond to ACK/operator/EVM secret issues | [`runbooks/secrets.md`](./runbooks/secrets.md) |
+| Bootstrap, replace, or respond to ACK/operator secret issues | [`runbooks/secrets.md`](./runbooks/secrets.md) |
 | Verify database backups or restore from one | [`runbooks/backup-restore.md`](./runbooks/backup-restore.md) |
 | Migrate a deployed stack to verified database TLS | [`runbooks/enable-db-tls.md`](./runbooks/enable-db-tls.md) |
 | Configure dashboard operators and permissions | [`DASHBOARD.md`](./DASHBOARD.md) |

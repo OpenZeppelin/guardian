@@ -85,12 +85,11 @@ fn view(account: Result<ModuleAccount, String>, auth: &Auth) -> Result<AccountVi
     Ok(view)
 }
 
-/// Modules are not offered EVM accounts. The network a module is told is the one this Guardian
-/// serves, never the `network_type` an account was registered with, which its registrant chose.
+/// Modules evaluate Miden accounts. The network a module is told is the one this Guardian serves,
+/// never the `network_type` an account was registered with, which its registrant chose.
 fn ensure_miden(config: &NetworkConfig) -> Result<(), String> {
     match config {
         NetworkConfig::Miden { .. } => Ok(()),
-        NetworkConfig::Evm { .. } => Err("policy modules do not evaluate EVM accounts".into()),
     }
 }
 
@@ -331,7 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn requests_name_the_guardians_network_and_refuse_evm_accounts() {
+    fn requests_name_the_guardians_network() {
         use crate::metadata::network::MidenNetworkType;
         let auth = Auth::MidenFalconRpo {
             cosigner_commitments: vec!["0xa".into()],
@@ -363,18 +362,6 @@ mod tests {
                 )
             ),
             "the registration carries the account's state"
-        );
-        assert!(
-            registration(
-                &NetworkConfig::Evm {
-                    chain_id: 1,
-                    account_address: "0x1".into(),
-                    multisig_validator_address: "0x2".into(),
-                },
-                &auth,
-                decoded(multisig_view(&[("0xa", "falcon")])),
-            )
-            .is_err()
         );
     }
 

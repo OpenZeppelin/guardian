@@ -197,7 +197,7 @@ The response carries:
   `by_lifecycle` (`released` if `released_at` is set, else `paused` if
   `paused_at` is set, else `active`), `by_auth_method` (keys
   `miden_falcon`, `miden_ecdsa`, `miden` for accounts whose cosigners
-  each carry their own scheme, and `evm`),
+  each carry their own scheme),
   `by_auth_method_and_signer_count` (so a consumer can reproduce its own
   account-shape heuristics without Guardian claiming what client a shape
   belongs to), and `updated_within_7d` / `updated_within_30d` anchored to
@@ -226,8 +226,7 @@ exposes as `updated_at` — is `>=` the cutoff. Account counts are always
 unfiltered. A blank value is treated as absent; anything else that is
 not RFC3339 is `400 invalid_timestamp`. Percent-encode the value: a
 literal `+` in a UTC offset decodes as a space and is rejected, so send
-`2026-09-04T00:00:00Z` or `...%2B00:00`. Eligibility is Miden-only: EVM
-accounts have no Miden vault and never count as eligible or skipped.
+`2026-09-04T00:00:00Z` or `...%2B00:00`.
 Lifecycle does not affect eligibility (a paused or released account's
 vault is still under guard).
 
@@ -464,9 +463,8 @@ page by default (1,000 at most), and `before` pages backwards by entry `id` (not
 
 Operators holding `accounts:pause` can halt and resume an account's
 state-changing operations. While paused, the server rejects calls on
-the state-transition, proposal, and EVM mutation paths
-(`PushDelta`, `PushDeltaProposal`, `SignDeltaProposal`, and the
-matching EVM proposal/session operations) with `409 GUARDIAN_ACCOUNT_PAUSED`
+the state-transition and proposal paths
+(`PushDelta`, `PushDeltaProposal`, `SignDeltaProposal`) with `409 GUARDIAN_ACCOUNT_PAUSED`
 and gRPC `FailedPrecondition`
 ([`error.rs:97-101`](../crates/server/src/error.rs#L97)). Read endpoints
 and `ConfigureAccount` remain available so an account can be

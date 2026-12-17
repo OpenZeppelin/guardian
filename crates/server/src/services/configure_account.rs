@@ -59,20 +59,10 @@ pub async fn configure_account(
         | crate::metadata::auth::RequestAuthFormat::Eip712 => {}
     }
 
-    let network_config = params
-        .network_config
-        .validate_for_account(&params.account_id)
-        .map_err(GuardianError::InvalidNetworkConfig)?;
+    let network_config = params.network_config.clone();
     network_config
         .ensure_canonical_account_id(&params.account_id)
         .map_err(GuardianError::InvalidAccountId)?;
-
-    if network_config.is_evm() || matches!(params.auth, Auth::EvmEcdsa { .. }) {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "configure".to_string(),
-        });
-    }
 
     params
         .auth
@@ -1087,8 +1077,6 @@ mod tests {
             clock: Arc::new(crate::clock::SystemClock),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 

@@ -44,7 +44,7 @@ pub struct DashboardLifecycleCounts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct DashboardAuthMethodSignerCount {
     /// Stable `Auth::method_label()` (`miden_falcon`, `miden_ecdsa`,
-    /// `miden`, `evm`).
+    /// `miden`).
     pub auth_method: String,
     /// Distinct authorized signers, as on `DashboardAccountSummary`.
     pub authorized_signer_count: u64,
@@ -92,8 +92,7 @@ pub struct DashboardNonFungibleTotal {
 /// qualifies them (FR-1 / FR-4). `covered + sum(skipped) == eligible`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct DashboardAssetStats {
-    /// Miden accounts passing the `updated_since` filter (EVM accounts
-    /// are never eligible — they have no Miden vault).
+    /// Miden accounts passing the `updated_since` filter.
     pub eligible: u64,
     /// Eligible accounts whose vault was decoded into the totals.
     pub covered: u64,
@@ -376,8 +375,6 @@ mod tests {
             clock: Arc::new(MockClock::fixed("2026-09-11T12:00:00Z")),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 
@@ -491,14 +488,6 @@ mod tests {
                 AccountLifecycle::Released,
                 decoded(&[("0xf1", 5), ("0xf2", 9)], &[]),
             ),
-            record(
-                "d",
-                "2026-09-10T00:00:00Z",
-                "evm",
-                3,
-                AccountLifecycle::Active,
-                VaultOutcome::NotApplicable,
-            ),
         ];
         state
             .dashboard
@@ -517,25 +506,19 @@ mod tests {
 
         // Account counts are unfiltered.
         let accounts = &stats.accounts;
-        assert_eq!(accounts.total, 4);
+        assert_eq!(accounts.total, 3);
         assert_eq!(
             accounts.by_lifecycle,
             DashboardLifecycleCounts {
-                active: 2,
+                active: 1,
                 paused: 1,
                 released: 1
             }
         );
         assert_eq!(accounts.by_auth_method["miden_falcon"], 2);
-        assert_eq!(accounts.by_auth_method["evm"], 1);
         assert_eq!(
             accounts.by_auth_method_and_signer_count,
             vec![
-                DashboardAuthMethodSignerCount {
-                    auth_method: "evm".into(),
-                    authorized_signer_count: 3,
-                    count: 1
-                },
                 DashboardAuthMethodSignerCount {
                     auth_method: "miden_ecdsa".into(),
                     authorized_signer_count: 1,
@@ -553,10 +536,10 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(accounts.updated_within_7d, 3);
-        assert_eq!(accounts.updated_within_30d, 3);
+        assert_eq!(accounts.updated_within_7d, 2);
+        assert_eq!(accounts.updated_within_30d, 2);
 
-        // Assets are filtered: `c` is too old, `d` is EVM, `b` is skipped.
+        // Assets are filtered: `c` is too old, `b` is skipped.
         let assets = &stats.assets;
         assert_eq!((assets.eligible, assets.covered), (2, 1));
         assert_eq!(assets.skipped.get(&SkipReason::StateUnavailable), Some(&1));

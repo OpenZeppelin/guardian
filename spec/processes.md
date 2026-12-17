@@ -2,8 +2,8 @@
 
 ## Services overview
 
-- **configure_account**: creates a Miden account by validating the provided network configuration and auth policy, then storing account metadata and the initial state with its commitment and account nonce. Every entry in `auth.cosigner_commitments` must be a canonical commitment (`0x` plus 64 lowercase hex digits) and the list must be non-empty and duplicate-free. The account must be a guarded multisig: a state without the multisig threshold slot is rejected as `InvalidInput`. The list must exactly match the signer map extracted from `initial_state`, including the map's canonical (index) order, every approver must have a supported scheme in the state's approver scheme map, and each cosigner's declared scheme must match it, since the stored auth is the authorization source of truth for every later request, so any mismatch is rejected as `InvalidInput`. The state's GUARDIAN slot must hold this server's ACK commitment for the auth's GUARDIAN scheme and its GUARDIAN scheme slot must store that scheme (`AuthorizationFailed` otherwise); every scheme the auth uses must be allowed by `GUARDIAN_ALLOWED_ACCOUNT_SCHEMES` for a new account, and every scheme a reconfiguration adds to the stored auth for an existing one. The state is stored only when `initial_state` is the account's current on-chain state (`StateNotOnChain` until the chain holds it, retryable; one head read decides, so a state the chain has moved past is refused the same way; `RpcUnavailable` when the chain cannot be read), with two exceptions that need no chain read: a first configuration at nonce 0, whose seed binds it to the account id and whose vault must be empty (`InvalidInput` otherwise), judged before the signer check so a claim another key left behind cannot block it, and a stored cosigner of an active account re-registering the state already stored. A first configuration past nonce 0, a released account, a key the stored auth does not list, and any state other than the stored one all need the chain. The decision and the write guard use one read of the stored state. A configuration that skipped the chain read clears a release written while it ran only once its state proves to be the chain head; otherwise the release stands and the request fails with `StateNotOnChain`. The check runs before the policy modules judge the request, so they only ever see a vouched state, and, for a registered account, after the request's replay timestamp is consumed, so a replay is refused before any chain read or module call. A state the chain vouched for is read again after the modules ran, since the chain can move meanwhile. A new account is first claimed, once the modules allowed it, by inserting its metadata row only if none exists; the request's replay timestamp is then consumed before any state or default-module copy is written, for new and existing accounts alike. Of two concurrent first configurations exactly one creates the account and the other is judged as a reconfiguration of it, so a retry or replay of the same signed request is refused with `authentication_replay` before it writes any state; one from a different signer passes its own replay check and reconfigures the account it lost to. A storage failure after the claim leaves metadata without stored state: the account is not listed by lookup and is skipped by the release sweep, and a retry of the same account id finishes it as a first configuration, held to the new-account scheme policy and counted as a creation. EVM accounts are not configured through this service.
-- **push_delta**: verifies a Miden delta against the tail of the account's candidate queue (the canonical state when nothing is queued, always so at the default depth of one), computes the new state's commitment and account nonce, refuses the delta with `400 invalid_delta` unless its `nonce` is that account nonce (at every queue depth, issue #518), attaches an acknowledgement, and either enqueues it as a candidate (canonicalization enabled) or immediately applies it and marks it canonical (optimistic mode). When the tail account is a multisig, the acknowledgement is refused with `insufficient_signatures` unless a matching pending proposal (the same transaction summary commitment) carries verified cosigner signatures from the account's approvers, each under the scheme the tail state stores for its approver (an approver it stores no supported scheme for is not counted; a state without the approver scheme map at all leaves the scheme unchecked), counted once per key, at least as many as the lowest threshold the account permits for any transaction: the default threshold, or a lower override on one of the account's non-auth procedures. The chain skips the auth procedure and never calls a root the account does not export, so overrides on either are ignored. This floor is a denial-of-service guard, not the authorization rule. The chain requires the threshold of the procedures the transaction calls, which the summary does not show, so the gate never asks for more than the chain will and never refuses a transaction the chain would accept. A push that meets the floor but not the chain's requirement is acknowledged, refused on chain, and holds a candidate slot until canonicalization drops it; on an account with no per-procedure override below the default, that takes the default threshold of cosigners. The `proposal_type` label plays no part. A storage fault while loading that proposal refuses the push. The gate runs before the delta is verified or applied. `/configure` registers only guarded multisig accounts. A session-signed push meets the same gate; on a tail without the multisig auth (an account registered before `/configure` required it) it is refused with `wallet_signature_required`, while a wallet-signed push there is acknowledged without the gate as before. EVM accounts do not support `push_delta` in v1.
+- **configure_account**: creates a Miden account by validating the provided network configuration and auth policy, then storing account metadata and the initial state with its commitment and account nonce. Every entry in `auth.cosigner_commitments` must be a canonical commitment (`0x` plus 64 lowercase hex digits) and the list must be non-empty and duplicate-free. The account must be a guarded multisig: a state without the multisig threshold slot is rejected as `InvalidInput`. The list must exactly match the signer map extracted from `initial_state`, including the map's canonical (index) order, every approver must have a supported scheme in the state's approver scheme map, and each cosigner's declared scheme must match it, since the stored auth is the authorization source of truth for every later request, so any mismatch is rejected as `InvalidInput`. The state's GUARDIAN slot must hold this server's ACK commitment for the auth's GUARDIAN scheme and its GUARDIAN scheme slot must store that scheme (`AuthorizationFailed` otherwise); every scheme the auth uses must be allowed by `GUARDIAN_ALLOWED_ACCOUNT_SCHEMES` for a new account, and every scheme a reconfiguration adds to the stored auth for an existing one. The state is stored only when `initial_state` is the account's current on-chain state (`StateNotOnChain` until the chain holds it, retryable; one head read decides, so a state the chain has moved past is refused the same way; `RpcUnavailable` when the chain cannot be read), with two exceptions that need no chain read: a first configuration at nonce 0, whose seed binds it to the account id and whose vault must be empty (`InvalidInput` otherwise), judged before the signer check so a claim another key left behind cannot block it, and a stored cosigner of an active account re-registering the state already stored. A first configuration past nonce 0, a released account, a key the stored auth does not list, and any state other than the stored one all need the chain. The decision and the write guard use one read of the stored state. A configuration that skipped the chain read clears a release written while it ran only once its state proves to be the chain head; otherwise the release stands and the request fails with `StateNotOnChain`. The check runs before the policy modules judge the request, so they only ever see a vouched state, and, for a registered account, after the request's replay timestamp is consumed, so a replay is refused before any chain read or module call. A state the chain vouched for is read again after the modules ran, since the chain can move meanwhile. A new account is first claimed, once the modules allowed it, by inserting its metadata row only if none exists; the request's replay timestamp is then consumed before any state or default-module copy is written, for new and existing accounts alike. Of two concurrent first configurations exactly one creates the account and the other is judged as a reconfiguration of it, so a retry or replay of the same signed request is refused with `authentication_replay` before it writes any state; one from a different signer passes its own replay check and reconfigures the account it lost to. A storage failure after the claim leaves metadata without stored state: the account is not listed by lookup and is skipped by the release sweep, and a retry of the same account id finishes it as a first configuration, held to the new-account scheme policy and counted as a creation.
+- **push_delta**: verifies a Miden delta against the tail of the account's candidate queue (the canonical state when nothing is queued, always so at the default depth of one), computes the new state's commitment and account nonce, refuses the delta with `400 invalid_delta` unless its `nonce` is that account nonce (at every queue depth, issue #518), attaches an acknowledgement, and either enqueues it as a candidate (canonicalization enabled) or immediately applies it and marks it canonical (optimistic mode). When the tail account is a multisig, the acknowledgement is refused with `insufficient_signatures` unless a matching pending proposal (the same transaction summary commitment) carries verified cosigner signatures from the account's approvers, each under the scheme the tail state stores for its approver (an approver it stores no supported scheme for is not counted; a state without the approver scheme map at all leaves the scheme unchecked), counted once per key, at least as many as the lowest threshold the account permits for any transaction: the default threshold, or a lower override on one of the account's non-auth procedures. The chain skips the auth procedure and never calls a root the account does not export, so overrides on either are ignored. This floor is a denial-of-service guard, not the authorization rule. The chain requires the threshold of the procedures the transaction calls, which the summary does not show, so the gate never asks for more than the chain will and never refuses a transaction the chain would accept. A push that meets the floor but not the chain's requirement is acknowledged, refused on chain, and holds a candidate slot until canonicalization drops it; on an account with no per-procedure override below the default, that takes the default threshold of cosigners. The `proposal_type` label plays no part. A storage fault while loading that proposal refuses the push. The gate runs before the delta is verified or applied. `/configure` registers only guarded multisig accounts. A session-signed push meets the same gate; on a tail without the multisig auth (an account registered before `/configure` required it) it is refused with `wallet_signature_required`, while a wallet-signed push there is acknowledged without the gate as before.
 - **get_state**: authenticates and returns the latest persisted account state.
 - **get_state_tail**: authenticates like `get_state` and returns the tail of the account's candidate queue (issue #517): the canonical state with every queued candidate replayed onto it, one delta application per candidate on the reconstruction pool, and the queued candidates (nonce, base, post-state, oldest first). With nothing queued it is the canonical state and an empty queue. A queue that does not chain from the canonical state, re-read once in case a promotion raced the two reads, or whose replay does not reproduce the stored tail is refused with `409 conflict_pending_delta`.
 - **get_canonical_nonce**: authenticates and returns the account nonce and commitment stored with the latest persisted account state, without loading the state blob, so a client can skip `get_state` when that nonce is below its local nonce, or equal to it at the same commitment (issue #191). A state stored before nonces were kept is decoded once, and its nonce is backfilled onto the row only while the row still holds that state.
@@ -11,9 +11,6 @@
 - **get_delta_since**: authenticates, fetches deltas after a given nonce (excluding discarded), merges their payloads via the network client, and returns a single merged delta snapshot.
 - **push_delta_proposal**: creates a pending Miden proposal by validating `tx_summary` against the tail of the account's candidate queue (the canonical state when nothing is queued) and deriving IDs through the Miden network client. Its `nonce` must be the account's next nonce, the label its delta will carry: the newest queued candidate's plus one, or the canonical state's account nonce plus one when nothing is queued (issue #518). When its payload names `base_commitment`, the state the summary was built on (issue #517), that base is classified against the queue like a delta's `prev_commitment`: the tail is admitted, a base another queued candidate claimed is `409 conflict_pending_delta`, any other is `400 commitment_mismatch`, and a malformed one is `400 invalid_delta`. It is refused with `409 conflict_pending_delta` when its delta could not be admitted until the queue drains: while the queue is full, when its nonce is at or below the newest queued candidate's, or when the newest queued candidate changes the account's signer set, a signer's scheme, or the guardian key or its scheme; and with `400 invalid_delta` when its nonce is otherwise not the next nonce. The metadata is stored as sent apart from normalizing `proposal_type`, `description`, `amount` and `required_signatures`; client fields such as `bound_block_num` pass through unread.
 - **sign_delta_proposal**: appends one signer signature to a pending Miden proposal. The signature must verify for one of the account's cosigners, under the scheme the account registers that cosigner with; otherwise it is refused with `invalid_proposal_signature`. The append commits only if the proposal is unchanged since it was read, and otherwise is applied again to the current proposal, so concurrent signings never drop each other's approval (the multisig push gate counts the stored approvals).
-- **evm_session**: issues an EIP-712 wallet challenge, recovers the EOA with `ecrecover`, consumes the nonce once, and creates a cookie-backed session.
-- **evm_accounts**: registers EVM smart accounts under `/evm/accounts` by validating the cookie session signer, server-owned chain config, ERC-7579 validator installation, and signer snapshot before storing account metadata without state or acknowledgement data.
-- **evm_proposals**: creates, lists, approves, fetches executable data for, and cancels EVM proposals with opaque payloads, UserOperation hashes, signer snapshots, TTL, and lazy EntryPoint nonce cleanup.
 
 ### Diagrams
 
@@ -89,45 +86,41 @@ sequenceDiagram
   S->>M: get(account_id) & verify(credentials, timestamp, request_payload_digest)
   S->>S: check timestamp > last_auth_timestamp (per signer)
   S->>M: update last_auth_timestamp (per signer, CAS)
-  alt EVM account
-    S-->>C: error unsupported_for_network
-  else Miden account
-    S->>ST: pull_state(account_id)
-    S->>ST: pull_candidate_deltas(account_id)
-    opt the queue no longer chains from the state read, or it is empty\nand prev_commitment is not the state read
-      S->>ST: pull_state_commitment(account_id)\n(a promotion may have raced the two reads)
-      S->>ST: on a change: pull_state + pull_candidate_deltas again
-    end
-    alt the queue is full, still does not chain from the canonical state,\nprev_commitment competes with a queued candidate's base,\nor nonce does not exceed the newest queued candidate's
+  S->>ST: pull_state(account_id)
+  S->>ST: pull_candidate_deltas(account_id)
+  opt the queue no longer chains from the state read, or it is empty\nand prev_commitment is not the state read
+    S->>ST: pull_state_commitment(account_id)\n(a promotion may have raced the two reads)
+    S->>ST: on a change: pull_state + pull_candidate_deltas again
+  end
+  alt the queue is full, still does not chain from the canonical state,\nprev_commitment competes with a queued candidate's base,\nor nonce does not exceed the newest queued candidate's
+    S-->>C: 409 ConflictPendingDelta
+  else prev_commitment is neither the canonical commitment\nnor a queued candidate's post-state
+    S-->>C: 400 CommitmentMismatch (expected = canonical)
+  else prev_commitment is the queue tail
+    S->>S: replay queued payloads onto the canonical state\n(tail state; no-op when the queue is empty)
+    S->>N: account_auth_binding(canonical_state), account_auth_binding(tail_state)
+    alt the tail binds another signer set, guardian key or scheme
       S-->>C: 409 ConflictPendingDelta
-    else prev_commitment is neither the canonical commitment\nnor a queued candidate's post-state
-      S-->>C: 400 CommitmentMismatch (expected = canonical)
-    else prev_commitment is the queue tail
-      S->>S: replay queued payloads onto the canonical state\n(tail state; no-op when the queue is empty)
-      S->>N: account_auth_binding(canonical_state), account_auth_binding(tail_state)
-      alt the tail binds another signer set, guardian key or scheme
-        S-->>C: 409 ConflictPendingDelta
-      end
-      S->>ST: pull_delta_proposal(account_id, summary commitment)
-      alt the tail account is a multisig and the matching proposal is missing,\nits verified approver signatures are below the lowest threshold\nthe account permits,\nor the proposal row cannot be loaded
-        S-->>C: 400 InsufficientSignatures, or 500 on a storage fault
-      end
-      S->>N: verify_and_apply_delta(tail_commitment, tail_state, payload)\n(one decode: new_state_json, new_commitment, new_nonce)
-      alt new_nonce is not the delta's nonce (at every queue depth)
-        S-->>C: 400 InvalidDelta
-      end
-      opt policy modules configured
-        S->>S: before_transaction_approved gate\n(a refusal: 403 GUARDIAN_MODULE_DENIED or 503 GUARDIAN_MODULE_UNAVAILABLE, nothing signed)
-      end
-      S->>S: ack_delta(delta.new_commitment) -> ack_sig\n(records the approving catalog and params version in metadata.modules)
-      alt canonicalization enabled
-        S->>ST: submit_candidate(candidate)\n(the same gate again, under the account lock)
-      else optimistic mode
-        S->>ST: submit_state(new_state)
-        S->>ST: submit_delta(canonical)
-      end
-      S-->>C: 200 {delta}
     end
+    S->>ST: pull_delta_proposal(account_id, summary commitment)
+    alt the tail account is a multisig and the matching proposal is missing,\nits verified approver signatures are below the lowest threshold\nthe account permits,\nor the proposal row cannot be loaded
+      S-->>C: 400 InsufficientSignatures, or 500 on a storage fault
+    end
+    S->>N: verify_and_apply_delta(tail_commitment, tail_state, payload)\n(one decode: new_state_json, new_commitment, new_nonce)
+    alt new_nonce is not the delta's nonce (at every queue depth)
+      S-->>C: 400 InvalidDelta
+    end
+    opt policy modules configured
+      S->>S: before_transaction_approved gate\n(a refusal: 403 GUARDIAN_MODULE_DENIED or 503 GUARDIAN_MODULE_UNAVAILABLE, nothing signed)
+    end
+    S->>S: ack_delta(delta.new_commitment) -> ack_sig\n(records the approving catalog and params version in metadata.modules)
+    alt canonicalization enabled
+      S->>ST: submit_candidate(candidate)\n(the same gate again, under the account lock)
+    else optimistic mode
+      S->>ST: submit_state(new_state)
+      S->>ST: submit_delta(canonical)
+    end
+    S-->>C: 200 {delta}
   end
 ```
 
@@ -283,43 +276,6 @@ sequenceDiagram
   S->>S: derive signer commitment from x-pubkey
   S->>ST: update_delta_proposal(commitment, append signature)
   S-->>C: 200 {delta_with_signatures}
-```
-
-#### evm_accounts_and_proposals
-```mermaid
-sequenceDiagram
-  autonumber
-  participant C as Client
-  participant S as Server
-  participant A as SmartAccount
-  participant V as Validator
-  participant E as EntryPoint
-  participant ST as Storage
-  participant M as Metadata
-  C->>S: GET /evm/auth/challenge?address=...
-  S-->>C: EIP-712 challenge
-  C->>S: POST /evm/auth/verify {address, nonce, signature}
-  S->>S: ecrecover challenge signer & consume nonce
-  S-->>C: Set-Cookie guardian_evm_session
-  C->>S: POST /evm/accounts {chain, account, validator}
-  S->>A: isModuleInstalled(1, validator, 0x)
-  S->>V: getSignerCount/getSigners/threshold
-  S->>S: verify session EOA is a validator signer
-  S->>M: store account metadata
-  C->>S: POST /evm/proposals {account_id, user_op_hash, payload, nonce, signature}
-  S->>M: load EVM account metadata
-  S->>A: isModuleInstalled(1, validator, 0x)
-  S->>V: getSignerCount/getSigners/threshold
-  S->>S: verify proposer and initial signature against signer snapshot
-  S->>ST: store active EVM proposal
-  C->>S: POST /evm/proposals/{id}/approve {account_id, signature}
-  S->>ST: load EVM proposal
-  S->>E: getNonce(account, nonce_key)
-  S->>S: delete if expired or finalized
-  S->>S: verify signer is in stored snapshot and signature is unique
-  S->>ST: append signature
-  C->>S: GET /evm/proposals/{id}/executable?account_id=...
-  S-->>C: {hash, payload, signatures, signers} once threshold is met
 ```
 
 #### get_delta_proposals
@@ -626,8 +582,6 @@ sequenceDiagram
   `accounts.release` audit row with `detected_by: delta`). Switches that
   never reach the push path are covered by the release sweep, a separate
   background task described below.
-
-EVM proposals are not processed by Miden canonicalization. They are stored in the EVM proposal store and deleted lazily when expired or when the configured EntryPoint nonce indicates finality.
 
 #### Canonicalization worker (diagram)
 ```mermaid
@@ -963,7 +917,7 @@ proof.
   between due confirmation re-checks, due observations (the one due
   longest first, then the lowest block, so ones that keep coming back
   never hold a newer one back) and the rotation, never faster than `max_rate_per_second` in
-  total. A visit re-reads the metadata row (a released or EVM row is
+  total. A visit re-reads the metadata row (a released row is
   done; one with a candidate in flight waits for the push path) and the
   stored commitment: equal to the observed one means
   the store caught up (only the stored state's own key is checked; the

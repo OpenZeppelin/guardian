@@ -268,7 +268,6 @@ jobs:
       matrix:
         package:
           - guardian-client
-          - guardian-evm-client
           - guardian-operator-client
           - miden-multisig-client
     steps:
@@ -568,7 +567,7 @@ jobs:
           cache-on-failure: true
 
       - name: Check OpenAPI spec is up to date
-        run: cargo run --features evm --bin gen-openapi -- --check docs
+        run: cargo run --bin gen-openapi -- --check docs
 
   qualification-harness:
     name: Qualification Harness

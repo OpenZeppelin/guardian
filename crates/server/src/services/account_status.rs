@@ -1,10 +1,9 @@
 //! Per-account pause/release chokepoint.
 //!
 //! Single helper [`ensure_account_active`] consulted from every
-//! per-account mutating entry point (multisig + EVM proposal pipelines).
-//! Admin/setup paths (`services::configure_account`,
-//! `evm::service::register_account`) deliberately do NOT call this
-//! helper. This module is the ONLY place outside read endpoints +
+//! per-account mutating entry point (multisig proposal pipeline).
+//! The admin/setup path (`services::configure_account`) deliberately
+//! does NOT call this helper. This module is the ONLY place outside read endpoints +
 //! the pause/unpause handlers and the guardian-switch release hook that
 //! reads `AccountMetadata::paused_at` / `AccountMetadata::released_at` —
 //! keeping the read centralized is what lets the future `PolicyEngine`
@@ -55,9 +54,8 @@ pub struct PauseTransition {
 ///
 /// Callers MUST invoke this only after authentication has succeeded —
 /// otherwise unauthenticated probes can learn pause/release state and
-/// reason. Pair with `resolve_account` (multisig) or post-signature
-/// verification (EVM) so the chokepoint reads from already-loaded
-/// metadata.
+/// reason. Pair with `resolve_account` so the chokepoint reads from
+/// already-loaded metadata.
 pub fn ensure_account_active_metadata(metadata: &AccountMetadata) -> Result<()> {
     if let Some(released_at) = metadata.released_at {
         return Err(GuardianError::AccountReleased { released_at });
@@ -73,8 +71,7 @@ pub fn ensure_account_active_metadata(metadata: &AccountMetadata) -> Result<()> 
 
 /// Convenience wrapper that loads metadata then delegates to
 /// [`ensure_account_active_metadata`]. Prefer the metadata-only form when the
-/// caller has already loaded metadata via `resolve_account` or
-/// `load_evm_metadata` — that path avoids a redundant DB read AND
+/// caller has already loaded metadata via `resolve_account`: that path avoids a redundant DB read AND
 /// keeps the pause check behind authentication.
 pub async fn ensure_account_active(state: &AppState, account_id: &str) -> Result<()> {
     let metadata = state
@@ -138,8 +135,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 

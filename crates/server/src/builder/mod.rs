@@ -23,8 +23,6 @@ use crate::builder::handle::ServerHandle;
 use crate::canonicalization::CanonicalizationConfig;
 use crate::clock::SystemClock;
 use crate::dashboard::DashboardState;
-#[cfg(feature = "evm")]
-use crate::evm::EvmAppState;
 use crate::logging::LoggingConfig;
 use crate::metadata::MetadataStore;
 use crate::metrics::{InstrumentedStorage, MetricsConfig};
@@ -649,17 +647,6 @@ impl ServerBuilder {
                 None => Arc::new(DashboardState::from_env_for_network(network_type).await?),
             },
         };
-        #[cfg(feature = "evm")]
-        let evm = {
-            let sessions = match coordination.as_ref() {
-                Some(handles) => crate::evm::EvmSessionState::new(
-                    handles.evm_sessions.clone(),
-                    handles.evm_challenges.clone(),
-                ),
-                None => crate::evm::EvmSessionState::default(),
-            };
-            Arc::new(EvmAppState::from_env_with_sessions(sessions).await?)
-        };
 
         let miden_sessions = {
             let config =
@@ -864,8 +851,6 @@ impl ServerBuilder {
             execution,
             miden_sessions,
             modules,
-            #[cfg(feature = "evm")]
-            evm,
         };
 
         Ok(ServerHandle {

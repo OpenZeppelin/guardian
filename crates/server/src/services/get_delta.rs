@@ -32,13 +32,6 @@ pub async fn get_delta(state: &AppState, params: GetDeltaParams) -> Result<GetDe
         guardian_shared::session_request::SessionOperation::GetDelta,
     )
     .await?;
-    if resolved.metadata.network_config.is_evm() {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "get_delta".to_string(),
-        });
-    }
-
     let delta = resolved
         .storage
         .pull_delta(&params.account_id, params.nonce)

@@ -11,17 +11,10 @@ use crate::error::{GuardianError, Result};
 
 /// Realm-specific data needed to match a submitted credential against a pending
 /// challenge at verify time. Operator verification re-runs a Falcon signature
-/// check over the signing digest; EVM verification recovers the signer from the
-/// full original challenge fields.
+/// check over the signing digest.
 #[derive(Clone, Debug)]
 pub enum ChallengePayload {
     OperatorDigest(Word),
-    EvmChallenge {
-        address: String,
-        nonce: String,
-        issued_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
-    },
 }
 
 impl ChallengePayload {
@@ -32,18 +25,6 @@ impl ChallengePayload {
             ChallengePayload::OperatorDigest(word) => serde_json::json!({
                 "kind": "operator_digest",
                 "signing_digest": (*word).into_hex(),
-            }),
-            ChallengePayload::EvmChallenge {
-                address,
-                nonce,
-                issued_at,
-                expires_at,
-            } => serde_json::json!({
-                "kind": "evm_challenge",
-                "address": address,
-                "nonce": nonce,
-                "issued_at": issued_at.to_rfc3339(),
-                "expires_at": expires_at.to_rfc3339(),
             }),
         }
     }
@@ -61,12 +42,6 @@ impl ChallengePayload {
                 let word = Word::from_hex(&hex).map_err(GuardianError::StorageError)?;
                 Ok(ChallengePayload::OperatorDigest(word))
             }
-            "evm_challenge" => Ok(ChallengePayload::EvmChallenge {
-                address: string_field(value, "address")?,
-                nonce: string_field(value, "nonce")?,
-                issued_at: time_field(value, "issued_at")?,
-                expires_at: time_field(value, "expires_at")?,
-            }),
             other => Err(GuardianError::StorageError(format!(
                 "unknown challenge payload kind: {other}"
             ))),
@@ -82,15 +57,6 @@ fn string_field(value: &serde_json::Value, key: &str) -> Result<String> {
         .ok_or_else(|| GuardianError::StorageError(format!("challenge payload missing {key}")))
 }
 
-fn time_field(value: &serde_json::Value, key: &str) -> Result<DateTime<Utc>> {
-    let raw = string_field(value, key)?;
-    DateTime::parse_from_rfc3339(&raw)
-        .map(|parsed| parsed.with_timezone(&Utc))
-        .map_err(|error| {
-            GuardianError::StorageError(format!("challenge payload {key} invalid: {error}"))
-        })
-}
-
 #[derive(Clone, Debug)]
 pub struct StoredChallenge {
     pub key: String,
@@ -100,7 +66,7 @@ pub struct StoredChallenge {
 }
 
 /// A realm-scoped store of pending login challenges grouped by principal
-/// (operator commitment or EVM address). Verification matches a returned
+/// (operator commitment). Verification matches a returned
 /// credential against the active challenges in Rust, then claims the matched one
 /// via [`ChallengeStore::consume`], which is single-use across replicas.
 #[async_trait]
@@ -206,12 +172,7 @@ mod tests {
     fn challenge(key: &str, now: DateTime<Utc>, ttl_secs: i64) -> StoredChallenge {
         StoredChallenge {
             key: key.to_string(),
-            payload: ChallengePayload::EvmChallenge {
-                address: "0x1".to_string(),
-                nonce: key.to_string(),
-                issued_at: now,
-                expires_at: now + Duration::seconds(ttl_secs),
-            },
+            payload: ChallengePayload::OperatorDigest(Word::default()),
             issued_at: now,
             expires_at: now + Duration::seconds(ttl_secs),
         }
@@ -271,21 +232,11 @@ mod tests {
     }
 
     #[test]
-    fn evm_payload_round_trips_through_json() {
-        let payload = ChallengePayload::EvmChallenge {
-            address: "0xabc".to_string(),
-            nonce: "0xdead".to_string(),
-            issued_at: "2026-06-23T00:00:00+00:00".parse().unwrap(),
-            expires_at: "2026-06-23T00:05:00+00:00".parse().unwrap(),
-        };
-        let value = payload.to_value();
-        let restored = ChallengePayload::from_value(&value).unwrap();
-        match restored {
-            ChallengePayload::EvmChallenge { address, nonce, .. } => {
-                assert_eq!(address, "0xabc");
-                assert_eq!(nonce, "0xdead");
-            }
-            _ => panic!("expected evm challenge"),
+    fn operator_payload_round_trips_through_json() {
+        let digest = Word::from([1u32, 2, 3, 4]);
+        let value = ChallengePayload::OperatorDigest(digest).to_value();
+        match ChallengePayload::from_value(&value).unwrap() {
+            ChallengePayload::OperatorDigest(restored) => assert_eq!(restored, digest),
         }
     }
 

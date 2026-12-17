@@ -184,7 +184,7 @@ Paths are relative to `crates/server/src/`.
   purge margin (`2 * skew`) tolerates drift up to roughly TTL plus skew.
 - Signatures are assumed unforgeable. The model is about resending
   genuine requests, not forging them.
-- Proposal signing, EVM sessions, `revoke_session`, and
+- Proposal signing, `revoke_session`, and
   `revoke_all_sessions` are out of scope. The two revoke routes
   deliberately consume no floor and are idempotent within the skew
   window.

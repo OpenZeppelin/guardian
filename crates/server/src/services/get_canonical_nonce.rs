@@ -50,13 +50,6 @@ pub async fn get_canonical_nonce(
 
     let (resolved, prefetched) =
         resolve_account_for_head_read(state, &params.account_id, &params.credentials).await?;
-    if resolved.metadata.network_config.is_evm() {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "get_canonical_nonce".to_string(),
-        });
-    }
-
     let head = match prefetched {
         PrefetchedHead::Found(head) => head,
         PrefetchedHead::Missing => {
@@ -111,8 +104,7 @@ async fn backfill_canonical_nonce(
     let nonce = canonical_account_nonce(state, resolved.storage.as_ref(), &account_state)
         .await?
         .ok_or_else(|| {
-            // Unreachable for Miden (the only non-EVM network, and its
-            // client always reads a nonce); a backend without the notion
+            // Unreachable for Miden (its client always reads a nonce); a backend without the notion
             // cannot serve the pre-check.
             tracing::error!(
                 account_id = %account_id,

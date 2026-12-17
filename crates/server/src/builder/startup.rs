@@ -213,9 +213,6 @@ fn compiled_features() -> Vec<&'static str> {
     if cfg!(feature = "postgres") {
         features.push("postgres");
     }
-    if cfg!(feature = "evm") {
-        features.push("evm");
-    }
     features
 }
 
@@ -345,6 +342,5 @@ mod tests {
     fn compiled_features_reflect_enabled_cargo_features() {
         let features = compiled_features();
         assert_eq!(features.contains(&"postgres"), cfg!(feature = "postgres"));
-        assert_eq!(features.contains(&"evm"), cfg!(feature = "evm"));
     }
 }

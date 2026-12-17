@@ -34,13 +34,6 @@ pub async fn get_delta_since(
         guardian_shared::session_request::SessionOperation::GetDeltaSince,
     )
     .await?;
-    if resolved.metadata.network_config.is_evm() {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "get_delta_since".to_string(),
-        });
-    }
-
     let all_deltas = resolved
         .storage
         .pull_deltas_after(&params.account_id, params.from_nonce)

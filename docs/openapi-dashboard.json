@@ -1216,7 +1216,7 @@
         "tags": [
           "dashboard"
         ],
-        "summary": "`GET /dashboard/accounts/{account_id}/proposals`. Returns the\nin-flight multisig proposal queue for one account, paginated\nnewest-first by `(nonce DESC, commitment DESC)`. Single-key Miden\nand EVM accounts always return an empty page per FR-017.",
+        "summary": "`GET /dashboard/accounts/{account_id}/proposals`. Returns the\nin-flight multisig proposal queue for one account, paginated\nnewest-first by `(nonce DESC, commitment DESC)`. Single-key Miden\naccounts always return an empty page per FR-017.",
         "operationId": "list_account_proposals_handler",
         "parameters": [
           {
@@ -1344,7 +1344,7 @@
             }
           },
           "400": {
-            "description": "Unsupported for this network (e.g. EVM)",
+            "description": "Unsupported for this network",
             "content": {
               "application/json": {
                 "schema": {
@@ -2264,7 +2264,7 @@
         "tags": [
           "dashboard"
         ],
-        "summary": "`GET /dashboard/proposals`. Cross-account in-flight proposal feed\npaginated newest-first by `originating_timestamp DESC`. Takes no\n`status` filter — every entry is in-flight by definition. EVM\naccounts do not appear in v1 per FR-017.",
+        "summary": "`GET /dashboard/proposals`. Cross-account in-flight proposal feed\npaginated newest-first by `originating_timestamp DESC`. Takes no\n`status` filter: every entry is in-flight by definition.",
         "description": "Spec reference: `005-operator-dashboard-metrics` US7, FR-035..FR-037.",
         "operationId": "list_global_proposals_handler",
         "parameters": [
@@ -3061,7 +3061,7 @@
               "string",
               "null"
             ],
-            "description": "Bech32m encoding of the Miden `AccountId` using the HRP of the\nnetwork this server is configured against (e.g. `mtst...`,\n`mdev...`, `mm...`). `None` for EVM accounts (no bech32 in that\naddressing scheme) and for any Miden `account_id` that fails to\nparse as a 15-byte id."
+            "description": "Bech32m encoding of the Miden `AccountId` using the HRP of the\nnetwork this server is configured against (e.g. `mtst...`,\n`mdev...`, `mm...`). `None` for any Miden `account_id` that fails\nto parse as a 15-byte id."
           },
           "auth_scheme": {
             "type": "string",
@@ -3134,7 +3134,7 @@
           "eligible": {
             "type": "integer",
             "format": "int64",
-            "description": "Miden accounts passing the `updated_since` filter (EVM accounts\nare never eligible — they have no Miden vault).",
+            "description": "Miden accounts passing the `updated_since` filter.",
             "minimum": 0
           },
           "fungible": {
@@ -3181,7 +3181,7 @@
         "properties": {
           "auth_method": {
             "type": "string",
-            "description": "Stable `Auth::method_label()` (`miden_falcon`, `miden_ecdsa`,\n`miden`, `evm`)."
+            "description": "Stable `Auth::method_label()` (`miden_falcon`, `miden_ecdsa`,\n`miden`)."
           },
           "authorized_signer_count": {
             "type": "integer",
@@ -3590,7 +3590,7 @@
               },
               {
                 "$ref": "#/components/schemas/DashboardDeltaCategory",
-                "description": "Spread from the persisted `DeltaMetadata` column. `None` for\nrows that predate the push-time pipeline or carry an undecodable\npayload (EVM, schema drift) — clients render as \"metadata\nunavailable\"."
+                "description": "Spread from the persisted `DeltaMetadata` column. `None` for\nrows that predate the push-time pipeline or carry an undecodable\npayload (schema drift): clients render as \"metadata\nunavailable\"."
               }
             ]
           },
@@ -4708,7 +4708,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "Bech32m encoding of the Miden `AccountId` using the HRP of the\nnetwork this server is configured against (e.g. `mtst...`,\n`mdev...`, `mm...`). `None` for EVM accounts (no bech32 in that\naddressing scheme) and for any Miden `account_id` that fails to\nparse as a 15-byte id."
+                  "description": "Bech32m encoding of the Miden `AccountId` using the HRP of the\nnetwork this server is configured against (e.g. `mtst...`,\n`mdev...`, `mm...`). `None` for any Miden `account_id` that fails\nto parse as a 15-byte id."
                 },
                 "auth_scheme": {
                   "type": "string",
@@ -4797,7 +4797,7 @@
                     },
                     {
                       "$ref": "#/components/schemas/DashboardDeltaCategory",
-                      "description": "Spread from the persisted `DeltaMetadata` column. `None` for\nrows that predate the push-time pipeline or carry an undecodable\npayload (EVM, schema drift) — clients render as \"metadata\nunavailable\"."
+                      "description": "Spread from the persisted `DeltaMetadata` column. `None` for\nrows that predate the push-time pipeline or carry an undecodable\npayload (schema drift): clients render as \"metadata\nunavailable\"."
                     }
                   ]
                 },

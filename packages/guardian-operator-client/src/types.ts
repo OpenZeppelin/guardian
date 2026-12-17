@@ -117,7 +117,7 @@ export interface DashboardAccountSummary {
   /**
    * Bech32m encoding of the Miden `AccountId` using the network's
    * HRP (`mm` mainnet, `mtst` testnet, `mdev` devnet/local). Absent
-   * for EVM accounts and any Miden id that fails to parse.
+   * for any Miden id that fails to parse.
    */
   accountIdBech32?: string;
   authScheme: string;
@@ -230,8 +230,8 @@ export type DashboardErrorCode =
   // (issue #371 FR-2).
   | 'invalid_timestamp'
   | 'data_unavailable'
-  // Snapshot endpoint distinguishes EVM (permanent) from
-  // missing/undecodable state (transient) via separate codes — both
+  // Snapshot endpoint distinguishes an unsupported network (permanent)
+  // from missing/undecodable state (transient) via separate codes: both
   // must be in the typed union so callers' `isDashboardErrorCode()`
   // narrowing branches on them without falling through.
   | 'unsupported_for_network'
@@ -621,7 +621,7 @@ export interface DashboardLifecycleCounts {
  * Lets a consumer reproduce its own account-shape heuristics without
  * Guardian asserting which client a shape belongs to. */
 export interface DashboardAuthMethodSignerCount {
-  /** Stable auth-method label (`miden_falcon`, `miden_ecdsa`, `evm`). */
+  /** Stable auth-method label (`miden_falcon`, `miden_ecdsa`, `miden`). */
   authMethod: string;
   authorizedSignerCount: number;
   count: number;
@@ -660,8 +660,7 @@ export interface DashboardNonFungibleTotal {
 /** Asset totals over eligible Miden accounts plus the coverage that
  * qualifies them. `covered + sum(skipped) === eligible` always holds. */
 export interface DashboardAssetStats {
-  /** Miden accounts passing the `updatedSince` filter. EVM accounts
-   * have no Miden vault and are never eligible. */
+  /** Miden accounts passing the `updatedSince` filter. */
   eligible: number;
   /** Eligible accounts whose vault was decoded into the totals. */
   covered: number;
@@ -859,7 +858,7 @@ export interface DashboardInfoResponse {
    * `degradedAggregates`). Absent on servers predating issue #371. */
   aggregatesAsOf?: string | null;
   /** Counts of accounts grouped by stable auth-method label
-   * (`"miden_falcon"`, `"miden_ecdsa"`, `"evm"`). Empty when marked
+   * (`"miden_falcon"`, `"miden_ecdsa"`, `"miden"`). Empty when marked
    * degraded — check `degradedAggregates` for
    * `"accounts_by_auth_method"`. */
   accountsByAuthMethod: Record<string, number>;

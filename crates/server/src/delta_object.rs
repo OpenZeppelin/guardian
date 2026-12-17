@@ -405,8 +405,8 @@ pub struct DeltaObject {
     pub ack_scheme: String,
     pub status: DeltaStatus,
     /// Typed dashboard metadata derived at push time. Stored as JSONB
-    /// in the `deltas.metadata` column. `None` for EVM deltas and any
-    /// historical row never reprocessed by the push-time pipeline.
+    /// in the `deltas.metadata` column. `None` for an undecodable
+    /// payload and any historical row never reprocessed by the push-time pipeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<crate::delta_summary::DeltaMetadata>)]
     pub metadata: Option<crate::delta_summary::StoredDeltaMetadata>,

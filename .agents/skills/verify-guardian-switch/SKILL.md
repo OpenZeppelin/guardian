@@ -200,7 +200,7 @@ Paths are relative to `crates/server/src/`.
   stale one; a state never on chain is not modeled. Replay floors and
   the auth checks are `verify-auth-replay`'s concern.
 - This server's own ack key never changes, so `own_key_mismatch` never
-  arises. EVM accounts have no guardian binding and are out of scope.
+  arises.
 - Guardian execution is not modeled. Its admission refuses a paused or
   released account under the same account lock (`admit_execution_candidate_tx`),
   a reservation adds refusals to candidate submission (`ExecutionReserved`)

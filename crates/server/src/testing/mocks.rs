@@ -2550,7 +2550,7 @@ impl MetadataStore for MockMetadataStore {
         let mut membership = crate::metadata::ReleaseSweepMembership::default();
         for id in ids {
             match rows.get(id) {
-                Some(row) if row.released_at.is_none() && row.network_config.is_miden() => {
+                Some(row) if row.released_at.is_none() => {
                     if row.has_pending_candidate {
                         membership.pending_candidate.push(id.clone());
                     } else {

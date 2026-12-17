@@ -10,7 +10,6 @@
   },
   "workspaces": [
     "guardian-client",
-    "guardian-evm-client",
     "guardian-operator-client",
     "miden-multisig-client"
   ]

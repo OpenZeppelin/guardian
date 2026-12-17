@@ -741,9 +741,8 @@ the [client verification checklist](./CONCEPTS.md#client-verification-checklist)
 
 ### Account is paused
 
-State-transition, proposal, and EVM mutation calls against the account
-(`PushDelta`, `PushDeltaProposal`, `SignDeltaProposal`, and the matching
-EVM proposal/session operations) return `409 GUARDIAN_ACCOUNT_PAUSED`
+State-transition and proposal calls against the account
+(`PushDelta`, `PushDeltaProposal`, `SignDeltaProposal`) return `409 GUARDIAN_ACCOUNT_PAUSED`
 (gRPC `FailedPrecondition`). Reads and `ConfigureAccount` still work.
 
 - **Confirm:** check `GET /dashboard/accounts/{id}` — paused accounts
@@ -1157,9 +1156,7 @@ Only on servers started with a module catalog. See
 | `invalid_limit` | 400 | Pagination limit out of range. |
 | `invalid_status_filter` | 400 | Status filter string isn't in `{candidate, canonical, retained, discarded}`. |
 | `unsupported_for_network` | 400 | Endpoint not available for the account's network. |
-| `unsupported_evm_chain` | 400 | EVM chain ID not in the configured allowlist. |
-| `invalid_evm_proposal` | 400 | EVM proposal payload validation failed. |
-| `insufficient_signatures` | 400 | Multisig threshold not met: an EVM execute, or a Miden `push_delta` whose matching proposal lacks verified cosigner signatures for the lowest threshold the account permits (its default threshold, or a lower override on one of its non-auth procedures). |
+| `insufficient_signatures` | 400 | Multisig threshold not met: a Miden `push_delta` whose matching proposal lacks verified cosigner signatures for the lowest threshold the account permits (its default threshold, or a lower override on one of its non-auth procedures). |
 
 ### Network and infrastructure
 

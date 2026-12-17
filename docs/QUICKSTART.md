@@ -3,7 +3,7 @@
 A Guardian running on your machine in under 60 seconds, with one command
 to confirm it's alive.
 
-This is the fast path. For depth (Postgres, EVM, feature flags, examples)
+This is the fast path. For depth (Postgres, feature flags, examples)
 read [`docs/LOCAL_DEV.md`](./LOCAL_DEV.md). For the *why* before the *how*,
 read [`docs/CONCEPTS.md`](./CONCEPTS.md). For production readiness, start
 with [`docs/PRODUCTION.md`](./PRODUCTION.md).
@@ -46,7 +46,7 @@ docker compose down
 
 ## What you just got
 
-- A filesystem-backed Guardian server (no Postgres, no EVM).
+- A filesystem-backed Guardian server (no Postgres).
 - Auto-generated ACK keypair persisted in the container's keystore.
 - HTTP + gRPC on default ports.
 - No operator dashboard (allowlist is empty by default).
@@ -73,7 +73,7 @@ choice differs.
 | Goal | Read |
 |---|---|
 | Understand what Guardian *is* before going further | [`CONCEPTS.md`](./CONCEPTS.md) |
-| Switch to Postgres, enable EVM, run without Docker | [`LOCAL_DEV.md`](./LOCAL_DEV.md) |
+| Switch to Postgres, run without Docker | [`LOCAL_DEV.md`](./LOCAL_DEV.md) |
 | Set every available env var deliberately | [`CONFIGURATION.md`](./CONFIGURATION.md) |
 | Enable the operator dashboard locally | [`DASHBOARD.md`](./DASHBOARD.md) |
 | Deploy or operate in production | [`PRODUCTION.md`](./PRODUCTION.md) |

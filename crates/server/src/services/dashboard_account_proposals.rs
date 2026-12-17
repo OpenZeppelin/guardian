@@ -5,9 +5,8 @@
 //!
 //! Returns the proposals for one account that are still collecting
 //! cosigner signatures (`DeltaStatus::Pending` rows in
-//! `delta_proposals`). Single-key Miden accounts and EVM
-//! (`Auth::EvmEcdsa`) accounts always return an empty paginated result
-//! per FR-017 and Decision 8 in `research.md`.
+//! `delta_proposals`). Single-key Miden accounts always return an empty
+//! paginated result per FR-017 and Decision 8 in `research.md`.
 //!
 //! Cursor traversal is keyed by `(nonce DESC, commitment DESC)` — both
 //! immutable, giving a fully stable contract.
@@ -85,11 +84,8 @@ impl DashboardProposalEntry {
 
 /// Derive the `signatures_required` count for a proposal per FR-019.
 ///
-/// - `MidenFalconRpo` / `MidenEcdsa` / `Miden` → number of declared
-///   cosigners.
-/// - `EvmEcdsa` → never reached on this endpoint; EVM accounts
-///   short-circuit to an empty page in [`list_account_proposals`].
-///   Returning `0` here is defensive.
+/// `MidenFalconRpo` / `MidenEcdsa` / `Miden` → number of declared
+/// cosigners.
 pub(crate) fn signatures_required(auth: &Auth) -> u32 {
     match auth {
         Auth::MidenFalconRpo {
@@ -99,7 +95,6 @@ pub(crate) fn signatures_required(auth: &Auth) -> u32 {
             cosigner_commitments,
         } => cosigner_commitments.len() as u32,
         Auth::Miden { cosigners, .. } => cosigners.len() as u32,
-        Auth::EvmEcdsa { .. } => 0,
     }
 }
 
@@ -132,12 +127,6 @@ pub async fn list_account_proposals(
             GuardianError::StorageError(format!("Failed to load metadata for '{account_id}': {e}"))
         })?
         .ok_or_else(|| GuardianError::AccountNotFound(account_id.to_string()))?;
-
-    // FR-017: EVM accounts short-circuit to an empty page; their
-    // proposal flow does not pass through delta_proposals.
-    if matches!(metadata.auth, Auth::EvmEcdsa { .. }) {
-        return Ok(PagedResult::empty());
-    }
 
     let storage_cursor = cursor
         .as_ref()
@@ -332,8 +321,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 
@@ -359,26 +346,6 @@ mod tests {
             Some(account_metadata(falcon_auth_with(vec![
                 "0xc1", "0xc2", "0xc3",
             ]))),
-            1,
-        )
-        .await;
-        let result = list_account_proposals(&state, "0xacc", 50, None)
-            .await
-            .unwrap();
-        assert!(result.items.is_empty());
-        assert!(result.next_cursor.is_none());
-    }
-
-    #[tokio::test]
-    async fn returns_empty_for_evm_account_per_fr_017() {
-        let state = state_with_proposals(
-            // Even if the storage layer returned proposals (which it
-            // shouldn't for EVM), the service must short-circuit
-            // before reading.
-            vec![proposal(1, "0xab", 0)],
-            Some(account_metadata(Auth::EvmEcdsa {
-                signers: vec!["0xsigner".into()],
-            })),
             1,
         )
         .await;
@@ -467,8 +434,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         };
 
         let err = list_account_proposals(&state, "0xacc", 50, None)

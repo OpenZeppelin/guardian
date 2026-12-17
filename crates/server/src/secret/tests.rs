@@ -14,7 +14,7 @@ assert_not_impl_any!(CredentialUrl: Display, Serialize, Deserialize<'static>);
 // non-impl assertions above, adding a wrapper field to any of these DTOs
 // becomes a compile error: #[derive(Serialize)] on the DTO would fail
 // because the wrapper does not implement Serialize. Sample chosen to span
-// the modules adjacent to wrapper-bearing state — dashboard, EVM, and the
+// the modules adjacent to wrapper-bearing state: dashboard and the
 // storage-info layer.
 assert_impl_all!(crate::services::DashboardAccountSummary: Serialize);
 assert_impl_all!(crate::services::DashboardDeltaEntry: Serialize);
@@ -22,10 +22,6 @@ assert_impl_all!(crate::services::DashboardGlobalDeltaEntry: Serialize);
 assert_impl_all!(crate::services::DashboardProposalEntry: Serialize);
 assert_impl_all!(crate::services::DashboardGlobalProposalEntry: Serialize);
 assert_impl_all!(crate::services::DashboardInfoResponse: Serialize);
-#[cfg(feature = "evm")]
-assert_impl_all!(crate::api::evm::VerifySessionResponse: Serialize);
-#[cfg(feature = "evm")]
-assert_impl_all!(crate::api::evm::ChallengeResponse: Serialize);
 
 fn debug_str<T: Debug>(value: &T) -> String {
     let mut out = String::new();

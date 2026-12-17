@@ -189,8 +189,6 @@ pub enum VaultOutcome {
     Skipped {
         reason: SkipReason,
     },
-    /// EVM account: no Miden vault exists, never eligible.
-    NotApplicable,
 }
 
 /// One account's contribution to the aggregate, as persisted in the
@@ -207,7 +205,7 @@ pub struct AccountStatsRecord {
     pub authorized_signer_count: usize,
     pub lifecycle: AccountLifecycle,
     /// Commitment of the state row the vault outcome was derived from;
-    /// `None` when no row could be read (or for EVM accounts). Lets the
+    /// `None` when no row could be read. Lets the
     /// next refresh reuse a decoded vault when the state is unchanged.
     pub state_commitment: Option<String>,
     pub vault: VaultOutcome,
@@ -306,7 +304,6 @@ impl AssetAggregate {
 
     fn add(&mut self, record: &AccountStatsRecord) {
         match &record.vault {
-            VaultOutcome::NotApplicable => {}
             VaultOutcome::Skipped { reason } => {
                 self.eligible += 1;
                 *self.skipped.entry(*reason).or_insert(0) += 1;
@@ -897,11 +894,7 @@ pub async fn build_payload(
         })
         .unwrap_or_default();
 
-    let mut miden_ids: Vec<String> = metadatas
-        .values()
-        .filter(|m| !m.network_config.is_evm())
-        .map(|m| m.account_id.clone())
-        .collect();
+    let mut miden_ids: Vec<String> = metadatas.values().map(|m| m.account_id.clone()).collect();
     miden_ids.sort();
 
     let mut commitments: HashMap<String, String> = HashMap::with_capacity(miden_ids.len());
@@ -1062,13 +1055,9 @@ pub async fn build_payload(
     let records = metadatas
         .into_iter()
         .map(|(id, m)| {
-            let vault = if m.network_config.is_evm() {
-                VaultOutcome::NotApplicable
-            } else {
-                vault_outcomes.remove(&id).unwrap_or(VaultOutcome::Skipped {
-                    reason: SkipReason::StateUnavailable,
-                })
-            };
+            let vault = vault_outcomes.remove(&id).unwrap_or(VaultOutcome::Skipped {
+                reason: SkipReason::StateUnavailable,
+            });
             AccountStatsRecord {
                 updated_at: parse_rfc3339_utc(&m.updated_at),
                 auth_method: m.auth.method_label().to_string(),
@@ -1372,14 +1361,6 @@ mod tests {
         }
     }
 
-    fn evm_network() -> NetworkConfig {
-        NetworkConfig::Evm {
-            chain_id: 11155111,
-            account_address: "0x0000000000000000000000000000000000000001".to_string(),
-            multisig_validator_address: "0x0000000000000000000000000000000000000002".to_string(),
-        }
-    }
-
     async fn mock_state(metadata: MockMetadataStore, storage: MockStorageBackend) -> AppState {
         mock_state_with_dashboard(metadata, storage, DashboardState::default()).await
     }
@@ -1407,8 +1388,6 @@ mod tests {
             clock: Arc::new(MockClock::fixed("2026-09-15T12:00:00Z")),
             dashboard: Arc::new(dashboard),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 
@@ -1462,7 +1441,7 @@ mod tests {
                 "miden_falcon",
                 1,
                 AccountLifecycle::Active,
-                VaultOutcome::NotApplicable,
+                skipped(SkipReason::StateUnavailable),
             ),
             record(
                 "b",
@@ -1470,7 +1449,7 @@ mod tests {
                 "miden_falcon",
                 2,
                 AccountLifecycle::Paused,
-                VaultOutcome::NotApplicable,
+                skipped(SkipReason::StateUnavailable),
             ),
             // Exactly 7 days old is still "within 7 days" (>= boundary).
             record(
@@ -1479,15 +1458,15 @@ mod tests {
                 "miden_ecdsa",
                 1,
                 AccountLifecycle::Released,
-                VaultOutcome::NotApplicable,
+                skipped(SkipReason::StateUnavailable),
             ),
             record(
                 "d",
                 Some("2026-01-01T00:00:00Z"),
-                "evm",
+                "miden",
                 3,
                 AccountLifecycle::Active,
-                VaultOutcome::NotApplicable,
+                skipped(SkipReason::StateUnavailable),
             ),
             // Unparseable updated_at: counted in totals, never in windows.
             record(
@@ -1496,7 +1475,7 @@ mod tests {
                 "miden_falcon",
                 1,
                 AccountLifecycle::Active,
-                VaultOutcome::NotApplicable,
+                skipped(SkipReason::StateUnavailable),
             ),
             // Bumped past as_of while the walk ran: counted in totals, but
             // the windows are anchored to as_of on both sides.
@@ -1506,7 +1485,7 @@ mod tests {
                 "miden_falcon",
                 1,
                 AccountLifecycle::Active,
-                VaultOutcome::NotApplicable,
+                skipped(SkipReason::StateUnavailable),
             ),
         ];
         let snapshot = snapshot(as_of, records);
@@ -1515,7 +1494,7 @@ mod tests {
         assert_eq!((counts.active, counts.paused, counts.released), (4, 1, 1));
         assert_eq!(counts.by_auth_method["miden_falcon"], 4);
         assert_eq!(counts.by_auth_method["miden_ecdsa"], 1);
-        assert_eq!(counts.by_auth_method["evm"], 1);
+        assert_eq!(counts.by_auth_method["miden"], 1);
         assert_eq!(
             counts.by_auth_method_and_signer_count[&("miden_falcon".to_string(), 1)],
             3
@@ -1525,7 +1504,7 @@ mod tests {
             1
         );
         assert_eq!(
-            counts.by_auth_method_and_signer_count[&("evm".to_string(), 3)],
+            counts.by_auth_method_and_signer_count[&("miden".to_string(), 3)],
             1
         );
         assert_eq!(counts.updated_within_7d, 2);
@@ -1721,14 +1700,6 @@ mod tests {
                 AccountLifecycle::Active,
                 skipped(SkipReason::StateUnavailable),
             ),
-            record(
-                "evm",
-                Some("2026-09-10T00:00:00Z"),
-                "evm",
-                1,
-                AccountLifecycle::Active,
-                VaultOutcome::NotApplicable,
-            ),
         ];
         let all = snapshot(ts("2026-09-11T00:00:00Z"), records).assets_since(None);
         assert_eq!(all.eligible, 4);
@@ -1760,10 +1731,10 @@ mod tests {
                 record(
                     "b",
                     None,
-                    "evm",
+                    "miden",
                     1,
                     AccountLifecycle::Active,
-                    VaultOutcome::NotApplicable,
+                    skipped(SkipReason::StateUnavailable),
                 ),
                 record(
                     "c",
@@ -1887,18 +1858,6 @@ mod tests {
             ))
             .await
             .unwrap();
-        state
-            .metadata
-            .set(metadata(
-                "acc-e",
-                Auth::EvmEcdsa {
-                    signers: vec!["0xe1".into(), "0xe2".into(), "0xe3".into()],
-                },
-                evm_network(),
-                recent,
-            ))
-            .await
-            .unwrap();
 
         let (as_of, payload) = build(&state, None).await.expect("payload");
         // `create_test_app_state` runs on the system clock: `as_of` is
@@ -1913,11 +1872,10 @@ mod tests {
         );
 
         let counts = &snapshot.accounts;
-        assert_eq!(counts.total, 5);
-        assert_eq!((counts.active, counts.paused, counts.released), (3, 1, 1));
+        assert_eq!(counts.total, 4);
+        assert_eq!((counts.active, counts.paused, counts.released), (2, 1, 1));
         assert_eq!(counts.by_auth_method["miden_falcon"], 3);
         assert_eq!(counts.by_auth_method["miden_ecdsa"], 1);
-        assert_eq!(counts.by_auth_method["evm"], 1);
 
         let ids = by_id(&payload);
         assert!(matches!(ids["acc-a"].vault, VaultOutcome::Decoded { .. }));
@@ -1930,7 +1888,6 @@ mod tests {
         assert_eq!(ids["acc-c"].state_commitment.as_deref(), Some("0xc"));
         assert_eq!(ids["acc-d"].vault, skipped(SkipReason::StateUnavailable));
         assert_eq!(ids["acc-d"].state_commitment, None);
-        assert_eq!(ids["acc-e"].vault, VaultOutcome::NotApplicable);
 
         let all = snapshot.assets_since(None);
         assert_eq!((all.eligible, all.covered), (4, 2));
@@ -2242,18 +2199,14 @@ mod tests {
     async fn build_payload_recovers_accounts_the_cursor_walk_missed() {
         let a = metadata(
             "a",
-            Auth::EvmEcdsa {
-                signers: vec!["0x1".to_string()],
-            },
-            evm_network(),
+            falcon(&["0x1"]),
+            NetworkConfig::miden_default(),
             "2026-09-10T00:00:00Z",
         );
         let b = metadata(
             "b",
-            Auth::EvmEcdsa {
-                signers: vec!["0x1".to_string()],
-            },
-            evm_network(),
+            falcon(&["0x1"]),
+            NetworkConfig::miden_default(),
             "2026-09-09T00:00:00Z",
         );
         let metadata_store = MockMetadataStore::new()
@@ -2545,10 +2498,8 @@ mod tests {
                 .with_list(Ok(vec!["a".to_string()]))
                 .with_list_paged(Ok(vec![metadata(
                     "a",
-                    Auth::EvmEcdsa {
-                        signers: vec!["0x1".into()],
-                    },
-                    evm_network(),
+                    falcon(&["0x1"]),
+                    NetworkConfig::miden_default(),
                     "2026-09-10T00:00:00Z",
                 )])),
             MockStorageBackend::new(),
@@ -2883,8 +2834,6 @@ mod postgres_tests {
                 store,
             )),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 

@@ -25,8 +25,6 @@ pub use builder::state;
 pub mod delta_object;
 pub mod delta_summary;
 pub mod error;
-#[cfg(feature = "evm")]
-pub mod evm;
 pub mod jobs;
 pub mod metadata;
 pub mod metrics;

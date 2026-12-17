@@ -1034,7 +1034,7 @@ describe('GuardianOperatorHttpClient — per-account history', () => {
     });
   });
 
-  it('returns empty proposal page for single-key Miden / EVM accounts', async () => {
+  it('returns empty proposal page for single-key Miden accounts', async () => {
     mockFetch.mockResolvedValueOnce(
       okJson({ items: [], next_cursor: null }),
     );
@@ -1898,9 +1898,9 @@ describe('getDashboardStats (issue #371)', () => {
       accounts: {
         total: 2379,
         by_lifecycle: { active: 2300, paused: 70, released: 9 },
-        by_auth_method: { miden_falcon: 2000, miden_ecdsa: 300, evm: 79 },
+        by_auth_method: { miden_falcon: 2000, miden_ecdsa: 300, miden: 79 },
         by_auth_method_and_signer_count: [
-          { auth_method: 'evm', authorized_signer_count: 3, count: 79 },
+          { auth_method: 'miden', authorized_signer_count: 3, count: 79 },
           { auth_method: 'miden_ecdsa', authorized_signer_count: 1, count: 300 },
           { auth_method: 'miden_falcon', authorized_signer_count: 1, count: 1500 },
           { auth_method: 'miden_falcon', authorized_signer_count: 2, count: 500 },
@@ -1939,9 +1939,9 @@ describe('getDashboardStats (issue #371)', () => {
       accounts: {
         total: 2379,
         byLifecycle: { active: 2300, paused: 70, released: 9 },
-        byAuthMethod: { miden_falcon: 2000, miden_ecdsa: 300, evm: 79 },
+        byAuthMethod: { miden_falcon: 2000, miden_ecdsa: 300, miden: 79 },
         byAuthMethodAndSignerCount: [
-          { authMethod: 'evm', authorizedSignerCount: 3, count: 79 },
+          { authMethod: 'miden', authorizedSignerCount: 3, count: 79 },
           { authMethod: 'miden_ecdsa', authorizedSignerCount: 1, count: 300 },
           { authMethod: 'miden_falcon', authorizedSignerCount: 1, count: 1500 },
           { authMethod: 'miden_falcon', authorizedSignerCount: 2, count: 500 },

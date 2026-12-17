@@ -21,7 +21,6 @@ flowchart TB
     RC["crates/client<br/>Rust client"]
     TC["packages/guardian-client<br/>TS client (HTTP REST)"]
     OC["packages/guardian-operator-client<br/>TS operator client"]
-    EC["packages/guardian-evm-client<br/>TS EVM client"]
     RM["crates/miden-multisig-client<br/>Rust multisig SDK"]
     TM["packages/miden-multisig-client<br/>TS multisig SDK"]
   end
@@ -33,7 +32,6 @@ flowchart TB
       HTTP["http.rs<br/>axum + REST + dashboard"]
       GRPC["grpc.rs<br/>tonic + guardian.proto"]
       DASH["dashboard.rs + dashboard_feeds.rs"]
-      EVMAPI["evm.rs"]
     end
 
     subgraph MW["middleware/"]
@@ -51,7 +49,6 @@ flowchart TB
       DO["delta_object.rs"]
       SO["state_object.rs"]
       NET["network/ — Miden RPC client glue"]
-      EVMDOM["evm/ — proposals, sessions, contracts"]
       JOBS["jobs/ — canonicalization, async tasks"]
       AUDIT["audit/ — append-only event log"]
     end
@@ -65,7 +62,6 @@ flowchart TB
     HTTP --> AUTH
     GRPC --> AUTH
     DASH --> AUTH
-    EVMAPI --> AUTH
     AUTH --> SVC
     SVC --> DOM
     SVC --> PERSIST
@@ -76,7 +72,6 @@ flowchart TB
   RC --> GRPC
   TC --> HTTP
   OC --> HTTP
-  EC --> EVMAPI
   RM --> RC
   TM --> TC
   TM --> OC
@@ -115,9 +110,6 @@ builder.
   carries operator endpoints: accounts list, account detail, proposals,
   deltas, snapshot, info. Uses session auth distinct from Guardian's
   per-account auth.
-- **EVM** ([`api/evm.rs`](../../crates/server/src/api/evm.rs)) is the
-  feature-gated EVM proposal API exposed when the server is built with the
-  `evm` feature.
 
 Both transports share the **middleware** stack
 ([`crates/server/src/middleware`](../../crates/server/src/middleware)):
@@ -148,10 +140,8 @@ authenticates and audits it, then dispatches into one of these handlers.
   to it. The proto-level shapes are normalized into these before any
   persistence touches them.
 - **`network/`** — wraps the Miden RPC client used to verify on-chain
-  proofs / submit transactions.
-- **`evm/`** ([`crates/server/src/evm`](../../crates/server/src/evm)) —
-  EVM proposal lifecycle, session auth, on-chain contract interaction.
-  Feature-gated.
+  proofs / submit transactions. Miden is the only network today; per-account
+  network config dispatches here, so other networks can be added later.
 - **`jobs/`** ([`crates/server/src/jobs`](../../crates/server/src/jobs)) —
   background work: canonicalization (candidates verified against the chain
   before they become canonical), the release sweep (accounts whose guardian
@@ -235,8 +225,7 @@ Filesystem mode is unsafe for production for three reasons:
    only shared substrate in the deployment topology
    ([`infra.md`](./infra.md#topology)).
 
-The AWS deploy path therefore builds with `GUARDIAN_SERVER_FEATURES=postgres`
-(plus `evm` when needed). See
+The AWS deploy path therefore builds with `GUARDIAN_SERVER_FEATURES=postgres`. See
 [`SERVER_AWS_DEPLOY.md`](../SERVER_AWS_DEPLOY.md#quick-start).
 
 #### When filesystem mode is fine
@@ -342,13 +331,12 @@ flowchart LR
   subgraph TS["TS SDKs (packages/)"]
     GTS["guardian-client"]
     GTOP["guardian-operator-client"]
-    GTEVM["guardian-evm-client"]
     MTS["miden-multisig-client"]
   end
 
   subgraph Apps["Examples / harnesses"]
     DEMO["examples/demo (Rust)"]
-    SMOKE["examples/smoke-web,<br/>operator-smoke-web,<br/>evm-smoke-web"]
+    SMOKE["examples/smoke-web,<br/>operator-smoke-web"]
     WEB["examples/web"]
   end
 
@@ -358,12 +346,10 @@ flowchart LR
   MTS --> GTS
   GTOP -. operator HTTP .-> Server
   GTS -. HTTP/REST .-> Server
-  GTEVM -. EVM HTTP .-> Server
   GC -. gRPC .-> Server
   DEMO --> MM
   SMOKE --> MTS
   SMOKE --> GTOP
-  SMOKE --> GTEVM
   WEB --> MTS
 
   Server[(crates/server)]
@@ -384,8 +370,6 @@ flowchart LR
   — TS counterpart of the Rust multisig SDK; browser-friendly.
 - **Operator client** ([`packages/guardian-operator-client`](../../packages/guardian-operator-client))
   — talks to the dashboard endpoints (HTTP, not gRPC).
-- **EVM client** ([`packages/guardian-evm-client`](../../packages/guardian-evm-client))
-  — talks to `api/evm.rs` when the server is built with EVM support.
 
 Smoke harnesses under [`examples/`](../../examples) drive each SDK
 end-to-end; see the matching `smoke-test-*` skills for how to run them.

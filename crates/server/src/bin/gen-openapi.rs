@@ -1,15 +1,12 @@
 //! Generate the Guardian OpenAPI specifications (issue #241).
 //!
-//! Writes four JSON specs into the target directory (default `docs/`):
-//!   - `openapi.json`            — combined client + dashboard (+ evm)
-//!   - `openapi-client.json`     — client API only
-//!   - `openapi-dashboard.json`  — dashboard API only
-//!   - `openapi-evm.json`        — EVM API only (requires `--features evm`)
-//!
-//! Build with `--features evm` so the combined and EVM specs are complete:
+//! Writes three JSON specs into the target directory (default `docs/`):
+//!   - `openapi.json`: combined client + dashboard
+//!   - `openapi-client.json`: client API only
+//!   - `openapi-dashboard.json`: dashboard API only
 //!
 //! ```sh
-//! cargo run --features evm --bin gen-openapi -- docs
+//! cargo run --bin gen-openapi -- docs
 //! ```
 //!
 //! Pass `--check <dir>` to verify the committed specs are up to date
@@ -24,9 +21,7 @@ fn specs() -> Vec<(&'static str, String)> {
         doc.to_pretty_json()
             .expect("OpenAPI spec must serialize to JSON")
     };
-    // `mut` is only used under the `evm` feature; without it the vec is final.
-    #[cfg_attr(not(feature = "evm"), allow(unused_mut))]
-    let mut out = vec![
+    vec![
         ("openapi.json", json(server::openapi::openapi())),
         (
             "openapi-client.json",
@@ -36,10 +31,7 @@ fn specs() -> Vec<(&'static str, String)> {
             "openapi-dashboard.json",
             json(server::openapi::dashboard_openapi()),
         ),
-    ];
-    #[cfg(feature = "evm")]
-    out.push(("openapi-evm.json", json(server::openapi::evm_openapi())));
-    out
+    ]
 }
 
 fn main() -> ExitCode {
@@ -53,13 +45,6 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-
-    if !cfg!(feature = "evm") {
-        eprintln!(
-            "warning: built without the `evm` feature; the combined and EVM specs will be \
-             incomplete. Run with `--features evm` to generate the committed files."
-        );
-    }
 
     let dir = Path::new(&dir);
     let mut stale = Vec::new();
@@ -83,10 +68,7 @@ fn main() -> ExitCode {
 
     if check && !stale.is_empty() {
         eprintln!("OpenAPI specs are stale; regenerate with:");
-        eprintln!(
-            "  cargo run --features evm --bin gen-openapi -- {}",
-            dir.display()
-        );
+        eprintln!("  cargo run --bin gen-openapi -- {}", dir.display());
         for f in &stale {
             eprintln!("  - {f}");
         }

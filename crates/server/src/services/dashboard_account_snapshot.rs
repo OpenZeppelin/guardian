@@ -72,12 +72,6 @@ pub struct DashboardAccountSnapshot {
 /// Errors:
 ///   - [`GuardianError::AccountNotFound`] (`404`) when no metadata
 ///     exists.
-///   - [`GuardianError::UnsupportedForNetwork`] (`400`,
-///     `code: unsupported_for_network`) when the account's
-///     `network_config` is EVM — there is no Miden vault to decode for
-///     that network. This is a permanent condition for the endpoint,
-///     not a transient failure, so it is reported separately from
-///     `data_unavailable`.
 ///   - [`GuardianError::AccountDataUnavailable`] (`503`,
 ///     `code: account_data_unavailable`) when metadata exists but the
 ///     state row cannot be loaded, or when the stored state blob fails
@@ -93,18 +87,6 @@ pub async fn get_account_snapshot(
         .await
         .map_err(|e| GuardianError::StorageError(format!("Failed to load metadata: {e}")))?
         .ok_or_else(|| GuardianError::AccountNotFound(account_id.to_string()))?;
-
-    // Snapshot is Miden-only by construction. Dispatch off the
-    // account's `network_config` rather than pattern-matching on the
-    // auth variant — see AGENTS.md §5 ("services dispatch from the
-    // account's network config"). EVM accounts have no Miden
-    // `AssetVault` to decode.
-    if metadata.network_config.is_evm() {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "dashboard.account.snapshot".to_string(),
-        });
-    }
 
     let account_state = state.storage.pull_state(account_id).await.map_err(|e| {
         tracing::warn!(
@@ -194,8 +176,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 
@@ -239,26 +219,6 @@ mod tests {
         let state = build_state(None, Ok(StateObject::default())).await;
         let err = get_account_snapshot(&state, "0xacc").await.unwrap_err();
         assert!(matches!(err, GuardianError::AccountNotFound(_)));
-    }
-
-    #[tokio::test]
-    async fn returns_unsupported_for_network_for_evm_accounts() {
-        let mut meta = falcon_metadata("0xacc");
-        meta.network_config = NetworkConfig::Evm {
-            chain_id: 11155111,
-            account_address: "0x0000000000000000000000000000000000000001".to_string(),
-            multisig_validator_address: "0x0000000000000000000000000000000000000002".to_string(),
-        };
-        // EVM check happens before any storage pull, so the stored state is irrelevant.
-        let state = build_state(Some(meta), Ok(StateObject::default())).await;
-        let err = get_account_snapshot(&state, "0xacc").await.unwrap_err();
-        match err {
-            GuardianError::UnsupportedForNetwork { network, operation } => {
-                assert_eq!(network, "evm");
-                assert_eq!(operation, "dashboard.account.snapshot");
-            }
-            other => panic!("expected UnsupportedForNetwork, got {other:?}"),
-        }
     }
 
     #[tokio::test]

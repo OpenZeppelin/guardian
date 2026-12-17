@@ -295,7 +295,7 @@ impl ReleaseSweepOutcome {
 /// (`guardian_block_watch_account_updates_total`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockWatchUpdateOutcome {
-    /// Not an account this server guards (unknown, released, or EVM).
+    /// Not an account this server guards (unknown or released).
     NotGuarded,
     /// Guarded, with a candidate in flight, and the account moved to that
     /// candidate's post-state (its own transaction landed ahead of
@@ -370,16 +370,12 @@ impl BlockWatchVisitOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountKind {
     Miden,
-    #[cfg(feature = "evm")]
-    Evm,
 }
 
 impl AccountKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Miden => "miden",
-            #[cfg(feature = "evm")]
-            Self::Evm => "evm",
         }
     }
 }

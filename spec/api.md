@@ -8,9 +8,8 @@
   - Miden Falcon/ECDSA accounts use the serialized public key or its commitment.
   - Per-signer-scheme (`Miden`) accounts use either scheme's serialized public key or its commitment.
 - On a per-signer-scheme (`Miden`) account each request is verified under the scheme its signer is registered with, against only the cosigners registered under that scheme: a raw signature of exactly 1524 bytes is Falcon and one of exactly 65 bytes (`r || s || v`) is ECDSA, any other length is rejected, and `x-auth-format: eip712` is ECDSA.
-- EVM HTTP requests under `/evm/*` use a `guardian_evm_session` cookie. The session EOA is recovered from a wallet signature and is checked against the configured account signer set or proposal signer snapshot.
 - Miden per-account requests MAY instead be signed by a delegated signer registered through `POST /session` (`x-auth-format: session-v2`, see [Session Authentication](#session-authentication)).
-- Replay protection applies to every Miden signed request. EVM challenge nonces are single-use and time-limited, and EVM sessions expire.
+- Replay protection applies to every Miden signed request.
 
 ### Replay Protection
 
@@ -325,24 +324,11 @@ approval prompts: the wallet still signs every transaction summary.
 - `POST /session`, `/session/logout` and `/session/revoke-all` are covered by
   the per-IP rate limiter like every other client route.
 
-### EVM Session Authentication
-
-- EVM support is behavior-gated by the server `evm` feature. Default builds do not register `/evm/*` routes or initialize EVM session state, Alloy readers, or proposal handlers.
-- EVM clients authenticate through `/evm/auth/challenge` and `/evm/auth/verify`, and clear the session through `/evm/auth/logout`.
-- Challenge signatures use `eth_signTypedData_v4` over EIP-712 typed data:
-  - Domain: `{ name: "Guardian EVM Session", version: "1" }`.
-  - Message: `{ wallet, nonce, issued_at, expires_at }`.
-- Guardian derives the authenticated EOA with `ecrecover`, consumes the challenge nonce once, and stores the recovered address in a secure cookie-backed session.
-- Cross-origin browser clients use credentialed CORS when configured with an explicit origin allowlist. The EVM session cookie remains host-only and `HttpOnly`.
-- EVM sessions expire; challenge nonces are time-limited and single-use.
-
 ## Data Shapes
 
 ### Account Identifiers
 
-- Miden account IDs use the existing Miden account identifier format.
-- EVM account IDs are canonical strings: `evm:<chain_id>:<normalized_smart_account_address>`.
-- EVM accounts are registered through `/evm/accounts` and use `/evm/proposals*` for proposal coordination.
+- Miden account IDs use the existing Miden account identifier format. Miden is the only supported network today.
 
 ### AuthConfig
 
@@ -368,17 +354,11 @@ HTTP JSON uses externally tagged variants:
 }
 ```
 
-```json
-{ "EvmEcdsa": { "signers": ["0x..."] } }
-```
-
 `MidenFalconRpo` and `MidenEcdsa` bind every cosigner and the GUARDIAN to one scheme. `Miden` declares each cosigner's scheme (`"falcon"` or `"ecdsa"`) and the GUARDIAN's scheme separately, for an account whose approvers mix Falcon and ECDSA keys (issue #563). Clients send `Miden` only when the cosigners and the GUARDIAN do not all share one scheme; servers before #563 reject it, and the single-scheme variants keep their wire shape. The server accepts `Miden` for a uniform set too and stores the declared variant as is.
 
 For every variant `/configure` checks the declaration against `initial_state`: the cosigner commitments must equal the approver map in index order, every approver must have a supported scheme in the approver scheme map (`invalid_input` otherwise; the chain verifies each approver under that scheme), each cosigner's scheme must equal it, the GUARDIAN slot must hold this server's ACK commitment for the GUARDIAN scheme, and the GUARDIAN scheme slot must store that scheme. Over HTTP the scheme names are lowercase (`"falcon"`, `"ecdsa"`): the request signature covers the canonical JSON of the parsed body, so a name in another case could not authenticate and is rejected when the body is parsed. gRPC signs the message as sent and accepts any case. The GUARDIAN scheme selects the ACK key the account's deltas are acknowledged with. When canonicalization syncs the cosigners from a new canonical state it keeps the GUARDIAN scheme and the schemes the state stores: a single-scheme auth whose cosigners all keep its scheme stays single-scheme, and one that gains a cosigner of another scheme becomes `Miden`.
 
-The contract may expose EVM-shaped auth metadata, but `/configure` and the Miden delta routes only accept Miden auth variants. EVM account registration derives signer metadata from the validator module through `/evm/accounts`.
-
-gRPC uses `AuthConfig::{miden_falcon_rpo, miden_ecdsa, evm_ecdsa, miden}` for schema compatibility (`MidenAuth { repeated MidenCosigner cosigners; string guardian_scheme }`, `MidenCosigner { string commitment; string scheme }`; scheme names are case-insensitive), while EVM behavior remains HTTP-only under `/evm/*`.
+gRPC uses `AuthConfig::{miden_falcon_rpo, miden_ecdsa, miden}` (`MidenAuth { repeated MidenCosigner cosigners; string guardian_scheme }`, `MidenCosigner { string commitment; string scheme }`; scheme names are case-insensitive). Field number 3 of the `AuthConfig` oneof is reserved.
 
 ### NetworkConfig
 
@@ -388,22 +368,10 @@ HTTP JSON uses a `kind` discriminator:
 { "kind": "miden", "network_type": "local" }
 ```
 
-```json
-{
-  "kind": "evm",
-  "chain_id": 31337,
-  "account_address": "0x...",
-  "multisig_validator_address": "0x..."
-}
-```
-
 - `network_config` is optional for legacy Miden `/configure` requests and defaults to `{ "kind": "miden", "network_type": "local" }`.
-- Miden state/delta routes only accept `kind: "miden"` accounts. EVM account metadata is created through `/evm/accounts`.
-- EVM `account_address` is the smart account address and must match `account_id`.
-- EVM `multisig_validator_address` is the ERC-7579 multisig validator module address.
-- Guardian does not trust client-provided RPC endpoints. RPC URLs are resolved server-side from `GUARDIAN_EVM_RPC_URLS`; the EntryPoint address is resolved server-side from `GUARDIAN_EVM_ENTRYPOINT_ADDRESS` and defaults to the EntryPoint v0.9 address.
+- `miden` is the only network kind today. The `kind` discriminator stays so other networks can be added later.
 
-gRPC uses `NetworkConfig::{miden, evm}`.
+gRPC uses `NetworkConfig::{miden}`. Field number 2 of the `NetworkConfig` oneof is reserved.
 
 ### StateObject
 
@@ -528,52 +496,6 @@ signs or exports reads the field, and the proposal id never covers it.
 
 Every proposal the multisig SDKs create also carries `bound_block_num`, the `u32` block its transaction summary binds. It is not signed and the server does not read it: the clients read the block from the signed summary and refuse a proposal whose `bound_block_num` disagrees, so a wrong value can deny a proposal, never get a wrong one accepted. Proposals created by 0.18.0 clients carry `chain_anchor` (a base64 Miden `ChainAnchor`) instead; current clients take their block from the summary, never read the anchor and never write it.
 
-EVM proposals use EVM-specific request and response shapes under `/evm/proposals`. They do not use `DeltaObject` or the `/delta/proposal` envelope.
-
-EVM proposal creation request:
-
-```json
-{
-  "account_id": "evm:31337:0x...",
-  "user_op_hash": "0x...",
-  "payload": "{\"packedUserOperation\":{}}",
-  "nonce": "0",
-  "ttl_seconds": 900,
-  "signature": "0x..."
-}
-```
-
-EVM proposal response:
-
-```json
-{
-  "proposal_id": "0x...",
-  "account_id": "evm:31337:0x...",
-  "chain_id": 31337,
-  "smart_account_address": "0x...",
-  "validator_address": "0x...",
-  "user_op_hash": "0x...",
-  "payload": "{\"packedUserOperation\":{}}",
-  "nonce": "0",
-  "nonce_key": "0",
-  "proposer": "0x...",
-  "signer_snapshot": ["0x..."],
-  "threshold": 2,
-  "signatures": [
-    { "signer": "0x...", "signature": "0x...", "signed_at": 1700000000000 }
-  ],
-  "created_at": 1700000000000,
-  "expires_at": 1700000900000
-}
-```
-
-- The payload is opaque application data supplied by the client.
-- `user_op_hash` is the 32-byte hash that EVM signers sign.
-- `nonce` is the full uint256 EntryPoint nonce as a decimal string or `0x`-prefixed hex string.
-- Guardian snapshots signer EOAs and threshold through Alloy, verifies signatures against `user_op_hash`, and stores an EVM proposal record in a domain-specific proposal store.
-- EVM signatures are verified against the client-supplied 32-byte hash.
-- Guardian does not build UserOperations, decode payloads, or submit transactions on-chain.
-
 ### Proposal Signatures
 
 ```json
@@ -594,10 +516,6 @@ For an EIP-712 Miden approval, the same endpoint and envelope use `"message_form
 
 - Miden Falcon signer IDs are signer commitments.
 - Miden ECDSA signer IDs are signer commitments.
-- EVM proposal signatures use `EvmProposalSignature` records: `{ signer, signature, signed_at }`.
-- EVM create/approve request bodies carry raw ECDSA signatures. Signer identity is derived from `guardian_evm_session`.
-- Stored EVM signers are normalized EOA addresses.
-- EVM proposal signatures are verified with `ecrecover(hash, signature)`.
 
 Guardian verifies every Miden approval against the proposal's transaction summary before storing it:
 
@@ -683,10 +601,9 @@ request/response shapes, status codes, query/path parameters, and auth
 schemes — is the generated **OpenAPI spec**, not this document. See
 [`docs/OPENAPI.md`](../docs/OPENAPI.md); the spec files live at
 [`docs/openapi.json`](../docs/openapi.json) (combined) and the per-surface
-[`docs/openapi-client.json`](../docs/openapi-client.json),
-[`docs/openapi-dashboard.json`](../docs/openapi-dashboard.json), and
-[`docs/openapi-evm.json`](../docs/openapi-evm.json). The gRPC contract is
-[`crates/server/proto/guardian.proto`](../crates/server/proto/guardian.proto).
+[`docs/openapi-client.json`](../docs/openapi-client.json) and
+[`docs/openapi-dashboard.json`](../docs/openapi-dashboard.json). The gRPC
+contract is [`crates/server/proto/guardian.proto`](../crates/server/proto/guardian.proto).
 
 To avoid drift, this section does **not** restate per-endpoint
 request/response shapes — it is an index plus the cross-cutting behavior
@@ -747,22 +664,10 @@ component schemas.
 | dashboard | `PUT /dashboard/accounts/{account_id}/modules` | session + `policies:write` | Replace an account's `default` and `assigned` module entries |
 | dashboard | `GET /dashboard/deltas` | session + `dashboard:read` | Cross-account delta feed |
 | dashboard | `GET /dashboard/proposals` | session + `dashboard:read` | Cross-account proposal feed |
-| evm | `GET /evm/auth/challenge` | public | EIP-712 session challenge |
-| evm | `POST /evm/auth/verify` | public | Verify challenge, establish session |
-| evm | `POST /evm/auth/logout` | evm session | Invalidate the EVM session |
-| evm | `POST /evm/accounts` | evm session | Register an EVM smart-account |
-| evm | `POST /evm/proposals` | evm session | Create an EVM proposal |
-| evm | `GET /evm/proposals` | evm session | List EVM proposals |
-| evm | `GET /evm/proposals/{proposal_id}` | evm session | Fetch an EVM proposal |
-| evm | `POST /evm/proposals/{proposal_id}/approve` | evm session | Approve an EVM proposal |
-| evm | `GET /evm/proposals/{proposal_id}/executable` | evm session | Executable (threshold-met) proposal |
-| evm | `POST /evm/proposals/{proposal_id}/cancel` | evm session | Cancel an EVM proposal |
 
 "signed headers" = `x-pubkey` + `x-signature` + `x-timestamp` (see
 [Miden Request Signing](#miden-request-signing)); "session" = the
-`guardian_operator_session` cookie; "evm session" = the
-`guardian_evm_session` cookie. EVM endpoints exist only when the server
-is built with the `evm` feature.
+`guardian_operator_session` cookie.
 
 ### HTTP behavioral notes
 
@@ -788,8 +693,6 @@ Semantics not captured by the OpenAPI shapes:
   item. Read-only: served while the account is paused. Only
   transactions pushed through Guardian appear — history of
   transactions the account executed elsewhere is not visible to it.
-  EVM-configured accounts are rejected with `unsupported_for_network`,
-  like the other Miden delta APIs.
 - **`GET /state/nonce`.** The head of the canonical state without the
   state blob: the account nonce carried by the state GUARDIAN currently
   holds as canonical, plus that state's commitment (issue #191). Both are
@@ -803,7 +706,6 @@ Semantics not captured by the OpenAPI shapes:
   before the server kept nonces is decoded on its first read and its
   nonce stored; if that state no longer decodes to an account, the call
   is `account_data_unavailable` (503) rather than a nonce of 0.
-  EVM-configured accounts are rejected with `unsupported_for_network`.
 - **`GET /state/tail`.** The state a new delta or proposal must build on
   (issue #517): `{ "state": <StateObject>, "queue": [{ "nonce",
   "prev_commitment", "new_commitment" }], "accepts_submissions": <bool> }`. With
@@ -841,15 +743,10 @@ Semantics not captured by the OpenAPI shapes:
   `/state` parameter so that a server before 0.19.0 answers 404 (gRPC
   `UNIMPLEMENTED`), not `authentication_failed` for a signature over a
   query it does not know. Read-only: served while the account is paused.
-  EVM-configured accounts are rejected with `unsupported_for_network`.
 - **`/state/lookup`.** An empty `accounts` list is a successful response,
   not a 404 — distinguishing "no account" from "wrong key" would leak
   account presence to non-key-holders. Authentication is proof-of-possession
   of the queried commitment (see [Lookup Request Signing](#lookup-request-signing)).
-- **EVM exclusions (v1).** EVM accounts return an empty page on the
-  per-account proposal queue and never appear on the global proposal feed
-  (FR-017); the account snapshot returns `unsupported_for_network` for EVM
-  accounts (no Miden vault to decode).
 - **Aggregate degradation.** On the filesystem backend, cross-account
   fan-out aggregates (`/dashboard/info` delta / proposal / activity
   fields, `/dashboard/deltas`, `/dashboard/proposals`) short-circuit to
@@ -929,8 +826,7 @@ Stable error codes include:
 - `proposal_not_found`
 - `proposal_already_signed`
 - `invalid_proposal_signature`
-- `unsupported_for_network`
-- `unsupported_evm_chain`
+- `unsupported_for_network` (the endpoint is not available for the account's network)
 - `invalid_network_config`
 - `rpc_unavailable`
 - `rpc_validation_failed`
@@ -953,7 +849,6 @@ Stable error codes include:
 - `wallet_signature_required` (session credentials on a wallet-only route; HTTP 403 / gRPC `PermissionDenied`)
 - `session_expired`, `session_revoked` (the delegated signer's session ended; HTTP 401 / gRPC `Unauthenticated`)
 - `unsupported_auth_version` (a session request in a format Guardian no longer accepts, the version 1 `x-auth-format: session`; HTTP 400 / gRPC `InvalidArgument`, not retryable)
-- `invalid_evm_proposal`
 - `insufficient_signatures`
 - `rate_limit_exceeded`
 - `invalid_cursor` (dashboard pagination, see feature `005-operator-dashboard-metrics`)
@@ -992,7 +887,7 @@ transport errors.
 
 ## gRPC
 
-The gRPC surface mirrors the Miden state/delta methods. EVM account registration, session auth, and proposal coordination are HTTP-only under `/evm/*`; gRPC proposal methods remain Miden-oriented and reject EVM inputs with `unsupported_for_network`.
+The gRPC surface mirrors the Miden state/delta methods.
 
 - `Configure(ConfigureRequest) -> ConfigureResponse`
 - `PushDelta(PushDeltaRequest) -> PushDeltaResponse`
@@ -1138,7 +1033,7 @@ behavior.
 | `guardian_deltas` | gauge | `status` (`candidate`/`canonical`/`retained`/`discarded`) |
 | `guardian_proposals_in_flight` | gauge | — |
 | `guardian_accounts` | gauge | — |
-| `guardian_accounts_created_total` | counter | `kind` (`miden`/`evm`) |
+| `guardian_accounts_created_total` | counter | `kind` (`miden`) |
 | `guardian_metrics_refresh_timestamp_seconds` | gauge | — |
 | `guardian_metrics_refresh_failures_total` | counter | — |
 | `guardian_dashboard_stats_refresh_timestamp_seconds` | gauge | — |
@@ -1174,8 +1069,6 @@ scrape_configs:
 
 - `push_delta` MAY be retried by clients; identical Miden deltas SHOULD be treated as idempotent when possible.
 - Miden `push_delta` enforces `prev_commitment` match. A multisig push is also rejected with `insufficient_signatures` until the matching proposal's verified cosigner signatures meet the effective threshold of the procedures the pushed transaction invokes.
-- EVM proposal create is idempotent for duplicate active proposals with the same deterministic proposal ID.
-- EVM proposals remain active/pending-only in the EVM proposal store; expired or finalized proposals are lazily deleted.
 
 ## Examples
 
@@ -1211,36 +1104,5 @@ curl -X POST http://localhost:3000/delta/proposal \
       "metadata": { "proposal_type": "p2id" },
       "signatures": []
     }
-  }'
-```
-
-### EVM Account Registration And Proposal Create
-
-```bash
-curl 'http://localhost:3000/evm/auth/challenge?address=0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266'
-```
-
-```bash
-curl -X POST http://localhost:3000/evm/accounts \
-  -H 'content-type: application/json' \
-  -H 'cookie: guardian_evm_session=...' \
-  -d '{
-    "chain_id": 31337,
-    "account_address": "0x1111111111111111111111111111111111111111",
-    "multisig_validator_address": "0x2222222222222222222222222222222222222222"
-  }'
-```
-
-```bash
-curl -X POST http://localhost:3000/evm/proposals \
-  -H 'content-type: application/json' \
-  -H 'cookie: guardian_evm_session=...' \
-  -d '{
-    "account_id": "evm:31337:0x1111111111111111111111111111111111111111",
-    "user_op_hash": "0x...",
-    "payload": "{\"packedUserOperation\":{}}",
-    "nonce": "0",
-    "ttl_seconds": 900,
-    "signature": "0x..."
   }'
 ```
