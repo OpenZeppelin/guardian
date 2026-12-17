@@ -3146,11 +3146,13 @@ pub async fn send_private_p2id(runner: &Runner) -> ActionOutcome {
 
 /// Delivers the executed private P2ID note the way a recipient receives it.
 ///
-/// The account cannot learn the note by syncing, so it is first shown not to
-/// be consumable. A cosigner other than the proposer then exports it from its
-/// own copy of the proposal, listed before GUARDIAN executed it, and the
-/// account imports the file and waits for that note to become consumable,
-/// which `note-consume` then spends.
+/// The cosigner that requested the execution recorded its transaction, private
+/// note included, so the delivery is checked on a cosigner that neither proposed
+/// nor requested it. That cosigner cannot learn the note by syncing, so it is
+/// first shown not to be consumable there. Another cosigner then exports it
+/// from its own copy of the proposal, listed before GUARDIAN executed it, and
+/// the receiving cosigner imports the file and waits for that note to become
+/// consumable. `note-consume` then spends it through the requester.
 pub async fn deliver_private_note(runner: &Runner) -> ActionOutcome {
     let mut guard = runner.session.lock().await;
     let Some(session) = guard.as_mut() else {
@@ -3171,12 +3173,28 @@ pub async fn deliver_private_note(runner: &Runner) -> ActionOutcome {
     let consumable = |notes: &[miden_multisig_client::ConsumableNote]| {
         notes.iter().any(|note| note.id == note_id)
     };
-    if let Err(error) = session.clients[0].sync().await {
+    let Some(receiver) = session
+        .clients
+        .len()
+        .checked_sub(1)
+        .filter(|last| *last >= 2)
+    else {
+        return ActionOutcome::failed_setup(
+            "delivery needs a cosigner other than the requester and the exporter to receive the note",
+        );
+    };
+    let account_id = session.account_id;
+    if let Err(error) = session.clients[receiver].pull_account(account_id).await {
+        return ActionOutcome::failed_product(format!(
+            "the receiving cosigner could not load the account: {error}"
+        ));
+    }
+    if let Err(error) = session.clients[receiver].sync().await {
         return ActionOutcome::failed_product(format!(
             "syncing after the execution failed: {error}"
         ));
     }
-    match session.clients[0].list_consumable_notes().await {
+    match session.clients[receiver].list_consumable_notes().await {
         Ok(notes) if consumable(&notes) => {
             return ActionOutcome::failed_product(format!(
                 "private note {} was consumable before its file was imported, so the import \
@@ -3203,7 +3221,10 @@ pub async fn deliver_private_note(runner: &Runner) -> ActionOutcome {
             ));
         }
     };
-    match session.clients[0].import_note_from_bytes(&bytes).await {
+    match session.clients[receiver]
+        .import_note_from_bytes(&bytes)
+        .await
+    {
         Ok(imported)
             if imported.trim_start_matches("0x") == note_id.to_hex().trim_start_matches("0x") => {}
         Ok(imported) => {
@@ -3223,10 +3244,10 @@ pub async fn deliver_private_note(runner: &Runner) -> ActionOutcome {
     let mut wait = std::time::Duration::from_secs(1);
     let mut last_error = None;
     while started.elapsed() < NOTE_ARRIVAL_DEADLINE {
-        if let Err(error) = session.clients[0].sync().await {
+        if let Err(error) = session.clients[receiver].sync().await {
             last_error = Some(error.to_string());
         } else {
-            match session.clients[0].list_consumable_notes().await {
+            match session.clients[receiver].list_consumable_notes().await {
                 Ok(notes) if consumable(&notes) => return ActionOutcome::Passed,
                 Ok(_) => {}
                 Err(error) => last_error = Some(error.to_string()),
