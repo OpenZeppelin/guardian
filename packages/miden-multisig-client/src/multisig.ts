@@ -1680,7 +1680,7 @@ export class Multisig {
    * one request's refusal never rolls back a transaction another request may be executing.
    */
   async requestGuardianExecution(proposalId: string): Promise<ProposalExecution> {
-    const key = proposalId.toLowerCase();
+    const key = normalizeHexWord(proposalId);
     const underWay = this.executionRequests.get(key);
     if (underWay !== undefined) {
       return underWay;

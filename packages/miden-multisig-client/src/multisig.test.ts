@@ -11487,7 +11487,7 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
 
       const [first, second] = await Promise.all([
         multisig.requestGuardianExecution(proposalId),
-        multisig.requestGuardianExecution(proposalId.toUpperCase().replace('0X', '0x')),
+        multisig.requestGuardianExecution(proposalId.slice(2).toUpperCase()),
       ]);
 
       expect(first).toBe(accepted);
