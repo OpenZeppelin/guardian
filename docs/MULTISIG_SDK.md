@@ -27,14 +27,14 @@ The multisig sdk has as peer dependency on the miden-sdk, you will need to insta
 
 **TypeScript (npm)**
 ```bash
-npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.0
+npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.2
 ```
 
 **Rust (Cargo.toml)**
 ```toml
 [dependencies]
 miden-multisig-client = "=0.21.0"
-miden-client = "=0.19.0"
+miden-client = "=0.19.2"
 ```
 
 ### 5-Minute Example
