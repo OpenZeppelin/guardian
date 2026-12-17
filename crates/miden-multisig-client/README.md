@@ -517,8 +517,10 @@ land. It returns whether the store held a pending transaction and an error if th
 while a rollback the request or the wait makes is only logged.
 
 The pending transaction stays until it commits, is rolled back, or the proposal's approval window
-expires. `sync_from_guardian` rolls back a leftover one once Guardian's canonical state holds another
-commitment at its nonce.
+expires. `sync_from_guardian` settles a leftover one once the chain holds Guardian's canonical
+state at another commitment and a nonce at or above its own: at its nonce another transaction
+landed instead, so it is rolled back; past it, the chain is synced first, which commits it if it
+landed, and it is rolled back only if still pending.
 
 `execution_status(&proposal_id)` reads the latest execution once and `current_execution()` the
 account's in-flight one. `wait_for_guardian_execution` only reads: it polls until the execution

@@ -1942,37 +1942,100 @@ async fn discarding_a_pending_execution_restores_the_account() {
     );
 }
 
-/// The pending transaction that leaves the account at a superseded commitment is rolled back, and
-/// its kept ID forgotten; one leaving it elsewhere is kept.
-#[tokio::test]
-async fn a_superseded_pending_transaction_is_discarded_by_its_final_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut client, _handle, transaction, before) =
-        pending_execution_on_its_pinned_base(dir.path()).await;
-    client
+/// Where GUARDIAN's canonical head sits relative to the recorded transaction, and whether the
+/// chain holds it.
+enum Superseding {
+    LandedAtItsNonce,
+    LandedPastIt,
+    Unconfirmed,
+}
+
+/// Syncs a client holding a recorded execution from a GUARDIAN whose canonical head holds another
+/// commitment, and returns the client, the state that superseded the recorded one, and the
+/// recorded transaction's ID.
+async fn superseded_execution(
+    dir: &std::path::Path,
+    superseding: Superseding,
+) -> (
+    MultisigClient,
+    miden_protocol::account::Account,
+    Option<miden_protocol::transaction::TransactionId>,
+) {
+    let (mut client, handle, transaction, before) = pending_execution_on_its_pinned_base(dir).await;
+    let recorded = client
         .record_pending_execution(PENDING_PROPOSAL_ID, &transaction)
         .await
-        .unwrap()
-        .expect("recorded");
-    let after = stored_account(&client, before.id()).await;
+        .unwrap();
+    let mut landed = before.clone();
+    landed
+        .increment_nonce(miden_protocol::Felt::ONE)
+        .expect("nonce increments");
+    if matches!(superseding, Superseding::LandedPastIt) {
+        landed
+            .increment_nonce(miden_protocol::Felt::ONE)
+            .expect("nonce increments");
+    }
+    let on_chain = match superseding {
+        Superseding::Unconfirmed => before.clone(),
+        _ => landed.clone(),
+    };
+    let chain = miden_client::testing::MockChainBuilder::with_accounts(vec![on_chain])
+        .expect("mock chain accepts account")
+        .build()
+        .expect("mock chain builds");
+    client.set_node_rpc_client(Arc::new(miden_client::testing::mock::MockRpcApi::new(
+        chain,
+    )));
+    handle.set_persistent_get_canonical_nonce(guardian_client::GetCanonicalNonceResponse {
+        success: true,
+        message: String::new(),
+        account_id: landed.id().to_string(),
+        nonce: landed.nonce().as_canonical_u64(),
+        commitment: crate::transaction::word_to_hex(&landed.to_commitment()),
+        error_code: String::new(),
+    });
+    handle.set_persistent_get_state(super::test_support::registered_state(&landed));
+    let _ = client.sync_from_guardian().await;
+    (client, landed, recorded)
+}
 
-    assert!(
-        !client
-            .discard_superseded_transaction(before.to_commitment())
-            .await
-    );
-    assert!(pending_id(&client, PENDING_PROPOSAL_ID).await.is_some());
+/// GUARDIAN's canonical head at the recorded transaction's nonce, held by the chain, means another
+/// transaction landed there: the recorded one is rolled back and GUARDIAN's state adopted.
+#[tokio::test]
+async fn a_recorded_execution_another_transaction_landed_instead_of_is_rolled_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (client, landed, _) = superseded_execution(dir.path(), Superseding::LandedAtItsNonce).await;
 
-    assert!(
-        client
-            .discard_superseded_transaction(after.to_commitment())
-            .await
-    );
-    assert_eq!(
-        stored_account(&client, before.id()).await.to_commitment(),
-        before.to_commitment()
-    );
     assert_eq!(pending_id(&client, PENDING_PROPOSAL_ID).await, None);
+    assert_eq!(
+        stored_account(&client, landed.id()).await.to_commitment(),
+        landed.to_commitment()
+    );
+}
+
+/// GUARDIAN's canonical head past the recorded transaction's nonce, held by the chain, settles a
+/// recorded transaction the chain sync did not commit: it did not land, so it is rolled back.
+#[tokio::test]
+async fn a_recorded_execution_the_chain_moved_past_without_it_is_rolled_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (client, landed, _) = superseded_execution(dir.path(), Superseding::LandedPastIt).await;
+
+    assert_eq!(pending_id(&client, PENDING_PROPOSAL_ID).await, None);
+    assert_eq!(
+        stored_account(&client, landed.id()).await.to_commitment(),
+        landed.to_commitment()
+    );
+}
+
+/// A GUARDIAN head the chain does not hold proves nothing about the recorded transaction, so it
+/// stays pending.
+#[tokio::test]
+async fn a_recorded_execution_stays_while_the_chain_does_not_hold_guardians_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let (client, _, recorded) = superseded_execution(dir.path(), Superseding::Unconfirmed).await;
+
+    assert!(recorded.is_some());
+    assert_eq!(pending_id(&client, PENDING_PROPOSAL_ID).await, recorded);
 }
 
 /// The wait rolls back the pending transaction of an execution it finds failed.

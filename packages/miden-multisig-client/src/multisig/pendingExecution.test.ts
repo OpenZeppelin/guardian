@@ -234,6 +234,77 @@ describe('PendingGuardianExecutions', () => {
     expect(metadataFingerprint({ ...metadata, amount: '2' })).not.toBe(metadataFingerprint(metadata));
   });
 
+  describe('settleSuperseded', () => {
+    const LOCAL = word('aa');
+    const HEAD = word('bb');
+    const leaving = (id: string, finalState: string) =>
+      ({ id: () => hex(id), finalAccountState: () => hex(finalState) }) as unknown as TransactionRecord;
+    const recorded = leaving(ORDER_TX, LOCAL);
+    const chain = (onChain: string | null, afterSync?: () => void) => ({
+      readCommitment: vi.fn().mockResolvedValue(onChain),
+      sync: vi.fn(async () => afterSync?.()),
+    });
+
+    it('rolls back the transaction another one landed instead of at its nonce, without syncing', async () => {
+      const { client, transactions } = midenClient({ pending: [leaving(OTHER_TX, word('cc')), recorded] });
+      const reads = chain(HEAD.toUpperCase().replace('0X', '0x'));
+
+      await expect(
+        executions(client).settleSuperseded(accountAtNonce(5, LOCAL), { nonce: 5n, commitment: HEAD }, reads),
+      ).resolves.toBe(true);
+      expect(reads.sync).not.toHaveBeenCalled();
+      expect(transactions.discardPending.mock.calls.map(([id]) => id.toHex())).toEqual([ORDER_TX]);
+    });
+
+    it('rolls back the transaction the chain moved past and the sync did not commit', async () => {
+      const { client, transactions } = midenClient({ pending: [recorded] });
+      const reads = chain(HEAD);
+
+      await expect(
+        executions(client).settleSuperseded(accountAtNonce(5, LOCAL), { nonce: 7n, commitment: HEAD }, reads),
+      ).resolves.toBe(true);
+      expect(reads.sync).toHaveBeenCalledTimes(1);
+      expect(transactions.discardPending.mock.calls.map(([id]) => id.toHex())).toEqual([ORDER_TX]);
+    });
+
+    it('keeps the transaction the sync committed because it landed', async () => {
+      const { client, transactions } = midenClient({ pending: [recorded] });
+      const reads = chain(HEAD, () => transactions.list.mockResolvedValue([]));
+
+      await expect(
+        executions(client).settleSuperseded(accountAtNonce(5, LOCAL), { nonce: 7n, commitment: HEAD }, reads),
+      ).resolves.toBe(true);
+      expect(transactions.discardPending).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['the chain holds another commitment', word('cc'), 5n, HEAD],
+      ['the chain holds nothing', null, 5n, HEAD],
+      ['GUARDIAN is behind', HEAD, 4n, HEAD],
+      ['GUARDIAN holds the local commitment', LOCAL, 5n, LOCAL],
+    ])('keeps the transaction when %s', async (_label, onChain, nonce, commitment) => {
+      const { client, transactions } = midenClient({ pending: [recorded] });
+      const reads = chain(onChain);
+
+      await expect(
+        executions(client).settleSuperseded(accountAtNonce(5, LOCAL), { nonce, commitment }, reads),
+      ).resolves.toBe(false);
+      expect(reads.sync).not.toHaveBeenCalled();
+      expect(transactions.discardPending).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when no pending transaction leaves the account at its local commitment', async () => {
+      const { client, transactions } = midenClient({ pending: [leaving(OTHER_TX, word('cc'))] });
+      const reads = chain(HEAD);
+
+      await expect(
+        executions(client).settleSuperseded(accountAtNonce(5, LOCAL), { nonce: 5n, commitment: HEAD }, reads),
+      ).resolves.toBe(false);
+      expect(reads.readCommitment).not.toHaveBeenCalled();
+      expect(transactions.discardPending).not.toHaveBeenCalled();
+    });
+  });
+
   it('discards nothing for a proposal it recorded nothing for', async () => {
     const { client, transactions } = midenClient({ pending: [transaction(ORDER_TX)] });
 

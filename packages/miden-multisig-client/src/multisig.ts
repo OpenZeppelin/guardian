@@ -30,7 +30,11 @@ import {
   type ExecutionWaitOptions,
 } from './multisig/guardianExecution.js';
 import { GuardianExecutionInDoubtError, isConclusiveRefusal } from './multisig/executionDoubt.js';
-import { PendingGuardianExecutions, UnkeptPendingTransactionError } from './multisig/pendingExecution.js';
+import {
+  PendingGuardianExecutions,
+  UnkeptPendingTransactionError,
+  type CanonicalHead,
+} from './multisig/pendingExecution.js';
 import type { ProcedureName } from './procedures.js';
 import type { MidenClient, OutputNoteRecord } from '@miden-sdk/miden-sdk';
 import {
@@ -1021,7 +1025,7 @@ export class Multisig {
         this.refreshConfigFromAccount(localAccount);
         return { source: 'local', localNonce, guardianNonce };
       }
-      if (guardianNonce === localNonce && (await this.discardSupersededTransaction(localAccount))) {
+      if (await this.settleSupersededTransaction(localAccount, { nonce: guardianNonce, commitment: head.commitment })) {
         localAccount = await this.readStoreAccount();
       }
     }
@@ -1049,21 +1053,17 @@ export class Multisig {
   }
 
   /**
-   * Rolls back the pending transaction the local account reflects, a GUARDIAN execution left over
-   * for example, once GUARDIAN's canonical state holds another commitment at the same nonce:
-   * another transaction landed there, so it can no longer land. A failure to roll back is logged
-   * and the local state kept.
+   * {@link PendingGuardianExecutions.settleSuperseded} against this client's chain reads. A failure
+   * to read the chain or to roll back is logged and the local state kept.
    */
-  private async discardSupersededTransaction(localAccount: Account): Promise<boolean> {
-    const localCommitment = normalizeHexWord(localAccount.to_commitment().toHex());
+  private async settleSupersededTransaction(localAccount: Account, head: CanonicalHead): Promise<boolean> {
     try {
-      const pending = await this.midenClient.transactions.list({ account: this._accountId, status: 'pending' });
-      const superseded = pending.find(
-        (record) => normalizeHexWord(record.finalAccountState().toHex()) === localCommitment,
-      );
-      return superseded === undefined ? false : await this.midenClient.transactions.discardPending(superseded.id());
+      return await this.pendingExecutions.settleSuperseded(localAccount, head, {
+        readCommitment: () => this.getOnChainCommitment(AccountId.fromHex(this._accountId)),
+        sync: () => this.syncChain(),
+      });
     } catch (error) {
-      console.warn('Rolling back a superseded pending transaction failed', error);
+      console.warn('Settling a superseded pending transaction failed; keeping the local state', error);
       return false;
     }
   }

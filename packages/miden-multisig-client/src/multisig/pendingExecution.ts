@@ -9,6 +9,20 @@ import { base64ToUint8Array, bytesToHex, hexToBytes, normalizeHexWord } from '..
 
 type PendingProposal = Pick<Proposal, 'nonce' | 'txSummary' | 'metadata'>;
 
+/** GUARDIAN's canonical head: the nonce and commitment of the account state it holds canonical. */
+export interface CanonicalHead {
+  nonce: bigint;
+  commitment: string;
+}
+
+/** The chain reads settling a superseded pending transaction takes. */
+export interface ChainReads {
+  /** The account's on-chain commitment, or `null` when the node holds none. */
+  readCommitment: () => Promise<string | null>;
+  /** Syncs the store with the chain, committing the pending transactions that landed. */
+  sync: () => Promise<void>;
+}
+
 /**
  * A recording whose transaction ID could not be kept nor the transaction rolled back.
  * `transactionId` names the transaction it left pending in the store.
@@ -103,6 +117,44 @@ export class PendingGuardianExecutions {
     await this.midenClient.settings.remove(this.keyOf(proposalId));
   }
 
+  /**
+   * Settles the pending transaction `localAccount` reflects, a GUARDIAN execution left over for
+   * example, once the chain holds GUARDIAN's canonical `head` at another commitment and a nonce
+   * at or above the local one. At the same nonce another transaction landed there, so it is
+   * rolled back. Ahead of it, the chain is synced first, which commits the transaction if it was
+   * the one that landed; one still pending after that did not land and is rolled back. Returns
+   * whether the store changed.
+   */
+  async settleSuperseded(localAccount: Account, head: CanonicalHead, chain: ChainReads): Promise<boolean> {
+    const localNonce = localAccount.nonce().asInt();
+    const localCommitment = normalizeHexWord(localAccount.to_commitment().toHex());
+    if (head.nonce < localNonce || normalizeHexWord(head.commitment) === localCommitment) {
+      return false;
+    }
+    const superseded = await this.pendingAt(localCommitment);
+    if (superseded === undefined) {
+      return false;
+    }
+    const onChain = await chain.readCommitment();
+    if (onChain === null || normalizeHexWord(onChain) !== normalizeHexWord(head.commitment)) {
+      return false;
+    }
+    if (head.nonce > localNonce) {
+      await chain.sync();
+      const stillPending = await this.pendingAt(localCommitment);
+      if (stillPending === undefined || !sameTransaction(stillPending, superseded)) {
+        return true;
+      }
+    }
+    return this.midenClient.transactions.discardPending(superseded.id());
+  }
+
+  /** The account's pending transaction that leaves it at `commitment`, if any. */
+  private async pendingAt(commitment: string): Promise<TransactionRecord | undefined> {
+    const pending = await this.midenClient.transactions.list({ account: this.accountId, status: 'pending' });
+    return pending.find((record) => normalizeHexWord(record.finalAccountState().toHex()) === commitment);
+  }
+
   /** The pending transaction recorded for `proposalId`, if the store still holds it. */
   async find(proposalId: string): Promise<TransactionRecord | undefined> {
     const transactionId = await this.keptTransactionId(proposalId);
@@ -188,4 +240,8 @@ function canonical(value: unknown): unknown {
     );
   }
   return value;
+}
+
+function sameTransaction(left: TransactionRecord, right: TransactionRecord): boolean {
+  return normalizeHexWord(left.id().toHex()) === normalizeHexWord(right.id().toHex());
 }
