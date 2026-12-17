@@ -818,6 +818,7 @@ async fn an_imported_proposal_relays_its_approvals_before_requesting_execution()
         proposal_exists: true,
         ignored_signatures: 0,
         updated_at: "2026-10-07T12:00:00Z".to_string(),
+        attempt: 1,
     };
     let (mut cosigner, _cosigner_dir, _store, handle) = cosigner_served_by(
         &proposed,
@@ -880,6 +881,7 @@ async fn an_imported_retry_of_a_recorded_proposal_relays_and_counts_nothing() {
         proposal_exists: true,
         ignored_signatures: 0,
         updated_at: "2026-10-07T12:00:00Z".to_string(),
+        attempt: 1,
     };
     let (mut cosigner, _cosigner_dir, _store, handle) = cosigner_served_by(
         &proposed,
@@ -1021,6 +1023,7 @@ mod local_execution {
                 proposal_exists: true,
                 ignored_signatures: 0,
                 updated_at: "2026-10-07T12:00:00Z".to_string(),
+                attempt: 1,
             };
             let guardian = MockGuardianService::default().with_execution(answer(accepted));
             let handle = guardian.handle();
@@ -1655,6 +1658,10 @@ fn guardian_refusal(code: tonic::Code, guardian_code: &str) -> tonic::Status {
 }
 
 fn execution_envelope(state: &str, delta_nonce: Option<u64>) -> ExecutionEnvelope {
+    attempt_envelope(state, delta_nonce, 1)
+}
+
+fn attempt_envelope(state: &str, delta_nonce: Option<u64>, attempt: u32) -> ExecutionEnvelope {
     ExecutionEnvelope {
         account_id: String::new(),
         proposal_id: PENDING_PROPOSAL_ID.to_string(),
@@ -1669,6 +1676,7 @@ fn execution_envelope(state: &str, delta_nonce: Option<u64>) -> ExecutionEnvelop
         proposal_exists: true,
         ignored_signatures: 0,
         updated_at: "2026-12-15T00:00:00Z".to_string(),
+        attempt,
     }
 }
 
@@ -2038,19 +2046,43 @@ async fn a_recorded_execution_stays_while_the_chain_does_not_hold_guardians_head
     assert_eq!(pending_id(&client, PENDING_PROPOSAL_ID).await, recorded);
 }
 
-/// The wait rolls back the pending transaction of an execution it finds failed.
-#[tokio::test]
-async fn the_wait_rolls_back_the_pending_transaction_of_a_failed_execution() {
+/// A held proposal requested once per answer in `requested`, GUARDIAN answering each request in
+/// turn, then waited on, GUARDIAN reporting its execution failed at attempt `failed`. Returns
+/// whether the transaction the first request recorded is still pending after the wait.
+async fn waited_after_requests(
+    requested: Vec<Result<ExecutionEnvelope, tonic::Status>>,
+    failed: u32,
+) -> bool {
     let dir = tempfile::tempdir().unwrap();
-    let guardian =
-        MockGuardianService::default().with_execution(Ok(execution_envelope("failed", Some(1))));
-    let (mut client, _handle, transaction, before) =
+    let requests = requested.len();
+    let guardian = requested
+        .into_iter()
+        .fold(MockGuardianService::default(), |guardian, answer| {
+            guardian.with_execution(answer)
+        })
+        .with_execution(Ok(attempt_envelope("failed", Some(1), failed)));
+    let (mut client, handle, transaction, before) =
         pending_execution_served_by(dir.path(), guardian).await;
+    handle.set_persistent_get_delta_proposal(guardian_client::GetDeltaProposalResponse {
+        success: true,
+        message: String::new(),
+        proposal: Some(super::test_support::pending_proto_delta(
+            &before,
+            1,
+            String::new(),
+            "0x01",
+        )),
+    });
     client
-        .record_pending_execution(PENDING_PROPOSAL_ID, &transaction)
-        .await
-        .unwrap()
-        .expect("recorded");
+        .known_proposals
+        .hold(before.id(), PENDING_PROPOSAL_ID, None, transaction);
+    for _ in 0..requests {
+        let _ = client.request_guardian_execution(PENDING_PROPOSAL_ID).await;
+    }
+    assert!(
+        pending_id(&client, PENDING_PROPOSAL_ID).await.is_some(),
+        "the request recorded the transaction"
+    );
 
     let execution = client
         .wait_for_guardian_execution(PENDING_PROPOSAL_ID, crate::ExecutionWaitOptions::default())
@@ -2058,10 +2090,49 @@ async fn the_wait_rolls_back_the_pending_transaction_of_a_failed_execution() {
         .unwrap();
 
     assert_eq!(execution.state, guardian_client::ExecutionState::Failed);
-    assert_eq!(
-        stored_account(&client, before.id()).await.to_commitment(),
-        before.to_commitment()
+    pending_id(&client, PENDING_PROPOSAL_ID).await.is_some()
+}
+
+/// The wait rolls back the pending transaction once the attempt the request started fails.
+#[tokio::test]
+async fn the_wait_rolls_back_the_pending_transaction_when_the_requested_attempt_fails() {
+    assert!(!waited_after_requests(vec![Ok(attempt_envelope("pending", None, 1))], 1).await);
+}
+
+/// A failure of an earlier attempt says nothing about the attempt the request started, whose
+/// transaction may still land, so the wait keeps it.
+#[tokio::test]
+async fn the_wait_keeps_the_pending_transaction_when_an_earlier_attempt_failed() {
+    assert!(waited_after_requests(vec![Ok(attempt_envelope("pending", None, 2))], 1).await);
+}
+
+/// A request whose answer never arrived leaves no attempt to compare, so the wait keeps the
+/// transaction for a later sync or the app.
+#[tokio::test]
+async fn the_wait_keeps_the_pending_transaction_of_a_request_in_doubt() {
+    assert!(waited_after_requests(vec![Err(tonic::Status::unavailable("lost"))], 1).await);
+}
+
+/// A retry forgets the attempt the previous request was answered with before it asks, so when
+/// its own answer never arrives, a failure of that previous attempt is not taken for its own.
+#[tokio::test]
+async fn the_wait_keeps_the_pending_transaction_of_a_retry_in_doubt() {
+    assert!(
+        waited_after_requests(
+            vec![
+                Ok(attempt_envelope("pending", None, 1)),
+                Err(tonic::Status::unavailable("lost")),
+            ],
+            1,
+        )
+        .await
     );
+}
+
+/// A GUARDIAN that does not report attempts leaves nothing to compare either.
+#[tokio::test]
+async fn the_wait_keeps_the_pending_transaction_when_guardian_reports_no_attempt() {
+    assert!(waited_after_requests(vec![Ok(attempt_envelope("pending", None, 0))], 0).await);
 }
 
 /// The wait keeps the pending transaction of an execution it finds committed, for a sync to

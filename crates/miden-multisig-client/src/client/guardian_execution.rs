@@ -298,8 +298,13 @@ impl MultisigClient {
         let account_id = self.require_account()?.id();
         let transaction = self.known_proposals.admit(account_id, proposal_id)?;
         let recorded = self.record_or_warn(proposal_id, &transaction).await;
+        self.forget_requested_attempt(proposal_id).await;
         let failure = match self.execute_on_guardian(account_id, proposal_id).await {
-            Ok(execution) => return Ok(execution),
+            Ok(execution) => {
+                self.keep_requested_attempt(proposal_id, execution.attempt)
+                    .await;
+                return Ok(execution);
+            }
             Err(failure) => failure,
         };
         Err(self
@@ -416,10 +421,10 @@ impl MultisigClient {
         }
     }
 
-    async fn roll_back_pending_execution(&mut self, proposal_id: &str) {
-        if let Err(rollback) = self.discard_pending_execution(proposal_id).await {
+    async fn roll_back_failed_execution(&mut self, execution: &ProposalExecution) {
+        if let Err(rollback) = self.discard_failed_execution(execution).await {
             tracing::warn!(
-                proposal_id,
+                proposal_id = execution.proposal_id,
                 error = %rollback,
                 "rolling back the pending transaction failed"
             );
@@ -490,8 +495,11 @@ impl MultisigClient {
     }
 
     /// Waits for a requested Guardian execution to finish and returns it once `committed` or
-    /// `failed`, rolling back the proposal's pending transaction on `failed`: GUARDIAN reports a
-    /// failure only once the transaction cannot land. Status reads that fail with a retryable or
+    /// `failed`. On `failed` it rolls back the proposal's pending transaction when the failed
+    /// attempt is the one this client last requested or a later one, as
+    /// [`discard_failed_execution`](Self::discard_failed_execution) does: GUARDIAN reports a failure
+    /// only once that attempt's transaction cannot land. A failure of an earlier attempt, or one
+    /// when no attempt is known, leaves the transaction to a later sync or to the app. Status reads that fail with a retryable or
     /// transport error are retried; any other error is returned. Past `options.deadline` it returns
     /// [`GuardianExecutionWaitTimedOut`](MultisigError::GuardianExecutionWaitTimedOut). It never
     /// requests execution, so call
@@ -514,7 +522,7 @@ impl MultisigClient {
         };
         let execution = wait.run(&runtime, &mut source).await?;
         if execution.state == ExecutionState::Failed {
-            self.roll_back_pending_execution(proposal_id).await;
+            self.roll_back_failed_execution(&execution).await;
         }
         Ok(execution)
     }
@@ -706,6 +714,7 @@ mod tests {
             proposal_exists: true,
             ignored_signatures: 0,
             updated_at: "2026-10-02T00:00:00Z".to_string(),
+            attempt: Some(1),
         }
     }
 

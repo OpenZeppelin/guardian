@@ -851,11 +851,15 @@ left may still land: the pending transaction stays and the request throws
 `GuardianExecutionInDoubtError` with `proposalId`, `pendingTransactionId` and the request's error as
 `cause`. Guardian reporting no execution of the proposal does not settle it, since a request still
 on its way can start one later. A request for a proposal whose request is still under way shares
-that request's outcome. `waitForGuardianExecution` rolls the pending transaction back when the
-execution is `failed`; an app that polls `executionStatus` itself calls
-`discardPendingExecution(proposalId)` then, or once it otherwise knows the transaction cannot land.
-It returns whether the store held a pending transaction and throws if the rollback fails, while a
-rollback the request or the wait makes is only logged.
+that request's outcome. Guardian numbers the attempts of a proposal's execution, and the request
+keeps the attempt it was answered with. `waitForGuardianExecution` rolls the pending transaction
+back when it finds that attempt, or a later one, `failed`: an earlier attempt's failure, or one when
+no attempt is known (the request's answer never arrived, or the server does not report attempts),
+leaves it for a later sync or the app. An app that polls `executionStatus` itself passes a `failed`
+execution to `discardFailedExecution(execution)`, which applies the same rule, and calls
+`discardPendingExecution(proposalId)` once it otherwise knows the transaction cannot land. Both
+resolve with whether they rolled a pending transaction back and throw if the rollback fails, while
+a rollback the request or the wait makes is only logged.
 
 The pending transaction stays until it commits, is rolled back, or the proposal's approval window
 expires. `syncState` and `MultisigClient.load` settle a leftover one once the chain holds

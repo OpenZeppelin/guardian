@@ -621,7 +621,8 @@ travels as `meta_json`):
   "newly_accepted": false,
   "proposal_exists": true,
   "ignored_signatures": 0,
-  "updated_at": "2026-09-30T12:00:00Z"
+  "updated_at": "2026-09-30T12:00:00Z",
+  "attempt": 1
 }
 ```
 
@@ -644,6 +645,10 @@ travels as `meta_json`):
   the proposal.
 - `ignored_signatures` counts stored signatures that were invalid, duplicated or not from a
   cosigner, which never block an otherwise ready proposal.
+- `attempt` numbers the attempt the envelope describes, from 1 per proposal: a request after a
+  failed attempt starts the next one, and a repeat joins the running one. A client that recorded
+  the proposal's transaction rolls it back only on a `failed` for the attempt its request was
+  answered with or a later one, since an earlier attempt's failure says nothing about its own.
 
 ### DeltaProposalEnvelope
 

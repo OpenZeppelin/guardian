@@ -355,6 +355,11 @@ while (!isTerminalExecutionState(execution.state)) {
 const current = await client.getCurrentExecution(accountId);
 ```
 
+`execution.attempt` numbers the attempt an execution describes, from 1 per proposal: a request
+after a failed attempt starts the next one, and a repeat joins the running one. It is `null` from a
+Guardian that does not report attempts. Compare it with the attempt a request was answered with
+before acting on a `failed` execution, which may be an earlier attempt's.
+
 Guardian refuses a guardian switch with `proposal_executes_locally` (`meta.reason`
 `switch_guardian`): the client that executes a switch registers the account at the new Guardian.
 

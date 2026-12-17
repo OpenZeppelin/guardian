@@ -8431,11 +8431,18 @@
           "newly_accepted",
           "proposal_exists",
           "ignored_signatures",
-          "updated_at"
+          "updated_at",
+          "attempt"
         ],
         "properties": {
           "account_id": {
             "type": "string"
+          },
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The attempt this envelope describes, counted from 1 per proposal. A retry after a failed\nattempt starts the next one; a repeated request joins the running one.",
+            "minimum": 0
           },
           "delta_nonce": {
             "type": [

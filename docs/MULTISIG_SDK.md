@@ -591,9 +591,10 @@ await multisig.syncState();
 Guardian commits the transaction and pushes its delta: sync once the execution is `committed`, as
 the snippets do, before reading the account or proposing again. Before the request, the client
 records the proposal's transaction as pending in its Miden store, so the account and its notes
-show it before it lands, and rolls it back once the execution fails. Each SDK's
+show it before it lands, and rolls it back once the attempt it requested fails. Each SDK's
 README describes the recording, the failure handling, `pending_execution_transaction_id` /
-`pendingExecutionTransactionId` and `discard_pending_execution` / `discardPendingExecution`.
+`pendingExecutionTransactionId`, `discard_failed_execution` / `discardFailedExecution` and
+`discard_pending_execution` / `discardPendingExecution`.
 
 Guardian executes a proposal only once its stored copy carries a threshold of approvals, so
 approvals collected off channel are relayed to it before the request, as local execution relays

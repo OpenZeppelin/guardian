@@ -693,9 +693,10 @@ async fn reported_states_only_move_forward_through_the_vocabulary() {
 #[tokio::test]
 async fn a_repeated_request_returns_the_active_execution() {
     let f = Fixture::new(Script::default()).await;
-    f.request().await.unwrap();
+    let first = f.request().await.unwrap();
     let again = f.request().await.unwrap();
     assert!(!again.newly_accepted);
+    assert_eq!((first.attempt, again.attempt), (1, 1));
 }
 
 #[tokio::test]
@@ -1080,6 +1081,7 @@ async fn a_pre_boundary_failure_releases_the_account_and_permits_a_retry() {
         failed.error.as_ref().map(|error| error.code.as_str()),
         Some("GUARDIAN_EXECUTION_CHAIN_BEHIND")
     );
+    assert_eq!(failed.attempt, 1);
     assert!(failed.proposal_exists);
     assert!(
         f.state.storage.pull_delta(ACCOUNT, 1).await.is_err(),
@@ -1094,10 +1096,9 @@ async fn a_pre_boundary_failure_releases_the_account_and_permits_a_retry() {
             .is_none(),
         "the account is unlocked"
     );
-    assert!(
-        f.request().await.unwrap().newly_accepted,
-        "a failed proposal can be retried"
-    );
+    let retry = f.request().await.unwrap();
+    assert!(retry.newly_accepted, "a failed proposal can be retried");
+    assert_eq!(retry.attempt, 2, "a retry starts the next attempt");
 }
 
 #[tokio::test]

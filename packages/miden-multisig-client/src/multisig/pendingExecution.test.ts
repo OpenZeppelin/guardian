@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { TransactionSummary, type Account, type MidenClient, type TransactionRecord } from '@miden-sdk/miden-sdk';
 
 import { PendingGuardianExecutions, UnkeptPendingTransactionError, metadataFingerprint } from './pendingExecution.js';
+import type { ProposalExecution } from '@openzeppelin/guardian-client';
 import type { ProposalMetadata } from '../types/proposal.js';
 import { hexToBytes } from '../utils/encoding.js';
 
@@ -311,5 +312,67 @@ describe('PendingGuardianExecutions', () => {
     await expect(executions(client).discard(PROPOSAL_ID)).resolves.toBe(false);
 
     expect(transactions.discardPending).not.toHaveBeenCalled();
+  });
+  describe('requested attempts', () => {
+    const ATTEMPT_KEY = `${KEY}/attempt`;
+    const failedAt = (attempt: number | null) =>
+      ({ proposalId: PROPOSAL_ID, state: 'failed', attempt }) as unknown as ProposalExecution;
+    const recorded = () => midenClient({ pending: [transaction(ORDER_TX)], stored: ORDER_TX });
+
+    it('keeps the attempt of a request while a transaction is recorded for the proposal', async () => {
+      const { client, values } = recorded();
+
+      await executions(client).keepAttempt(PROPOSAL_ID, 2);
+
+      expect(values.get(ATTEMPT_KEY)).toEqual([...new TextEncoder().encode('2')]);
+    });
+
+    it.each([
+      ['no attempt was reported', true, null],
+      ['nothing is recorded for the proposal', false, 2],
+    ] as const)('keeps no attempt when %s', async (_, isRecorded, attempt) => {
+      const { client, values } = isRecorded ? recorded() : midenClient();
+
+      await executions(client).keepAttempt(PROPOSAL_ID, attempt);
+
+      expect(values.has(ATTEMPT_KEY)).toBe(false);
+    });
+
+    it.each([
+      ['the requested attempt', 2, 2, true],
+      ['a later attempt', 2, 3, true],
+      ['an earlier attempt', 2, 1, false],
+      ['an attempt GUARDIAN did not number', 2, null, false],
+      ['any attempt when none was requested', null, 2, false],
+    ] as const)('on a failure of %s, discards: %s', async (_, requested, failed, discards) => {
+      const { client, transactions } = recorded();
+      if (requested !== null) await executions(client).keepAttempt(PROPOSAL_ID, requested);
+
+      await expect(executions(client).discardFailed(failedAt(failed))).resolves.toBe(discards);
+
+      expect(transactions.discardPending).toHaveBeenCalledTimes(discards ? 1 : 0);
+    });
+
+    it('discards nothing for an execution that did not fail', async () => {
+      const { client, transactions } = recorded();
+      await executions(client).keepAttempt(PROPOSAL_ID, 1);
+
+      await expect(
+        executions(client).discardFailed({ ...failedAt(1), state: 'committed' } as ProposalExecution),
+      ).resolves.toBe(false);
+
+      expect(transactions.discardPending).not.toHaveBeenCalled();
+    });
+
+    it('forgets the attempt before a request and with the recorded transaction', async () => {
+      const { client, values } = recorded();
+      await executions(client).keepAttempt(PROPOSAL_ID, 1);
+      await executions(client).forgetAttempt(PROPOSAL_ID);
+      expect(values.has(ATTEMPT_KEY)).toBe(false);
+
+      await executions(client).keepAttempt(PROPOSAL_ID, 1);
+      await executions(client).discard(PROPOSAL_ID);
+      expect(values.size).toBe(0);
+    });
   });
 });

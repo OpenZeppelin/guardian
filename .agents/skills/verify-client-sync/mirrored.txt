@@ -55,3 +55,10 @@ packages/miden-multisig-client/src/multisig.ts requestGuardianExecution
 packages/miden-multisig-client/src/multisig.ts waitForGuardianExecution
 packages/miden-multisig-client/src/multisig.ts settleSupersededTransaction
 packages/miden-multisig-client/src/client.ts adoptGuardianAccount
+crates/miden-multisig-client/src/client/pending_execution.rs discard_failed_execution
+crates/miden-multisig-client/src/client/pending_execution.rs keep_requested_attempt
+crates/miden-multisig-client/src/client/pending_execution.rs forget_requested_attempt
+packages/miden-multisig-client/src/multisig.ts discardFailedExecution
+packages/miden-multisig-client/src/multisig/pendingExecution.ts discardFailed
+packages/miden-multisig-client/src/multisig/pendingExecution.ts keepAttempt
+packages/miden-multisig-client/src/multisig/pendingExecution.ts forgetAttempt

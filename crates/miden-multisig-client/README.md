@@ -510,11 +510,15 @@ refusal) may have started the execution, and a pending transaction an earlier re
 land: the pending transaction stays and the request fails with
 `MultisigError::GuardianExecutionInDoubt { proposal_id, pending_transaction_id, cause }`. Guardian
 reporting no execution of the proposal does not settle it, since a request still on its way can
-start one later. `wait_for_guardian_execution` rolls the pending transaction back when the execution
-is `failed`; an app that polls `execution_status` itself calls
-`discard_pending_execution(&proposal_id)` then, or once it otherwise knows the transaction cannot
-land. It returns whether the store held a pending transaction and an error if the rollback fails,
-while a rollback the request or the wait makes is only logged.
+start one later. Guardian numbers the attempts of a proposal's execution, and the request keeps the
+attempt it was answered with. `wait_for_guardian_execution` rolls the pending transaction back when
+it finds that attempt, or a later one, `failed`: an earlier attempt's failure, or one when no attempt
+is known (the request's answer never arrived, or the server does not report attempts), leaves it
+for a later sync or the app. An app that polls `execution_status` itself passes a `failed`
+execution to `discard_failed_execution(&execution)`, which applies the same rule, and calls
+`discard_pending_execution(&proposal_id)` once it otherwise knows the transaction cannot land. Both
+return whether they rolled a pending transaction back and an error if the rollback fails, while a
+rollback the request or the wait makes is only logged.
 
 The pending transaction stays until it commits, is rolled back, or the proposal's approval window
 expires. `sync_from_guardian` settles a leftover one once the chain holds Guardian's canonical

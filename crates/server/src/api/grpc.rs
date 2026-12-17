@@ -716,6 +716,7 @@ fn execution_envelope_to_proto(
         proposal_exists: envelope.proposal_exists,
         ignored_signatures: envelope.ignored_signatures,
         updated_at: envelope.updated_at,
+        attempt: envelope.attempt,
     }
 }
 

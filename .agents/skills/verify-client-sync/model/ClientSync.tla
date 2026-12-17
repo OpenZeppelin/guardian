@@ -236,9 +236,13 @@ Settle(d) ==
     /\ inserted' = [inserted EXCEPT ![d] = FALSE]
     /\ UNCHANGED <<retained, st, chain, mempool, drops, stored, cand, props, cfg, staleUse>>
 
-(* waitForGuardianExecution / wait_for_guardian_execution roll back the    *)
-(* record of an execution GUARDIAN reports failed, which it does only once *)
-(* that execution can no longer land (an assumption about the server).     *)
+(* waitForGuardianExecution / wait_for_guardian_execution (through        *)
+(* discard_failed_execution / discardFailedExecution) roll back the record *)
+(* once GUARDIAN reports failed the attempt the request was answered with, *)
+(* or a later one; a request answered with no attempt leaves the record.   *)
+(* GUARDIAN reports an attempt failed only once its transaction can no     *)
+(* longer land (an assumption about the server), and the attempt check     *)
+(* keeps an earlier attempt's failure from standing in for it.             *)
 WaitDiscards(d) ==
     /\ inserted[d]
     /\ local[d] \notin mempool

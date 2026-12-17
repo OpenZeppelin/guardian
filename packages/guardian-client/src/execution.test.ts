@@ -155,6 +155,14 @@ describe('fromServerExecution', () => {
     expect(fromServerExecution(envelope({})).deltaNonce).toBeNull();
     expect(fromServerExecution(envelope({ delta_nonce: 4 })).deltaNonce).toBe(4);
   });
+
+  it('maps an attempt the server does not report to null and refuses a malformed one', () => {
+    expect(fromServerExecution(envelope({})).attempt).toBeNull();
+    expect(fromServerExecution(envelope({ attempt: 0 })).attempt).toBeNull();
+    expect(fromServerExecution(envelope({ attempt: 2 })).attempt).toBe(2);
+    expect(() => fromServerExecution(envelope({ attempt: 1.5 }))).toThrow();
+    expect(() => fromServerExecution(envelope({ attempt: -1 }))).toThrow();
+  });
 });
 
 describe('isTerminalExecutionState', () => {

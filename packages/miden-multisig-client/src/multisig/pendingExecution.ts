@@ -4,6 +4,7 @@ import {
   type MidenClient,
   type TransactionRecord,
 } from '@miden-sdk/miden-sdk';
+import type { ProposalExecution } from '@openzeppelin/guardian-client';
 import type { Proposal, ProposalMetadata } from '../types/proposal.js';
 import { base64ToUint8Array, bytesToHex, hexToBytes, normalizeHexWord } from '../utils/encoding.js';
 
@@ -112,8 +113,53 @@ export class PendingGuardianExecutions {
       .catch((error) => console.warn(`Keeping the verified metadata of ${proposalId} failed`, error));
   }
 
+  /**
+   * Forgets the attempt kept for `proposalId` before a request whose answer may never arrive, so
+   * a failure of an earlier attempt is never taken for one of the attempt it starts or joins.
+   */
+  async forgetAttempt(proposalId: string): Promise<void> {
+    try {
+      await this.midenClient.settings.remove(this.attemptKeyOf(proposalId));
+    } catch (error) {
+      console.warn(`Forgetting the requested attempt of ${proposalId} failed`, error);
+    }
+  }
+
+  /** Keeps the attempt GUARDIAN reported for a request while a transaction is recorded for it. */
+  async keepAttempt(proposalId: string, attempt: number | null): Promise<void> {
+    if (attempt === null || (await this.find(proposalId)) === undefined) {
+      return;
+    }
+    await this.midenClient.settings
+      .set(this.attemptKeyOf(proposalId), new TextEncoder().encode(String(attempt)))
+      .catch((error) => console.warn(`Keeping the requested attempt of ${proposalId} failed`, error));
+  }
+
+  /**
+   * Rolls back the pending transaction recorded for the proposal of a `failed` execution when the
+   * failed attempt is the one last requested or a later one, and returns whether it did. Any
+   * other execution leaves the transaction: a failure of an earlier attempt, or one when no
+   * attempt is known, says nothing about the attempt the transaction may still land with.
+   */
+  async discardFailed(execution: ProposalExecution): Promise<boolean> {
+    if (execution.state !== 'failed' || execution.attempt === null) {
+      return false;
+    }
+    const requested = await this.requestedAttempt(execution.proposalId);
+    if (requested === null || execution.attempt < requested) {
+      return false;
+    }
+    return this.discard(execution.proposalId);
+  }
+
+  private async requestedAttempt(proposalId: string): Promise<number | null> {
+    const kept = await this.midenClient.settings.get<ArrayLike<number>>(this.attemptKeyOf(proposalId));
+    return kept === null ? null : Number(new TextDecoder().decode(Uint8Array.from(kept)));
+  }
+
   private async forget(proposalId: string): Promise<void> {
     await this.midenClient.settings.remove(this.metadataKeyOf(proposalId)).catch(() => undefined);
+    await this.midenClient.settings.remove(this.attemptKeyOf(proposalId)).catch(() => undefined);
     await this.midenClient.settings.remove(this.keyOf(proposalId));
   }
 
@@ -201,6 +247,10 @@ export class PendingGuardianExecutions {
   private async keptTransactionId(proposalId: string): Promise<string | null> {
     const kept = await this.midenClient.settings.get<ArrayLike<number>>(this.keyOf(proposalId));
     return kept === null ? null : normalizeHexWord(bytesToHex(Uint8Array.from(kept)));
+  }
+
+  private attemptKeyOf(proposalId: string): string {
+    return `${this.keyOf(proposalId)}/attempt`;
   }
 
   private metadataKeyOf(proposalId: string): string {

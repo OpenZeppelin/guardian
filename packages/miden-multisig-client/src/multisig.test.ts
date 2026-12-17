@@ -11261,6 +11261,7 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       proposalExists: true,
       ignoredSignatures: 0,
       updatedAt: '2026-10-07T00:00:00Z',
+      attempt: 1,
     } satisfies ProposalExecution;
 
     function holding(
@@ -11798,18 +11799,87 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
     });
 
     it.each([
-      ['rolls back', 'failed', 1],
+      ['settles', 'failed', 1],
       ['keeps', 'committed', 0],
-    ] as const)('%s the pending transaction of a %s execution the wait resolves with', async (_, state, rollbacks) => {
+    ] as const)('%s the pending transaction of a %s execution the wait resolves with', async (_, state, settlements) => {
       const { multisig } = holding(publicP2id);
       const finished = { ...accepted, state, deltaNonce: 3 } as unknown as ProposalExecution;
       vi.spyOn(guardian, 'getDeltaProposalExecution').mockResolvedValue(finished);
-      const discard = vi.spyOn((multisig as any).pendingExecutions, 'discard').mockResolvedValue(true);
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+      const discardFailed = vi.spyOn((multisig as any).pendingExecutions, 'discardFailed').mockResolvedValue(true);
 
       await expect(multisig.waitForGuardianExecution(proposalId)).resolves.toBe(finished);
 
-      expect(discard).toHaveBeenCalledTimes(rollbacks);
-      if (rollbacks > 0) expect(discard).toHaveBeenCalledWith(proposalId);
+      expect(discardFailed).toHaveBeenCalledTimes(settlements);
+      if (settlements > 0) expect(discardFailed).toHaveBeenCalledWith(finished);
+    });
+
+    it('keeps the attempt GUARDIAN answered with, forgetting the previous one before asking', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue(null);
+      const calls: string[] = [];
+      const forgetAttempt = vi
+        .spyOn((multisig as any).pendingExecutions, 'forgetAttempt')
+        .mockImplementation(async () => void calls.push('forget'));
+      const keepAttempt = vi
+        .spyOn((multisig as any).pendingExecutions, 'keepAttempt')
+        .mockImplementation(async () => void calls.push('keep'));
+      execute.mockImplementationOnce(async () => {
+        calls.push('execute');
+        return { ...accepted, attempt: 2 };
+      });
+
+      await multisig.requestGuardianExecution(proposalId);
+
+      expect(calls).toEqual(['forget', 'execute', 'keep']);
+      expect(forgetAttempt).toHaveBeenCalledWith(proposalId);
+      expect(keepAttempt).toHaveBeenCalledWith(proposalId, 2);
+    });
+
+    it('keeps no attempt for a request whose answer never arrived', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue(null);
+      vi.spyOn((multisig as any).pendingExecutions, 'find').mockResolvedValue(undefined);
+      const forgetAttempt = vi.spyOn((multisig as any).pendingExecutions, 'forgetAttempt').mockResolvedValue(undefined);
+      const keepAttempt = vi.spyOn((multisig as any).pendingExecutions, 'keepAttempt').mockResolvedValue(undefined);
+      execute.mockRejectedValueOnce(new TypeError('fetch failed'));
+
+      await expect(multisig.requestGuardianExecution(proposalId)).rejects.toThrow('fetch failed');
+
+      expect(forgetAttempt).toHaveBeenCalledWith(proposalId);
+      expect(keepAttempt).not.toHaveBeenCalled();
+    });
+
+    it('settles a failed execution only after a request for the proposal still under way', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue(null);
+      vi.spyOn((multisig as any).pendingExecutions, 'forgetAttempt').mockResolvedValue(undefined);
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+      const calls: string[] = [];
+      vi.spyOn((multisig as any).pendingExecutions, 'keepAttempt').mockImplementation(async () => void calls.push('keep'));
+      const discardFailed = vi
+        .spyOn((multisig as any).pendingExecutions, 'discardFailed')
+        .mockImplementation(async () => {
+          calls.push('discard');
+          return false;
+        });
+      let answer: (execution: ProposalExecution) => void = () => undefined;
+      execute.mockImplementationOnce(() => new Promise<ProposalExecution>((resolve) => (answer = resolve)));
+      const failed = { ...accepted, state: 'failed', attempt: 1 } as unknown as ProposalExecution;
+
+      const request = multisig.requestGuardianExecution(proposalId);
+      await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+      const discard = multisig.discardFailedExecution(failed);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(discardFailed).not.toHaveBeenCalled();
+      answer({ ...accepted, attempt: 2 });
+      await request;
+
+      await expect(discard).resolves.toBe(false);
+      expect(calls).toEqual(['keep', 'discard']);
     });
 
     it('sends a public-note p2id and other proposal types', async () => {

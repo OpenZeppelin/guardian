@@ -5,6 +5,7 @@
 //! too: the transactions of competing proposals can share their notes and expiration, and only the
 //! ID tells them apart. Mirrors the TypeScript SDK's `PendingGuardianExecutions`.
 
+use guardian_client::{ExecutionState, ProposalExecution};
 use miden_client::store::TransactionFilter;
 use miden_client::transaction::TransactionStatus;
 use miden_protocol::account::AccountId;
@@ -17,6 +18,11 @@ use crate::local_execution::HeldTransaction;
 /// The settings key under which the metadata fingerprint of a recorded proposal is kept.
 fn verified_metadata_key(execution_key: &str) -> String {
     format!("{execution_key}/metadata")
+}
+
+/// The settings key under which the attempt GUARDIAN reported for the last request is kept.
+fn requested_attempt_key(execution_key: &str) -> String {
+    format!("{execution_key}/attempt")
 }
 
 /// A recording that failed. `pending` names the transaction it left pending in the store, when
@@ -208,9 +214,10 @@ impl MultisigClient {
 
     /// Rolls back the pending transaction this client recorded for a proposal when it asked
     /// GUARDIAN to execute it, restoring the account and releasing its notes, and returns whether
-    /// the store held one. Call it once GUARDIAN reports the execution `failed`, as
-    /// [`wait_for_guardian_execution`](Self::wait_for_guardian_execution) does, for an app that
-    /// polls [`execution_status`](Self::execution_status) itself. Mirrors the TypeScript SDK's
+    /// the store held one, whatever GUARDIAN reports: call it once the app knows the transaction
+    /// cannot land. On a `failed` execution, call
+    /// [`discard_failed_execution`](Self::discard_failed_execution) instead, which rolls back only
+    /// for the attempt this client requested. Mirrors the TypeScript SDK's
     /// `discardPendingExecution`.
     pub async fn discard_pending_execution(&mut self, proposal_id: &str) -> Result<bool> {
         let Some(id) = self.pending_execution_transaction_id(proposal_id).await? else {
@@ -268,6 +275,74 @@ impl MultisigClient {
         Ok(discarded)
     }
 
+    /// Forgets the attempt kept for a proposal before a request whose answer may never arrive, so
+    /// a failure of an earlier attempt is never taken for one of the attempt it starts or joins.
+    pub(super) async fn forget_requested_attempt(&self, proposal_id: &str) {
+        let Ok(account) = self.require_account() else {
+            return;
+        };
+        let key = requested_attempt_key(&pending_execution_key(account.id(), proposal_id));
+        if let Err(error) = self.miden_client.remove_setting(key).await {
+            tracing::warn!(proposal_id, %error, "forgetting the requested attempt failed");
+        }
+    }
+
+    /// Keeps the attempt GUARDIAN reported for a request while a pending transaction is recorded
+    /// for the proposal.
+    pub(super) async fn keep_requested_attempt(&self, proposal_id: &str, attempt: Option<u32>) {
+        let Some(attempt) = attempt else {
+            return;
+        };
+        if !matches!(
+            self.pending_execution_transaction_id(proposal_id).await,
+            Ok(Some(_))
+        ) {
+            return;
+        }
+        let Ok(account) = self.require_account() else {
+            return;
+        };
+        let key = requested_attempt_key(&pending_execution_key(account.id(), proposal_id));
+        if let Err(error) = self.miden_client.set_setting(key, attempt).await {
+            tracing::warn!(proposal_id, %error, "keeping the requested attempt failed");
+        }
+    }
+
+    /// Rolls back the pending transaction recorded for a proposal once GUARDIAN reports `failed`
+    /// for the attempt this client last requested or a later one, and returns whether it did, as
+    /// [`wait_for_guardian_execution`](Self::wait_for_guardian_execution) does. Pass the execution
+    /// [`execution_status`](Self::execution_status) returned. Any other execution leaves the
+    /// transaction: a failure of an earlier attempt, or one when no attempt is known (the
+    /// request's answer never arrived, or GUARDIAN does not report attempts), says nothing about
+    /// the attempt the transaction may still land with. Mirrors the TypeScript SDK's
+    /// `discardFailedExecution`.
+    pub async fn discard_failed_execution(
+        &mut self,
+        execution: &ProposalExecution,
+    ) -> Result<bool> {
+        if execution.state != ExecutionState::Failed {
+            return Ok(false);
+        }
+        let account_id = self.require_account()?.id();
+        let key = requested_attempt_key(&pending_execution_key(account_id, &execution.proposal_id));
+        let requested = self
+            .miden_client
+            .get_setting::<u32>(key)
+            .await
+            .map_err(|error| {
+                MultisigError::miden_client_with_context(
+                    "failed to read the requested attempt",
+                    error,
+                )
+            })?;
+        match (requested, execution.attempt) {
+            (Some(requested), Some(failed)) if failed >= requested => {
+                self.discard_pending_execution(&execution.proposal_id).await
+            }
+            _ => Ok(false),
+        }
+    }
+
     async fn refresh_cached_account_logged(&mut self) {
         if let Err(error) = self.refresh_cached_account_from_store().await {
             tracing::warn!(%error, "reloading the account after a pending transaction change failed");
@@ -278,6 +353,10 @@ impl MultisigClient {
         let _ = self
             .miden_client
             .remove_setting(verified_metadata_key(&key))
+            .await;
+        let _ = self
+            .miden_client
+            .remove_setting(requested_attempt_key(&key))
             .await;
         self.miden_client
             .remove_setting(key)

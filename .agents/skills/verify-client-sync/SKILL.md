@@ -214,7 +214,7 @@ paths under `packages/miden-multisig-client/src/`.
 | `SyncChainUndo` | miden-client `sync_state` (sqlite store `undo_account_state`) for recorded transactions | the same, through the WASM client |
 | `GuardianExecute` | `client/guardian_execution.rs` `request_guardian_execution`, `client/pending_execution.rs` `record_pending_execution` (miden-client `insert_pending_transaction`) | `multisig.ts` `requestGuardianExecution`, `multisig/pendingExecution.ts` `record` (`transactions.insertPending`) |
 | `Settle` | `client/account.rs` `settle_superseded_transaction` (`chain_holds`, `sync_state` when GUARDIAN is ahead), from `sync_from_guardian_internal` | `multisig/pendingExecution.ts` `settleSuperseded`, from `multisig.ts` `syncState` and `client.ts` `adoptGuardianAccount` |
-| `WaitDiscards` | `client/guardian_execution.rs` `wait_for_guardian_execution` on `failed` | `multisig.ts` `waitForGuardianExecution` on `failed` |
+| `WaitDiscards` | `client/guardian_execution.rs` `wait_for_guardian_execution` on `failed`, `client/pending_execution.rs` `discard_failed_execution` (the requested attempt or a later one) | `multisig.ts` `waitForGuardianExecution` on `failed`, `discardFailedExecution`, `multisig/pendingExecution.ts` `discardFailed` |
 | `Propose` | `client/proposals.rs` `propose_transaction_with_options` (label local + 1) | `multisig.ts` `createProposal`, `resolveProposalNonce` |
 | `Execute` | `client/proposals.rs` `execute_proposal`, `client/helpers.rs` `get_guardian_ack_signature`, `finalize_transaction` (untracked for `rebuilds_local_state_from_delta` types, recorded as an `UntrackedSubmission`) | `multisig.ts` `prepareProposalExecution` / `prepareCustomExecution` (store read, `adoptConfigFromAccount`, `assertExecutesOnPinnedBase`), `executeProposal`, `prover/workflow.ts` `submit` |
 | `Land`, `Drop` | the node: include a pending transaction built on the chain head, or drop one | |
@@ -231,7 +231,10 @@ paths under `packages/miden-multisig-client/src/`.
   whose outcome stays in doubt because GUARDIAN never started the
   execution keeps its record until the app gives up on it, which is the
   app's call and not modeled. `WaitDiscards` assumes GUARDIAN reports an
-  execution `failed` only once its transaction can no longer land.
+  attempt `failed` only once its transaction can no longer land; the
+  SDKs act only on the attempt their request was answered with or a later
+  one, so an earlier attempt's failure never stands in for it. Attempts
+  themselves are not modeled.
 - The account is private: chain sync never installs a state, it only
   undoes recorded discarded transactions. A public account's chain sync
   can also update the tracked account; not modeled.
