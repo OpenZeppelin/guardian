@@ -1757,6 +1757,28 @@ async fn a_recorded_proposal_counts_as_verified_only_with_the_metadata_it_was_re
     );
 }
 
+/// Recording a proposal's transaction moves the account to the proposal's nonce, but the
+/// proposal is still in flight, so both listings keep it.
+#[tokio::test]
+async fn a_recorded_proposal_stays_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut client, proposal, _) = recorded_proposal(dir.path()).await;
+    assert_eq!(
+        client.require_account().unwrap().nonce(),
+        proposal.nonce,
+        "the account reflects the recorded transaction"
+    );
+
+    let listed = client.list_proposals().await.unwrap();
+    let (isolated, skipped) = client.list_proposals_isolating_failures().await.unwrap();
+
+    assert!(listed.iter().any(|listed| listed.id == proposal.id));
+    assert!(
+        isolated.iter().any(|listed| listed.id == proposal.id),
+        "{skipped:?}"
+    );
+}
+
 async fn recorded_proposal(
     dir: &std::path::Path,
 ) -> (
@@ -1791,6 +1813,18 @@ async fn recorded_proposal(
             )),
         });
     let proposal = proposal_of(&proposed, before.nonce().as_canonical_u64() + 1);
+    proposed.handle.set_persistent_get_delta_proposals(
+        guardian_client::GetDeltaProposalsResponse {
+            success: true,
+            message: String::new(),
+            proposals: vec![super::test_support::pending_proto_delta(
+                &before,
+                proposal.nonce,
+                proposed.payload.to_string(),
+                "0x01",
+            )],
+        },
+    );
     let transaction = crate::local_execution::HeldTransaction {
         nonce: proposal.nonce,
         tx_summary: proposal.tx_summary.clone(),

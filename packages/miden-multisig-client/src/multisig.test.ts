@@ -795,6 +795,63 @@ describe('Multisig', () => {
       );
     });
 
+    it.each([
+      ['keeps', true],
+      ['drops', false],
+    ])('%s a listed proposal at the account nonce when its recorded transaction is pending: %s', async (_label, recorded) => {
+      const cachedId = '0x' + 'c'.repeat(64);
+      const multisig = new Multisig(
+        { ...mockAccount, nonce: () => ({ asInt: () => BigInt(1) }) },
+        config,
+        guardian,
+        mockSigner,
+        mockWebClient,
+        undefined,
+        MIDEN_RPC_ENDPOINT,
+      );
+      (multisig as any).proposals.set(cachedId, {
+        id: cachedId,
+        accountId: multisig.accountId,
+        nonce: 1,
+        status: 'ready',
+        txSummary: 'AQID',
+        signatures: [],
+        metadata: {
+          proposalType: 'switch_guardian',
+          boundBlockNum: MOCK_BOUND_BLOCK_NUM,
+          saltHex: MOCK_SALT_HEX,
+          newGuardianPubkey: '0x' + '1'.repeat(64),
+          newGuardianEndpoint: 'http://new-guardian.com',
+          description: '',
+        },
+      });
+      vi.spyOn(guardian, 'getDeltaProposals').mockResolvedValue([
+        {
+          accountId: multisig.accountId,
+          nonce: 1,
+          prevCommitment: '0x' + 'b'.repeat(64),
+          deltaPayload: { txSummary: { data: 'AQID' }, signatures: [], metadata: {} },
+          status: {
+            status: 'pending',
+            timestamp: '2024-01-01T00:00:00Z',
+            proposerId: '0x' + 'a'.repeat(64),
+            cosignerSigs: [],
+          },
+        },
+      ] as never);
+      const find = vi
+        .spyOn((multisig as any).pendingExecutions, 'find')
+        .mockResolvedValue(recorded ? ({ id: () => ({ toHex: () => '0x' }) } as never) : undefined);
+      mockImportNotesFromProposals.mockReset();
+      mockImportNotesFromProposals.mockResolvedValue([]);
+
+      await multisig.recoverNotes({ transportDrain: false, publicBackfill: false, syncAfter: false });
+
+      expect(find).toHaveBeenCalledWith(cachedId);
+      const imported = mockImportNotesFromProposals.mock.calls.at(-1)?.[1] as Proposal[];
+      expect(imported.map((proposal) => proposal.id)).toEqual(recorded ? [cachedId] : []);
+    });
+
     it('isolates a corrupt proposal as an invalid outcome instead of failing the step', async () => {
       const multisig = createTestMultisig(config);
       mockImportNotesFromProposals.mockResolvedValue([]);

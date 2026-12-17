@@ -172,11 +172,24 @@ impl MultisigClient {
         Ok(())
     }
 
+    /// Whether the account has moved past a proposal: its nonce is at or below the account's,
+    /// unless the account is there because this client recorded the proposal's transaction as
+    /// pending, which is still in flight.
+    async fn is_superseded(&self, proposal: &Proposal, current_nonce: u64) -> bool {
+        proposal.nonce <= current_nonce
+            && !matches!(
+                self.pending_execution_transaction_id(&proposal.id).await,
+                Ok(Some(_))
+            )
+    }
+
     /// Lists pending proposals for the current account.
     ///
     /// Proposals whose nonce is not above the committed account nonce are
     /// skipped: they have already been executed or superseded, but GUARDIAN may
-    /// still report them pending until canonicalization prunes them.
+    /// still report them pending until canonicalization prunes them. A proposal
+    /// whose transaction this client recorded as pending stays listed while it
+    /// is in flight.
     ///
     /// Every listed proposal's metadata is checked against its signed summary
     /// and the outcome is recorded in [`Proposal::verification`]. One that
@@ -213,7 +226,7 @@ impl MultisigClient {
             Self::ensure_proposal_account_id(&delta.account_id, &account_id)?;
             let proposal = Proposal::from(delta)?;
 
-            if proposal.nonce <= current_nonce {
+            if self.is_superseded(&proposal, current_nonce).await {
                 continue;
             }
             proposals.push(proposal);
@@ -292,7 +305,7 @@ impl MultisigClient {
                 }
             };
 
-            if proposal.nonce <= current_nonce {
+            if self.is_superseded(&proposal, current_nonce).await {
                 continue;
             }
             parsed.push(proposal);

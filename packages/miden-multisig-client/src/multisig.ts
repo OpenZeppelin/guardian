@@ -1439,6 +1439,18 @@ export class Multisig {
   }
 
   /**
+   * Whether the account has moved past `proposal`: its nonce is at or below the account's, unless
+   * the account is there because this client recorded the proposal's transaction as pending,
+   * which is still in flight.
+   */
+  private async isSuperseded(proposal: Proposal, currentNonce: bigint | undefined): Promise<boolean> {
+    if (currentNonce === undefined || BigInt(proposal.nonce) > currentNonce) {
+      return false;
+    }
+    return (await this.pendingExecutions.find(proposal.id).catch(() => undefined)) === undefined;
+  }
+
+  /**
    * {@link syncProposals} variant for the recovery flow: per-proposal
    * failures (a payload that does not parse, a metadata binding that does
    * not verify) are isolated as skip reasons instead of failing the whole
@@ -1446,7 +1458,8 @@ export class Multisig {
    * healthy ones. The strict listing stays the signing-path behavior, where
    * a malformed proposal must surface loudly. Proposals at or below the
    * account's committed nonce are dropped (already executed or superseded,
-   * matching the Rust SDK's listing), and the shared proposal cache is left
+   * matching the Rust SDK's listing), unless this client recorded their
+   * transaction as pending, and the shared proposal cache is left
    * untouched. GUARDIAN being unreachable still throws — there is nothing
    * to isolate without a listing.
    */
@@ -1489,7 +1502,7 @@ export class Multisig {
         // Stale-nonce check before the binding verification (matching the
         // Rust listing): the verification re-executes consume proposals in
         // the VM, which is wasted on proposals already executed/superseded.
-        if (currentNonce !== undefined && BigInt(proposal.nonce) <= currentNonce) {
+        if (await this.isSuperseded(proposal, currentNonce)) {
           continue;
         }
         await this.verifyProposalMetadataBinding(proposal, syncOnce);
