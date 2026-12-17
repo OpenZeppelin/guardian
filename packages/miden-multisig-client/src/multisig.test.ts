@@ -11265,6 +11265,26 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       expect(sign.mock.invocationCallOrder[0]).toBeLessThan(execute.mock.invocationCallOrder[0]);
     });
 
+    it('retries a recorded proposal without checking or relaying approvals from signers it changed', async () => {
+      // A recorded signer change already reflects in the account, so an approval from the
+      // removed signer is no longer one of its cosigners; it was relayed before the recording.
+      const { multisig, execute } = holding(publicP2id);
+      (multisig as any).proposals.get(proposalId).signatures = [
+        {
+          signerId: '0x' + 'd'.repeat(64),
+          signature: { scheme: 'falcon' as const, signature: '0x' + 'f'.repeat(128) },
+          timestamp: '2024-01-01T00:00:00Z',
+        },
+      ];
+      vi.spyOn((multisig as any).pendingExecutions, 'holdsVerified').mockResolvedValue(true);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue(null);
+      const sign = vi.spyOn(guardian, 'signDeltaProposal');
+
+      await expect(multisig.requestGuardianExecution(proposalId)).resolves.toBe(accepted);
+      expect(sign).not.toHaveBeenCalled();
+      expect(execute).toHaveBeenCalledTimes(1);
+    });
+
     it('relays only approvals under the scheme the account stores for their signer', async () => {
       // The account stores this signer under Falcon: an ECDSA approval from it counts toward
       // no threshold, so it is not relayed, as executeProposal does not relay it.
@@ -11532,7 +11552,12 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       const insert = new Promise<void>((resolve) => {
         release = resolve;
       });
+      let recordingStarted: () => void = () => undefined;
+      const underWay = new Promise<void>((resolve) => {
+        recordingStarted = resolve;
+      });
       vi.spyOn((multisig as any).pendingExecutions, 'record').mockImplementationOnce(async () => {
+        recordingStarted();
         await insert;
         events.push('recorded');
         return '0xrecorded';
@@ -11543,6 +11568,7 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       });
 
       const request = multisig.requestGuardianExecution(proposalId);
+      await underWay;
       const discard = multisig.discardPendingExecution(proposalId);
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(events).toEqual([]);

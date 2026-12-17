@@ -1698,19 +1698,29 @@ export class Multisig {
     }
     assertGuardianMayExecute(proposalId, proposal);
     const normalizedProposalId = normalizeHexWord(proposalId);
-    const approvals = this.approvalsUnderStoredSchemes(
-      new ProposalSignatures(
-        proposal.signatures,
-        this.signerCommitments,
-        `Invalid proposal signatures for ${proposalId}`,
-      ).entries(),
-    );
+    const approvals = (await this.holdsRecordedExecution(proposal))
+      ? []
+      : this.approvalsUnderStoredSchemes(
+          new ProposalSignatures(
+            proposal.signatures,
+            this.signerCommitments,
+            `Invalid proposal signatures for ${proposalId}`,
+          ).entries(),
+        );
     return refusingExecutionWith(proposalId, this.relayThenRequestExecution(
       proposalId,
       normalizedProposalId,
       approvals,
       proposal,
     ));
+  }
+
+  /**
+   * Whether this client recorded the proposal's transaction as pending. Its approvals were relayed
+   * before the recording, and the account already reflects its changes, so a retry relays nothing.
+   */
+  private async holdsRecordedExecution(proposal: Proposal): Promise<boolean> {
+    return this.pendingExecutions.holdsVerified(proposal.id, proposal.metadata).catch(() => false);
   }
 
   private async relayThenRequestExecution(
@@ -4048,7 +4058,7 @@ export class Multisig {
       return txSummaryCommitment;
     }
 
-    if (await this.pendingExecutions.holdsVerified(proposal.id, proposal.metadata).catch(() => false)) {
+    if (await this.holdsRecordedExecution(proposal)) {
       return txSummaryCommitment;
     }
 

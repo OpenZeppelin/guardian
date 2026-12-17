@@ -439,21 +439,30 @@ impl MultisigClient {
     /// [`request_guardian_execution`](Self::request_guardian_execution), checked before any
     /// approval is relayed. Readiness counts the approvals the account can verify, as
     /// [`execute_imported_proposal`](Self::execute_imported_proposal) does: one per approver,
-    /// under the scheme the account stores for it.
+    /// under the scheme the account stores for it. A proposal whose transaction this client
+    /// recorded as pending had its approvals relayed before the recording, and the account already
+    /// reflects its changes, so a retry asks again without counting or relaying them.
     pub async fn request_imported_guardian_execution(
         &mut self,
         exported: &ExportedProposal,
     ) -> Result<ProposalExecution> {
-        let account = self.require_account()?;
-        let account_id = account.id();
+        let account_id = self.require_account()?.id();
         exported.validate(Some(account_id))?;
         let proposal = exported.to_proposal()?;
+        let proposal_id = proposal.id.clone();
+        if self
+            .holds_verified_execution(&proposal_id, &proposal.metadata.fingerprint())
+            .await
+        {
+            self.known_proposals.admit(account_id, &proposal_id)?;
+            return self.request_guardian_execution(&proposal_id).await;
+        }
+        let account = self.require_account()?;
         let approvals = super::offline::approvals_under_stored_schemes(
             &exported.signatures,
             &account.verifiable_cosigners(),
         );
         account.ensure_threshold_met(&proposal.transaction_type, approvals.len())?;
-        let proposal_id = proposal.id;
         self.known_proposals.admit(account_id, &proposal_id)?;
         self.relay_collected_approvals(&proposal_id, &exported.signatures)
             .await?;

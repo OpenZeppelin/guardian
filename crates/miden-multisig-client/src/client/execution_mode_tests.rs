@@ -862,6 +862,75 @@ async fn an_imported_proposal_relays_its_approvals_before_requesting_execution()
     );
 }
 
+/// An imported proposal whose transaction is recorded as pending had its approvals relayed
+/// before the recording, and the account already reflects its changes, so a retry asks again
+/// without counting the document's approvals against the account or relaying them.
+#[tokio::test]
+async fn an_imported_retry_of_a_recorded_proposal_relays_and_counts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let proposed = pinned_consume_proposal(dir.path()).await;
+    let proposal_id = proposed.summary.to_commitment().to_hex();
+    let accepted = guardian_client::ExecutionEnvelope {
+        account_id: proposed.account.id().to_string(),
+        proposal_id: proposal_id.clone(),
+        state: "pending".to_string(),
+        error: None,
+        delta_nonce: None,
+        newly_accepted: true,
+        proposal_exists: true,
+        ignored_signatures: 0,
+        updated_at: "2026-10-07T12:00:00Z".to_string(),
+    };
+    let (mut cosigner, _cosigner_dir, _store, handle) = cosigner_served_by(
+        &proposed,
+        &proposed.payload,
+        MockGuardianService::default()
+            .with_execution(Ok(accepted.clone()))
+            .with_execution(Ok(accepted)),
+    )
+    .await;
+    let listed = cosigner.list_proposals().await.unwrap();
+    let document = cosigner
+        .export_proposal_to_string(&listed[0].id)
+        .await
+        .unwrap();
+    cosigner.known_proposals = crate::local_execution::KnownProposals::default();
+    let mut exported = cosigner
+        .import_proposal_from_string(&document)
+        .await
+        .unwrap();
+    cosigner
+        .sign_imported_proposal(&mut exported)
+        .await
+        .unwrap();
+    cosigner
+        .request_imported_guardian_execution(&exported)
+        .await
+        .unwrap();
+    assert!(
+        cosigner
+            .pending_execution_transaction_id(&proposal_id)
+            .await
+            .unwrap()
+            .is_some(),
+        "the first request recorded the transaction"
+    );
+    exported.signatures.clear();
+    let before = handle.calls().len();
+
+    cosigner
+        .request_imported_guardian_execution(&exported)
+        .await
+        .expect("a retry of a recorded proposal is sent to GUARDIAN");
+
+    let calls = handle.calls()[before..].to_vec();
+    assert!(
+        calls.iter().any(|call| call == "execute_delta_proposal")
+            && !calls.iter().any(|call| call == "sign_delta_proposal"),
+        "the retry relays nothing and requests execution: {calls:?}"
+    );
+}
+
 /// A listed proposal whose metadata does not reproduce its signed summary is listed with the
 /// failure but not held, so a GUARDIAN execution request for it fails closed.
 #[tokio::test]
