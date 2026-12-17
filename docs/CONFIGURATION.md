@@ -53,7 +53,7 @@ the runtime env vars in this document.
 | `GUARDIAN_BLOCK_WATCH_BAN_COOLDOWN_SECONDS` | `600` | any | After the node closed the stream as too slow or had no subscription slot (`RESOURCE_EXHAUSTED`; the node then refuses the caller for 10 minutes), how long block watch polls before trying the stream again. Keep it at or above the node's ban. 1 to 86400. |
 | `GUARDIAN_BLOCK_WATCH_STREAM_RETRY_SECONDS` | `600` | any | How long block watch polls after the stream was unavailable (`UNIMPLEMENTED`, `PERMISSION_DENIED`, `UNAUTHENTICATED`, or five failures in a row) before trying it again. 1 to 86400. |
 | `GUARDIAN_BLOCK_WATCH_MAX_ATTEMPTS` | `20` | any | Visits of one observation that end without checking the account (a chain read failed or came from before the observed block, the stored state moved) before it is dropped with a warning (`block_watch_observation_dropped`), once one walk of the release sweep rotation is recorded to cover the account. A visit that waits, while this server's own candidate is in flight or a foreign guardian key it found awaits confirmation, spends no attempt and comes back after `GUARDIAN_RELEASE_SWEEP_RECHECK_SECONDS`. 1 to 1000. |
-| `GUARDIAN_SERVER_FEATURES` | _build-time_ | deploy script | Comma list (`postgres`, `evm`) the deploy script compiles in; it defaults to `postgres`. Guardian execution is not a feature: it is always built in, and off until `GUARDIAN_TX_PROVER_URL` is set. Not read at runtime — controls how the image is built. |
+| `GUARDIAN_SERVER_FEATURES` | _build-time_ | deploy script | Comma list of Cargo features (`postgres`) the deploy script compiles in; it defaults to `postgres`. Guardian execution is not a feature: it is always built in, and off until `GUARDIAN_TX_PROVER_URL` is set. Not read at runtime: it controls how the image is built. |
 
 Canonicalization settings apply as follows:
 
@@ -405,7 +405,7 @@ replicas:
   `GUARDIAN_MAX_REPLICAS`, which would make every replica throttle all traffic.
   Raise the global limit or lower `GUARDIAN_MAX_REPLICAS`. (Non-prod only warns.)
 
-On the Postgres backend, operator/EVM sessions, login challenges, and the
+On the Postgres backend, operator sessions, login challenges, and the
 canonicalization lease are shared across replicas (backend-derived — no tunable
 disables this). If the database is briefly unavailable, authentication **fails
 closed** (rejected, never bypassed) and recovers automatically. See the
@@ -432,18 +432,6 @@ modules guide](./guides/policy-modules/README.md).
 | `GUARDIAN_MODULE_PARAMS_MAX_BYTES` | `65536` (64 KiB) | Largest params value one write may store (global params, an account layer or an assignment entry), measured as compact JSON with sorted keys. A larger write is refused with `invalid_input` before the module is called, and a larger catalog seed refuses startup, so no params value can push every request for an account over `GUARDIAN_MODULE_REQUEST_MAX_BYTES`. |
 | `GUARDIAN_MODULE_SECRET_PROVIDER` | `aws` in the prod stage, `file` otherwise | Where the secrets a module catalog names (`auth.token_secret`, `tls.client_cert_secret`, `tls.client_key_secret`, `$secret` params) are read from, once at startup. `file`: one file per secret below `GUARDIAN_MODULE_SECRET_DIR`, readable by its owner only (`0600`). `aws`: AWS Secrets Manager secret ids, with `AWS_REGION` set. Not consulted when the catalog names no secret. |
 | `GUARDIAN_MODULE_SECRET_DIR` | the catalog's directory | Directory of the `file` secrets provider; a secret name is a relative path below it. |
-
-## Runtime — EVM (feature-gated)
-
-These take effect only when the server is built with `--features evm`.
-The server reads only the two variables in this table; the allowed chain
-set is **derived from the keys of `GUARDIAN_EVM_RPC_URLS`** rather than a
-separate variable.
-
-| Variable | Default | Notes |
-|---|---|---|
-| `GUARDIAN_EVM_RPC_URLS` | _unset_ (treated as an empty registry) | Comma list `chain_id=rpc_url`. E.g. `1=https://…,11155111=https://…`. Allowed chain IDs are the keys of this map. **Required for usable EVM chains** — when unset, the server starts but the EVM registry is empty and every chain ID will be rejected. |
-| `GUARDIAN_EVM_ENTRYPOINT_ADDRESS` | `0x433709009b8330fda32311df1c2afa402ed8d009` (EntryPoint v0.9) | Shared EntryPoint address used for finality checks across chains. |
 
 ## Logging
 
@@ -484,16 +472,11 @@ turns them into Terraform variables or build-time choices.
 | `GUARDIAN_ACK_ECDSA_SECRET_NAME` | _unset_ → `${STACK_NAME}/server/ack-ecdsa-secret-key` | Deploy-side override for the ECDSA ACK secret. Same flow as the Falcon entry above. |
 | `GUARDIAN_OPERATOR_PUBLIC_KEYS_JSON` | _unset_ | Inline JSON array of operator pubkeys; Terraform creates the secret from this. Mutually exclusive with `GUARDIAN_OPERATOR_PUBLIC_KEYS_SECRET_ARN`. |
 | `GUARDIAN_OPERATOR_PUBLIC_KEYS_SECRET_ARN` | _unset_ | ARN of an externally-managed operator pubkeys secret. When set, Terraform does not create one and the task reads from this ARN instead. |
-| `GUARDIAN_EVM_CHAIN_CONFIG_FILE` | _unset_ | Path to a JSON file the deploy script reads to derive `GUARDIAN_EVM_RPC_URLS` (and the bookkeeping `GUARDIAN_EVM_ALLOWED_CHAIN_IDS` Terraform variable). Not read by the server. |
-| `GUARDIAN_EVM_ALLOWED_CHAIN_IDS` | _unset_ | Comma list of chain IDs used **only by Terraform** for bookkeeping / secret naming. The server itself derives allowed chains from `GUARDIAN_EVM_RPC_URLS` keys. |
-| `GUARDIAN_EVM_RPC_URLS_SECRET_ARN` | _unset_ | ECS-injection only: when set, the ECS task reads `GUARDIAN_EVM_RPC_URLS` from this Secrets Manager ARN at task start (the server still sees a plain env var). |
-| `GUARDIAN_EVM_ALLOWED_CHAIN_IDS_SECRET_ARN` | _unset_ | Same, for the bookkeeping chain-ID list. |
 | `TF_VAR_*` | _unset_ | Any standard Terraform var override; the script passes through. |
 
 ## Secrets in env vars — scope of in-process protection
 
-Secret-bearing env vars (`DATABASE_URL`, `GUARDIAN_DASHBOARD_CURSOR_SECRET`,
-`GUARDIAN_EVM_RPC_URLS`) are wrapped at the point of read into
+Secret-bearing env vars (`DATABASE_URL`, `GUARDIAN_DASHBOARD_CURSOR_SECRET`) are wrapped at the point of read into
 zero-on-drop, no-`Display`/no-`Serialize` types inside the server
 process, so they cannot accidentally appear in logs, panic messages, or
 serialized responses. **This does not protect the OS process
@@ -516,8 +499,6 @@ this saves you from grepping:
 - **Storage backend choice.** Cargo feature `postgres` (or its absence),
   not an env var. See
   [Storage modes](./architecture/services.md#storage-modes).
-- **EVM support.** Cargo feature `evm`. If the binary wasn't built with
-  it, no env var will turn it on.
 - **Canonicalization knobs** (`check_interval_seconds`,
   `fast_promotion_interval_seconds`, `fast_promotion_window_seconds`,
   `max_retries`, `submission_grace_period_seconds`,
@@ -541,7 +522,6 @@ this saves you from grepping:
 |---|---|
 | Minimum local dev | _nothing_ — `docker compose up` works |
 | Postgres backend locally | `DATABASE_URL=…` + build with `--features postgres` |
-| EVM support locally | `GUARDIAN_EVM_RPC_URLS` (allowed chain set derives from its keys) + build with `--features evm` |
 | Use Secrets Manager for ACK keys | `GUARDIAN_ENV=prod` + `AWS_REGION=<region>` + secrets pre-created |
 | Run the dashboard locally | `GUARDIAN_OPERATOR_PUBLIC_KEYS_FILE=/path/to/allowlist.json` |
 | Multi-replica (HA) | Postgres backend + `GUARDIAN_DASHBOARD_CURSOR_SECRET=<64 hex>` pinned across tasks + `GUARDIAN_MAX_REPLICAS=<steady-state max capacity>`. The prod Terraform profile sets these after `bootstrap-dashboard-cursor-secret` creates the required Secrets Manager entry. |

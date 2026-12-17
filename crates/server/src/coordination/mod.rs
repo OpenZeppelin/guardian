@@ -87,10 +87,6 @@ pub struct CoordinationHandles {
     pub module_store: Option<Arc<dyn crate::modules::store::ModuleStore>>,
     /// Record of accepted session reads (`unique` read replay policy).
     pub read_records: Arc<dyn ReadRecordStore>,
-    #[cfg(feature = "evm")]
-    pub evm_sessions: Arc<dyn SessionStore>,
-    #[cfg(feature = "evm")]
-    pub evm_challenges: Arc<dyn ChallengeStore>,
 }
 
 impl CoordinationHandles {
@@ -124,10 +120,6 @@ impl CoordinationHandles {
             miden_sessions: Arc::new(InMemorySessionStore::new()),
             module_store: None,
             read_records: Arc::new(InMemoryReadRecords::new()),
-            #[cfg(feature = "evm")]
-            evm_sessions: Arc::new(InMemorySessionStore::new()),
-            #[cfg(feature = "evm")]
-            evm_challenges: Arc::new(InMemoryChallengeStore::new()),
         }
     }
 
@@ -179,10 +171,6 @@ impl CoordinationHandles {
             module_store: Some(Arc::new(
                 crate::modules::postgres_store::PgModuleStore::new(pool.clone()),
             )),
-            #[cfg(feature = "evm")]
-            evm_sessions: Arc::new(PgSessionStore::new(pool.clone(), Realm::Evm)),
-            #[cfg(feature = "evm")]
-            evm_challenges: Arc::new(PgChallengeStore::new(pool, Realm::Evm)),
         }
     }
 }
@@ -190,7 +178,6 @@ impl CoordinationHandles {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Realm {
     Operator,
-    Evm,
     Miden,
 }
 
@@ -198,7 +185,6 @@ impl Realm {
     pub fn as_str(self) -> &'static str {
         match self {
             Realm::Operator => "operator",
-            Realm::Evm => "evm",
             Realm::Miden => "miden",
         }
     }

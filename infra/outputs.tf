@@ -89,30 +89,6 @@ output "operator_public_keys_secret_name" {
   value       = local.managed_operator_public_keys_secret_enabled ? local.operator_public_keys_secret_name : ""
 }
 
-output "guardian_evm_allowed_chain_ids_secret_arn" {
-  description = "Secrets Manager ARN used by the server for EVM allowed chain IDs"
-  value       = local.evm_allowed_chain_ids_secret_arn
-  sensitive   = true
-}
-
-output "guardian_evm_allowed_chain_ids_secret_name" {
-  description = "Managed Secrets Manager name for EVM allowed chain IDs when Terraform creates it"
-  value       = local.managed_evm_allowed_chain_ids_secret_enabled ? local.evm_allowed_chain_ids_secret_name : ""
-  sensitive   = true
-}
-
-output "guardian_evm_rpc_urls_secret_arn" {
-  description = "Secrets Manager ARN used by the server for EVM RPC URLs"
-  value       = local.evm_rpc_urls_secret_arn
-  sensitive   = true
-}
-
-output "guardian_evm_rpc_urls_secret_name" {
-  description = "Managed Secrets Manager name for EVM RPC URLs when Terraform creates it"
-  value       = local.managed_evm_rpc_urls_secret_enabled ? local.evm_rpc_urls_secret_name : ""
-  sensitive   = true
-}
-
 output "guardian_tx_prover_url_secret_arn" {
   description = "Secrets Manager ARN the server reads its remote prover URL from; empty when Guardian execution is not configured"
   value       = local.tx_prover_url_secret_arn
@@ -123,11 +99,6 @@ output "guardian_tx_prover_url_secret_name" {
   description = "Managed Secrets Manager name for the remote prover URL when Terraform creates it"
   value       = local.managed_tx_prover_url_secret_enabled ? local.tx_prover_url_secret_name : ""
   sensitive   = true
-}
-
-output "guardian_evm_entrypoint_address" {
-  description = "Shared EVM EntryPoint address configured for the server"
-  value       = var.guardian_evm_entrypoint_address
 }
 
 output "guardian_cors_allowed_origins" {

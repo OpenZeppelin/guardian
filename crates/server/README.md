@@ -62,10 +62,8 @@ and the [custom modules guide](../../docs/guides/policy-modules/custom.md).
 
 Requests exceeding this limit receive a 413 Payload Too Large response.
 
-#### Feature-Gated EVM Support
+#### CORS
 
-- `GUARDIAN_EVM_RPC_URLS` - Optional comma-separated EVM RPC map, formatted as `chain_id=url` entries, used when the server is built with `--features evm`
-- `GUARDIAN_EVM_ENTRYPOINT_ADDRESS` - Optional shared EVM EntryPoint address used for every configured EVM chain; defaults to the EntryPoint v0.9 address `0x433709009b8330fda32311df1c2afa402ed8d009`
 - `GUARDIAN_CORS_ALLOWED_ORIGINS` - Optional comma-separated explicit CORS origin allowlist; when set, CORS allows credentials for those origins
 
 #### Operator Dashboard
@@ -130,19 +128,7 @@ file path or secret ID stays the same.
 Each account has:
 - `account_id` - Network-specific identifier
 - `auth` - Auth type with authorization data (e.g., cosigner public keys)
-- `network_config` - Network-specific runtime configuration. Miden is the default when omitted. EVM accounts use `evm:<chain_id>:<account_address>` account IDs and split identity `account_address` from `multisig_validator_address`.
-
-EVM support is feature-gated. Default builds do not register EVM routes or
-initialize EVM state, sessions, contract readers, or proposal handlers. Run
-with the `evm` feature for local EVM proposal coordination through
-`/evm/auth/*`, `/evm/accounts`, and `/evm/proposals*`:
-
-```bash
-GUARDIAN_NETWORK_TYPE=MidenTestnet \
-GUARDIAN_EVM_RPC_URLS=31337=http://127.0.0.1:8545 \
-GUARDIAN_EVM_ENTRYPOINT_ADDRESS=0x433709009b8330fda32311df1c2afa402ed8d009 \
-cargo run -p guardian-server --features evm --bin server
-```
+- `network_config` - Network-specific runtime configuration. Miden is the default when omitted and is currently the only supported network kind; the field is a tagged enum so other networks can be added later.
 
 ### Storage Backends
 

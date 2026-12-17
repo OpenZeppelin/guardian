@@ -16,8 +16,8 @@ Three decisions when running Guardian locally:
    [Storage modes](./architecture/services.md#storage-modes). Filesystem is
    fine for most local work; pick Postgres only if you are testing
    migrations, audit persistence, or multi-replica behavior.
-2. **Cargo features** — `postgres` and/or `evm`. Default builds do
-   **not** include EVM routes and do **not** include the Postgres backend.
+2. **Cargo features**: `postgres`. Default builds do **not** include the
+   Postgres backend.
 3. **How to launch** — `cargo run` (fastest iteration) or
    `docker compose` (closer to the deployed shape).
 
@@ -66,7 +66,7 @@ mkdir -p .guardian/storage .guardian/metadata .guardian/keystore
 ```
 
 Use `.env.example` as a broader template when you need deploy variables,
-Postgres, dashboard operators, or EVM settings. Docker Compose does not inject
+Postgres, or dashboard operators. Docker Compose does not inject
 the root `.env` into the server container by default; the checked-in compose
 file already sets the container filesystem paths.
 
@@ -169,20 +169,7 @@ with a certificate error; under `verify-full` a SAN ≠ `localhost` is refused
 while the same cert is accepted under `verify-ca`. See the full matrix in
 [CONFIGURATION.md → Database TLS](./CONFIGURATION.md#database-tls).
 
-## Path C — `cargo run` with EVM support
-
-```bash
-GUARDIAN_EVM_RPC_URLS=31337=http://127.0.0.1:8545 \
-GUARDIAN_EVM_ENTRYPOINT_ADDRESS=0x... \
-  cargo run -p guardian-server --features evm --bin server
-```
-
-EVM routes (`/evm/auth/*`, `/evm/accounts`, `/evm/proposals*`) only register
-when the `evm` feature is on. Combine with `postgres` for prod-like local
-setups: `--features postgres,evm`. Pair with an Anvil node — the
-`smoke-test-evm-proposal-support` skill walks through the full flow.
-
-## Path D — Docker Compose
+## Path C: Docker Compose
 
 ```bash
 docker compose up --build -d
@@ -200,12 +187,11 @@ root `.env` required. For a Postgres-backed compose stack use
 |---|---|---|
 | Hack on a service handler quickly | _none_ | filesystem |
 | Touch migrations, audit, or multi-replica behavior | `postgres` | Postgres |
-| Exercise the EVM proposal flow | `evm` | filesystem |
-| Reproduce a prod issue locally | `postgres,evm` | Postgres |
+| Reproduce a prod issue locally | `postgres` | Postgres |
 | Run the operator dashboard | _any_ | either (Postgres for durable history) |
 
-The deploy script builds with `postgres,evm` when the EVM stack is requested
-— see [`SERVER_AWS_DEPLOY.md`](./SERVER_AWS_DEPLOY.md#quick-start).
+The deploy script builds with `postgres` by default, see
+[`SERVER_AWS_DEPLOY.md`](./SERVER_AWS_DEPLOY.md#quick-start).
 
 ## Verifying the server is up
 
@@ -230,13 +216,11 @@ target group's health check
 | [`examples/rust`](../examples/rust/README.md) | Low-level Rust binaries for both local-node and mockchain flows. | Rust client |
 | [`examples/smoke-web`](../examples/smoke-web/README.md) | Browser harness for multisig + wallet integrations. | TS multisig client |
 | [`examples/operator-smoke-web`](../examples/operator-smoke-web/README.md) | Local Falcon operator login + dashboard account APIs. | `@openzeppelin/guardian-operator-client` |
-| [`examples/evm-smoke-web`](../examples/evm-smoke-web/README.md) | EVM proposal lifecycle against Anvil + an EVM-enabled server. | `@openzeppelin/guardian-evm-client` |
 | [`examples/web`](../examples/web/README.md) | Reference web integration. | TS multisig client |
 
 Follow each example's README to drive it manually. Agents in this repo
 have matching skills (`smoke-test-rust-multisig-sdk`,
-`smoke-test-ts-multisig-sdk`, `smoke-test-operator-dashboard`,
-`smoke-test-evm-proposal-support`) that automate the same flows.
+`smoke-test-ts-multisig-sdk`, `smoke-test-operator-dashboard`) that automate the same flows.
 
 ## Running tests
 

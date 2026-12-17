@@ -51,7 +51,7 @@ flowchart LR
   end
 
   subgraph AWSServices["AWS managed services"]
-    SM["Secrets Manager<br/>DATABASE_URL · ack keys ·<br/>operator pubkeys · EVM config"]
+    SM["Secrets Manager<br/>DATABASE_URL · ack keys ·<br/>operator pubkeys · prover URL"]
     CW["CloudWatch Logs"]
     ECR["ECR<br/>guardian-server image"]
     IAM["IAM<br/>task / execution / proxy roles"]
@@ -141,13 +141,12 @@ Mapping AWS resources to the Terraform files that own them:
 | RDS Proxy target / pool config | [`rds.tf:108`](../../infra/rds.tf#L108), [`rds.tf:120`](../../infra/rds.tf#L120) | 80% max connections, 50% max idle. |
 | Operator public keys secret | [`operator_secrets.tf`](../../infra/operator_secrets.tf) | Optional dashboard operator Falcon pubkey list. |
 | ACK Falcon/ECDSA secrets (existing) | [`data.tf`](../../infra/data.tf) | Looked up via `data` in `prod`; created out-of-band by `aws-deploy.sh bootstrap-ack-keys`. |
-| EVM allowed chains + RPC URLs secrets | [`data.tf`](../../infra/data.tf) | Optional; populated by deploy script from `config/evm/chains.json`. |
 | Remote prover URL secret | [`operator_secrets.tf`](../../infra/operator_secrets.tf) | Optional; Terraform-managed from `guardian_tx_prover_url` (7-day recovery window, and a plan that would delete it without `guardian_execution_enabled = false` fails) or an existing ARN. Enables Guardian execution. The URL carries no credentials: the server refuses userinfo, a query or a fragment. |
 | ALB SG | [`security_groups.tf:2`](../../infra/security_groups.tf#L2) | Ingress `80/443` from `alb_ingress_cidrs`. |
 | Server SG | [`security_groups.tf:35`](../../infra/security_groups.tf#L35) | Ingress `3000`/`50051` only from ALB SG; egress all. |
 | RDS Proxy SG | [`security_groups.tf:67`](../../infra/security_groups.tf#L67) | Prod-only; ingress `5432` from server SG. |
 | Postgres SG | [`security_groups.tf:92`](../../infra/security_groups.tf#L92) | Ingress `5432` from server SG, plus RDS Proxy SG in prod. |
-| ECS task execution role | [`iam.tf:2`](../../infra/iam.tf#L2) | Pulls images, reads DB / EVM / prover URL secrets at task start. |
+| ECS task execution role | [`iam.tf:2`](../../infra/iam.tf#L2) | Pulls images, reads DB / prover URL secrets at task start. |
 | ECS task runtime role | [`iam.tf:53`](../../infra/iam.tf#L53) | App-level `GetSecretValue` for ACK + operator secrets; SSM channels for ECS Exec. |
 | ACK secrets policy | [`iam.tf:70`](../../infra/iam.tf#L70) | Gated on `local.is_prod` — dev never reads ACK secrets. |
 | Operator pubkeys policy | [`iam.tf:93`](../../infra/iam.tf#L93) | Created if user supplies an existing ARN or a managed list. |
@@ -215,11 +214,7 @@ Six categories of secret participate in a deploy:
    existing ARN; either way exposed as
    `GUARDIAN_OPERATOR_PUBLIC_KEYS_SECRET_ID` to the task
    ([`ecs.tf:100`](../../infra/ecs.tf#L100)).
-5. **EVM allowed chains + RPC URLs** — Secrets Manager entries optionally
-   populated from `config/evm/chains.json`, exposed to the task as
-   `GUARDIAN_EVM_ALLOWED_CHAIN_IDS` and `GUARDIAN_EVM_RPC_URLS`
-   ([`ecs.tf:125`](../../infra/ecs.tf#L125)).
-6. **Remote prover URL** (optional) - the prover Guardian execution sends
+5. **Remote prover URL** (optional) - the prover Guardian execution sends
    proofs to. Terraform-managed from `guardian_tx_prover_url` (7-day recovery
    window; the plan refuses to delete it unless `guardian_execution_enabled =
    false`) or an existing ARN; exposed to the task as `GUARDIAN_TX_PROVER_URL`
@@ -230,7 +225,7 @@ Six categories of secret participate in a deploy:
 
 The IAM split is deliberate:
 - The **execution role** only reads secrets the AWS-ECS agent needs *before*
-  the container starts (DB URL, EVM secrets and the prover URL surfaced as env).
+  the container starts (DB URL and the prover URL surfaced as env).
 - The **task role** owns secret reads the *application* performs at runtime
   (ACK keys, operator pubkeys) and SSM channels for ECS Exec.
 

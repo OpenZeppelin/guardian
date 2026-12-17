@@ -2171,7 +2171,7 @@
     {
       "type": "timeseries",
       "title": "Account creation rate by kind",
-      "description": "miden / evm \u2014 counter complement of the guardian_accounts gauge",
+      "description": "Accounts created per network kind (miden today), counter complement of the guardian_accounts gauge",
       "datasource": {
         "type": "prometheus",
         "uid": "guardian-prometheus"

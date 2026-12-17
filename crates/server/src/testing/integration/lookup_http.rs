@@ -11,8 +11,8 @@
 use crate::api::http::LookupResponse;
 use crate::testing::helpers::{TestEcdsaSigner, TestSigner, create_router, create_test_app_state};
 use crate::testing::integration::lookup_helpers::{
-    ecdsa_account, evm_account, falcon_account, fresh_account_id_hex, now_ms, seed,
-    seed_unfinished, sign_lookup, sign_lookup_ecdsa, sign_lookup_eip712,
+    ecdsa_account, falcon_account, fresh_account_id_hex, now_ms, seed, seed_unfinished,
+    sign_lookup, sign_lookup_ecdsa, sign_lookup_eip712,
 };
 
 use axum::{
@@ -282,45 +282,6 @@ async fn lookup_excludes_an_account_whose_first_configuration_did_not_finish() {
         "only the configured account: {body}"
     );
     assert_eq!(parsed.accounts[0].account_id, configured);
-}
-
-#[tokio::test]
-async fn lookup_excludes_evm_accounts() {
-    // EVM rows store `signers`, not `cosigner_commitments`, and must never
-    // appear in a Miden-key lookup regardless of the queried commitment value.
-    let state = create_test_app_state().await;
-    let signer = TestSigner::new();
-
-    // Seed an EVM account whose signers list happens to contain the signer's
-    // commitment hex (worst case: byte-identical value).
-    seed(
-        &state,
-        evm_account(
-            &fresh_account_id_hex(4),
-            vec![signer.commitment_hex.clone()],
-        ),
-    )
-    .await;
-    // Seed no Miden account — only the EVM row exists.
-    let app = create_router(state);
-
-    let timestamp = now_ms();
-    let signature = sign_lookup(&signer, &signer.commitment_hex, timestamp);
-    let request = build_lookup_request(
-        &signer.commitment_hex,
-        &signer.pubkey_hex,
-        &signature,
-        timestamp,
-    );
-
-    let (status, body) = send(&app, request).await;
-    assert_eq!(status, StatusCode::OK, "body: {body}");
-
-    let parsed = parse_lookup_response(&body);
-    assert!(
-        parsed.accounts.is_empty(),
-        "EVM accounts must not match Miden-key lookups: {body}"
-    );
 }
 
 // --- Negative paths ------------------------------------------------------

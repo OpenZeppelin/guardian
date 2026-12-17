@@ -382,7 +382,7 @@ mod tests {
     use crate::ack::AckRegistry;
     use crate::builder::clock::test::MockClock;
     use crate::dashboard::stats::{
-        AccountLifecycle, AccountStatsRecord, InventoryAggregates, SnapshotDeltaCounts,
+        AccountLifecycle, AccountStatsRecord, InventoryAggregates, SkipReason, SnapshotDeltaCounts,
         StatsSnapshot, VaultOutcome,
     };
     use crate::testing::mocks::{MockMetadataStore, MockNetworkClient, MockStorageBackend};
@@ -424,8 +424,6 @@ mod tests {
             clock: Arc::new(MockClock::fixed("2026-09-15T12:00:00Z")),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 
@@ -443,7 +441,9 @@ mod tests {
                     authorized_signer_count: 1,
                     lifecycle: AccountLifecycle::Active,
                     state_commitment: None,
-                    vault: VaultOutcome::NotApplicable,
+                    vault: VaultOutcome::Skipped {
+                        reason: SkipReason::StateUnavailable,
+                    },
                 });
             }
         }
@@ -499,8 +499,6 @@ mod tests {
             clock: Arc::new(MockClock::fixed("2026-09-15T12:00:00Z")),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         };
         let latest = state.clock.now() - chrono::Duration::minutes(3);
         publish_stats_snapshot(

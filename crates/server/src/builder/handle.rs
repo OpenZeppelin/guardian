@@ -15,12 +15,6 @@ use crate::api::dashboard_feeds::{
     list_account_delta_detail_handler, list_account_deltas_handler, list_account_proposals_handler,
     list_global_deltas_handler, list_global_proposals_handler,
 };
-#[cfg(feature = "evm")]
-use crate::api::evm::{
-    approve_evm_proposal, cancel_evm_proposal, challenge_evm_session, create_evm_proposal,
-    get_evm_proposal, get_executable_evm_proposal, list_evm_proposals, logout_evm_session,
-    register_evm_account, verify_evm_session,
-};
 use crate::api::grpc::GuardianService;
 use crate::api::grpc::guardian::FILE_DESCRIPTOR_SET;
 use crate::api::grpc::guardian::guardian_server::GuardianServer;
@@ -746,30 +740,6 @@ pub(crate) fn build_http_router(state: AppState, config: HttpRouterConfig) -> Ro
         .route("/auth/verify", post(verify_operator_login))
         .route("/auth/logout", post(logout_operator));
 
-    #[cfg(feature = "evm")]
-    let app = app
-        .route("/evm/auth/challenge", get(challenge_evm_session))
-        .route("/evm/auth/verify", post(verify_evm_session))
-        .route("/evm/auth/logout", post(logout_evm_session))
-        .route("/evm/accounts", post(register_evm_account))
-        .route(
-            "/evm/proposals",
-            post(create_evm_proposal).get(list_evm_proposals),
-        )
-        .route("/evm/proposals/{proposal_id}", get(get_evm_proposal))
-        .route(
-            "/evm/proposals/{proposal_id}/approve",
-            post(approve_evm_proposal),
-        )
-        .route(
-            "/evm/proposals/{proposal_id}/executable",
-            get(get_executable_evm_proposal),
-        )
-        .route(
-            "/evm/proposals/{proposal_id}/cancel",
-            post(cancel_evm_proposal),
-        );
-
     let mut app = app.nest("/dashboard", dashboard_routes).with_state(state);
 
     // Apply body size limit
@@ -925,55 +895,11 @@ mod tests {
             );
         }
     }
-
-    #[cfg(feature = "evm")]
-    #[tokio::test]
-    async fn every_evm_route_is_mounted() {
-        let routes = [
-            ("GET", "/evm/auth/challenge"),
-            ("POST", "/evm/auth/verify"),
-            ("POST", "/evm/auth/logout"),
-            ("POST", "/evm/accounts"),
-            ("POST", "/evm/proposals"),
-            ("GET", "/evm/proposals"),
-            ("GET", "/evm/proposals/1"),
-            ("POST", "/evm/proposals/1/approve"),
-            ("GET", "/evm/proposals/1/executable"),
-            ("POST", "/evm/proposals/1/cancel"),
-        ];
-
-        let router = production_router().await;
-
-        for (method, path) in routes {
-            let res = router
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .method(method)
-                        .uri(path)
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .expect("request should succeed");
-
-            assert_ne!(
-                res.status(),
-                StatusCode::NOT_FOUND,
-                "{method} {path} is not mounted"
-            );
-            assert_ne!(
-                res.status(),
-                StatusCode::METHOD_NOT_ALLOWED,
-                "{method} {path} is mounted under a different method"
-            );
-        }
-    }
 }
 
 const SESSION_SWEEP_INTERVAL_SECS: u64 = 60;
 
-/// Periodically reclaim expired operator, Miden and EVM sessions from the
+/// Periodically reclaim expired operator and Miden sessions from the
 /// coordination store. Expiry is enforced on read regardless; this only frees
 /// rows (Postgres) or memory (in-memory).
 fn start_session_sweep_worker(state: AppState) {
@@ -1029,14 +955,6 @@ fn start_session_sweep_worker(state: AppState) {
                     %error,
                     "Session read record maintenance failed",
                 ),
-            }
-            #[cfg(feature = "evm")]
-            if let Err(error) = state.evm.sessions.sweep_expired(state.clock.now()).await {
-                tracing::warn!(
-                    target: "evm.session_sweep",
-                    %error,
-                    "EVM session/challenge sweep failed",
-                );
             }
         }
     });

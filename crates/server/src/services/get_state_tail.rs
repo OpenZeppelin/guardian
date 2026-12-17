@@ -85,13 +85,6 @@ pub async fn get_state_tail(state: &AppState, params: GetStateTailParams) -> Res
         SessionOperation::GetStateTail,
     )
     .await?;
-    if resolved.metadata.network_config.is_evm() {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "get_state_tail".to_string(),
-        });
-    }
-
     let mut current_state = resolved
         .storage
         .pull_state(&params.account_id)

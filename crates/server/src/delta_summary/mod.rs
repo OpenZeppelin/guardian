@@ -32,8 +32,8 @@ pub use projection::{
 };
 
 /// Persisted activity metadata for a canonical delta. Stored as JSONB
-/// in the `deltas.metadata` column. `None` for EVM deltas and any
-/// historical row never reprocessed by [`build_metadata`].
+/// in the `deltas.metadata` column. `None` for an undecodable payload
+/// and any historical row never reprocessed by [`build_metadata`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DeltaMetadata {
     pub category: DashboardDeltaCategory,
@@ -55,7 +55,7 @@ pub struct DeltaMetadata {
 
     /// Multisig proposal intent lifted from the matching
     /// `delta_proposals` row at push time. Absent for single-key
-    /// `push_delta`, EVM deltas, and pushes where no proposal matched.
+    /// `push_delta` and pushes where no proposal matched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposal: Option<ProposalMetadata>,
 

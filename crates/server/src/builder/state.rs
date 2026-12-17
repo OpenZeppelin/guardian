@@ -3,8 +3,6 @@ use crate::audit::SharedAuditor;
 use crate::builder::clock::Clock;
 use crate::canonicalization::CanonicalizationConfig;
 use crate::dashboard::DashboardState;
-#[cfg(feature = "evm")]
-use crate::evm::EvmAppState;
 use crate::metadata::MetadataStore;
 use crate::network::NetworkClient;
 use crate::release_sweep::ReleaseSweepConfig;
@@ -41,6 +39,4 @@ pub struct AppState {
     pub miden_sessions: Arc<MidenSessions>,
     /// Policy modules consulted before approval; `None` when no catalog is configured.
     pub modules: Option<Arc<crate::modules::ModulePipeline>>,
-    #[cfg(feature = "evm")]
-    pub evm: Arc<EvmAppState>,
 }

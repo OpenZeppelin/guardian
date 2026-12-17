@@ -206,7 +206,7 @@ fn is_release_sweepable(metadata: &AccountMetadata) -> bool {
 /// Unreleased Miden accounts, with or without a candidate in flight: the
 /// accounts block watch (issue #585) sorts a block's updates into.
 fn is_guarded_miden(metadata: &AccountMetadata) -> bool {
-    metadata.released_at.is_none() && metadata.network_config.is_miden()
+    metadata.released_at.is_none()
 }
 
 fn auth_state_key(account_id: &str, signer_commitment: &str) -> String {
@@ -387,7 +387,7 @@ impl MetadataStore for FilesystemMetadataStore {
         // are owned by `set_pause` / `clear_pause` and
         // `set_released_if_state` / `clear_released_if_state` and must not
         // be changed by a generic metadata
-        // write (e.g. reconfigure, EVM re-register).
+        // write (e.g. reconfigure).
         let mut metadata = metadata;
         {
             let mut cache = self.cache.write().await;
@@ -766,9 +766,6 @@ impl MetadataStore for FilesystemMetadataStore {
         let cache = self.cache.read().await;
         let mut matches = Vec::new();
         for (account_id, metadata) in cache.iter() {
-            // EVM accounts use a different authorization model and must
-            // never appear in lookup results: they have no Miden cosigners,
-            // so `signer_scheme` is `None` for them.
             if metadata.auth.signer_scheme(commitment).is_some() {
                 matches.push(account_id.clone());
             }
@@ -1019,20 +1016,11 @@ mod pause_tests {
             .await
             .unwrap();
         // Rows the sweep cannot act on never take a page slot: a
-        // candidate in flight (the push path owns it) and EVM accounts
-        // (no on-chain guardian binding).
+        // candidate in flight (the push path owns it).
         let mut busy = store.get("acct").await.unwrap().unwrap();
         busy.account_id = "acct-ab-busy".into();
         busy.has_pending_candidate = true;
         store.set(busy).await.unwrap();
-        let mut evm = store.get("acct").await.unwrap().unwrap();
-        evm.account_id = "acct-ac-evm".into();
-        evm.network_config = NetworkConfig::Evm {
-            chain_id: 1,
-            account_address: "0xabc".into(),
-            multisig_validator_address: "0xdef".into(),
-        };
-        store.set(evm).await.unwrap();
 
         let first = store.list_release_sweep_ids(None, 2).await.unwrap();
         assert_eq!(first, vec!["acct", "acct-a"]);
@@ -1044,7 +1032,7 @@ mod pause_tests {
         assert_eq!(
             second,
             vec!["acct-c", "acct-d"],
-            "released, busy and EVM rows are skipped and the cursor is exclusive"
+            "released and busy rows are skipped and the cursor is exclusive"
         );
 
         let tail = store
@@ -1065,8 +1053,8 @@ mod pause_tests {
     #[tokio::test]
     async fn filter_release_sweep_ids_sorts_a_blocks_accounts_like_the_rotation() {
         // Block watch (issue #585): the ids a block updated, sorted into
-        // what the sweep can act on and what the push path owns; released,
-        // EVM and unknown accounts are in neither list.
+        // what the sweep can act on and what the push path owns; released
+        // and unknown accounts are in neither list.
         let (store, _dir) = fresh_store().await;
         let ts = Utc.with_ymd_and_hms(2026, 11, 2, 10, 0, 0).unwrap();
         for id in ["acct-a", "acct-released"] {
@@ -1083,21 +1071,12 @@ mod pause_tests {
         busy.account_id = "acct-busy".into();
         busy.has_pending_candidate = true;
         store.set(busy).await.unwrap();
-        let mut evm = store.get("acct").await.unwrap().unwrap();
-        evm.account_id = "acct-evm".into();
-        evm.network_config = NetworkConfig::Evm {
-            chain_id: 1,
-            account_address: "0xabc".into(),
-            multisig_validator_address: "0xdef".into(),
-        };
-        store.set(evm).await.unwrap();
 
         let ids: Vec<String> = [
             "acct-unknown",
             "acct-a",
             "acct-busy",
             "acct-released",
-            "acct-evm",
             "acct",
         ]
         .map(String::from)
@@ -1219,7 +1198,6 @@ mod auth_state_tests {
 
     const SIGNER_A: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const SIGNER_B: &str = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    const EVM_SIGNER: &str = "0xcccccccccccccccccccccccccccccccccccccccc";
 
     fn sample_metadata(account_id: &str) -> AccountMetadata {
         AccountMetadata {
@@ -1641,58 +1619,6 @@ mod auth_state_tests {
         let persisted = persisted_auth_state(&dir);
         assert!(!persisted.contains_key(&auth_state_key("acct", &session_floor())));
         assert_eq!(persisted.get(&auth_state_key("acct", SIGNER_A)), Some(&100));
-    }
-
-    #[tokio::test]
-    async fn evm_account_scoped_auth_state_with_colons_expands_on_startup() {
-        let dir = tempfile::tempdir().unwrap();
-        let account_address = "0x1111111111111111111111111111111111111111";
-        let account_id = crate::metadata::network::evm_account_id(1, account_address);
-        {
-            let store = FilesystemMetadataStore::new(dir.path().to_path_buf())
-                .await
-                .unwrap();
-            store
-                .set(AccountMetadata {
-                    account_id: account_id.clone(),
-                    auth: Auth::EvmEcdsa {
-                        signers: vec![EVM_SIGNER.into()],
-                    },
-                    network_config: NetworkConfig::Evm {
-                        chain_id: 1,
-                        account_address: account_address.into(),
-                        multisig_validator_address: "0x2222222222222222222222222222222222222222"
-                            .into(),
-                    },
-                    created_at: "2026-05-19T10:00:00Z".into(),
-                    updated_at: "2026-05-19T10:00:00Z".into(),
-                    has_pending_candidate: false,
-                    paused_at: None,
-                    paused_reason: None,
-                    released_at: None,
-                })
-                .await
-                .unwrap();
-        }
-        std::fs::write(
-            auth_state_path(&dir),
-            serde_json::to_string(&HashMap::from([(account_id.clone(), 4242_i64)])).unwrap(),
-        )
-        .unwrap();
-
-        let store = FilesystemMetadataStore::new(dir.path().to_path_buf())
-            .await
-            .unwrap();
-
-        let signer_key = auth_state_key(&account_id, EVM_SIGNER);
-        assert_eq!(persisted_auth_state(&dir).get(&signer_key), Some(&4242));
-        assert!(
-            !store
-                .update_last_auth_timestamp_cas(&account_id, EVM_SIGNER, 4242)
-                .await
-                .unwrap(),
-            "the legacy EVM replay floor must remain enforced"
-        );
     }
 
     #[tokio::test]

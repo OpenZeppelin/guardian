@@ -21,9 +21,8 @@ pub struct DashboardAccountSummary {
     pub account_id: String,
     /// Bech32m encoding of the Miden `AccountId` using the HRP of the
     /// network this server is configured against (e.g. `mtst...`,
-    /// `mdev...`, `mm...`). `None` for EVM accounts (no bech32 in that
-    /// addressing scheme) and for any Miden `account_id` that fails to
-    /// parse as a 15-byte id.
+    /// `mdev...`, `mm...`). `None` for any Miden `account_id` that fails
+    /// to parse as a 15-byte id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id_bech32: Option<String>,
     /// `falcon` or `ecdsa` when the account's cosigners and GUARDIAN share
@@ -306,21 +305,17 @@ impl DashboardAccountDetail {
 
 /// Encode a Miden account_id (hex) as bech32m using the HRP of the
 /// network this server runs against (`GUARDIAN_NETWORK_TYPE`). The
-/// per-account `NetworkConfig` is only consulted to skip EVM accounts;
-/// its Miden `network_type` is untrusted here because clients omit it
-/// at registration and the server used to stamp a hardcoded `local`
-/// default, mislabeling accounts on testnet/devnet servers. Returns
-/// `None` for EVM accounts and for any hex that fails to parse as a
-/// Miden `AccountId` (data drift). The HRP set is fixed by the Miden
+/// per-account Miden `network_type` is untrusted here because clients
+/// omit it at registration and the server used to stamp a hardcoded
+/// `local` default, mislabeling accounts on testnet/devnet servers.
+/// Returns `None` for any hex that fails to parse as a Miden
+/// `AccountId` (data drift). The HRP set is fixed by the Miden
 /// protocol: `mdev` for devnet, `mtst` for testnet, `mm` for mainnet
 /// (Local is folded into Devnet — Miden has no separate Local HRP).
 /// Cedar uses `mm`, today the same string as mainnet's.
 fn bech32_for_account(metadata: &AccountMetadata, network_type: NetworkType) -> Option<String> {
     use crate::metadata::MidenNetworkType;
     use miden_protocol::account::AccountId;
-    if metadata.network_config.is_evm() {
-        return None;
-    }
     let account_id = AccountId::from_hex(&metadata.account_id).ok()?;
     Some(account_id.to_bech32(MidenNetworkType::from(network_type).to_miden_network_id()))
 }
@@ -423,28 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn bech32_for_evm_account_returns_none() {
-        let meta = AccountMetadata {
-            account_id: "evm:1:0xabc".to_string(),
-            auth: Auth::EvmEcdsa {
-                signers: vec!["0xs1".into()],
-            },
-            network_config: NetworkConfig::Evm {
-                chain_id: 1,
-                account_address: "0xabc".to_string(),
-                multisig_validator_address: "0xdef".to_string(),
-            },
-            created_at: "2026-05-01T00:00:00Z".into(),
-            updated_at: "2026-05-26T00:00:00Z".into(),
-            has_pending_candidate: false,
-            paused_at: None,
-            paused_reason: None,
-            released_at: None,
-        };
-        assert!(bech32_for_account(&meta, NetworkType::MidenTestnet).is_none());
-    }
-
-    #[test]
     fn bech32_for_unparseable_miden_account_returns_none() {
         let meta = miden_meta("not-hex", "2026-05-26T00:00:00Z");
         assert!(bech32_for_account(&meta, NetworkType::MidenTestnet).is_none());
@@ -537,8 +510,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         };
 
         let limit = 4;

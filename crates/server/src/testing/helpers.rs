@@ -395,8 +395,6 @@ pub async fn create_test_app_state() -> AppState {
         clock: Arc::new(crate::clock::SystemClock),
         dashboard: Arc::new(DashboardState::default()),
         auditor: Arc::new(crate::audit::LogAuditor::new()),
-        #[cfg(feature = "evm")]
-        evm: Arc::new(crate::evm::EvmAppState::for_tests()),
     }
 }
 
@@ -1137,8 +1135,6 @@ pub fn create_test_app_state_with_mocks(
         clock: Arc::new(crate::clock::SystemClock),
         dashboard: Arc::new(DashboardState::default()),
         auditor: Arc::new(crate::audit::LogAuditor::new()),
-        #[cfg(feature = "evm")]
-        evm: Arc::new(crate::evm::EvmAppState::for_tests()),
     }
 }
 

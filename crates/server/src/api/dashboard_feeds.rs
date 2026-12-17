@@ -180,7 +180,7 @@ fn parse_canonical_nonce(raw: &str) -> Result<u64> {
 /// `GET /dashboard/accounts/{account_id}/proposals`. Returns the
 /// in-flight multisig proposal queue for one account, paginated
 /// newest-first by `(nonce DESC, commitment DESC)`. Single-key Miden
-/// and EVM accounts always return an empty page per FR-017.
+/// accounts always return an empty page per FR-017.
 #[utoipa::path(
     get,
     path = "/dashboard/accounts/{account_id}/proposals",
@@ -245,8 +245,7 @@ pub async fn list_global_deltas_handler(
 
 /// `GET /dashboard/proposals`. Cross-account in-flight proposal feed
 /// paginated newest-first by `originating_timestamp DESC`. Takes no
-/// `status` filter — every entry is in-flight by definition. EVM
-/// accounts do not appear in v1 per FR-017.
+/// `status` filter: every entry is in-flight by definition.
 ///
 /// Spec reference: `005-operator-dashboard-metrics` US7, FR-035..FR-037.
 #[utoipa::path(
@@ -703,52 +702,6 @@ mod tests {
         assert_eq!(body["items"][0]["signatures_collected"], 2);
         assert_eq!(body["items"][0]["signatures_required"], 3);
         assert_eq!(body["items"][0]["proposer_id"], "0xproposer");
-    }
-
-    #[tokio::test]
-    async fn proposals_endpoint_returns_empty_for_evm_account() {
-        let operator = TestSigner::new();
-        let mut state = create_test_app_state().await;
-        state.dashboard = Arc::new(DashboardState::for_tests(vec![(
-            "operator-1".into(),
-            operator.commitment_hex.clone(),
-        )]));
-        // Set both `auth` AND `network_config` to EVM so the test
-        // actually exercises the EVM branch — relying solely on
-        // `Auth::EvmEcdsa` would silently pass if a future refactor
-        // dispatched off `network_config.is_evm()` (AGENTS.md §5)
-        // since `miden_metadata` defaults the network to Miden.
-        let auth = Auth::EvmEcdsa {
-            signers: vec!["0xsigner".into()],
-        };
-        let mut metadata = miden_metadata(auth);
-        metadata.network_config = crate::metadata::NetworkConfig::Evm {
-            chain_id: 11155111,
-            account_address: "0x0000000000000000000000000000000000000001".into(),
-            multisig_validator_address: "0x0000000000000000000000000000000000000002".into(),
-        };
-        seed_account(&state, metadata).await;
-        let app = create_router(state);
-        let cookie = authenticate(&app, &operator).await;
-
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!(
-                        "/dashboard/accounts/{FIXTURE_ACCOUNT_ID}/proposals"
-                    ))
-                    .header(header::COOKIE, &cookie)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["items"].as_array().unwrap().len(), 0);
-        assert!(body["next_cursor"].is_null());
     }
 
     #[tokio::test]

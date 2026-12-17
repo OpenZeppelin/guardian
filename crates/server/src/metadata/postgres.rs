@@ -526,7 +526,7 @@ impl MetadataStore for PostgresMetadataStore {
             .map_err(|e| format!("Failed to get connection: {e}"))?;
 
         // Primary-key order: the walk is served by the `account_id` PK
-        // index, filtering the (rare) released / busy / EVM rows as it
+        // index, filtering the (rare) released / busy rows as it
         // goes. Only ids are read: each visit re-reads its row.
         let mut query = release_sweepable_rows();
         if let Some(after) = after {
@@ -1015,10 +1015,7 @@ impl MetadataStore for PostgresMetadataStore {
         // over the single-scheme variants (migration
         // 2026-05-05-000001_cosigner_commitment_index/up.sql) and the
         // per-signer-scheme cosigner objects (migration
-        // 2026-10-20-000001_miden_auth_cosigner_index/up.sql). EVM rows store
-        // signers under `auth.EvmEcdsa.signers` (not `cosigner_commitments`)
-        // and so coalesce to `'[]'::jsonb` — they contribute zero index entries
-        // and never match.
+        // 2026-10-20-000001_miden_auth_cosigner_index/up.sql).
         let rows: Vec<LookupAccountIdRow> = diesel::sql_query(COSIGNER_LOOKUP_SQL)
             .bind::<Text, _>(commitment)
             .load(&mut conn)
@@ -1718,7 +1715,7 @@ mod tests {
     #[ignore = "requires Postgres; run ./scripts/test-postgres.sh"]
     async fn filter_release_sweep_ids_sorts_ids_across_chunk_boundaries() {
         // Block watch (issue #585) on the SQL path: one statement per
-        // chunk of 1,000 ids; released, busy, EVM and unknown rows are
+        // chunk of 1,000 ids; released, busy, non-Miden and unknown rows are
         // sorted the way the rotation's filter sorts them, whichever chunk
         // they land in.
         let url = test_database_url().await;
@@ -1746,20 +1743,20 @@ mod tests {
             .set_released_if_state(&released, Utc::now(), "0xbase", &unused_storage())
             .await
             .unwrap();
-        let evm = id(1_001);
+        let other_network = id(1_001);
         {
             let mut conn = store.pool.get().await.expect("conn");
             diesel::sql_query(
                 "INSERT INTO account_metadata \
                  (account_id, auth, network_config, created_at, updated_at, has_pending_candidate) \
-                 VALUES ($1, '{\"EvmEcdsa\":{\"signers\":[\"0xaa\"]}}'::jsonb, \
-                         '{\"kind\":\"evm\",\"chain_id\":1,\"account_address\":\"0xabc\",\"multisig_validator_address\":\"0xdef\"}'::jsonb, \
+                 VALUES ($1, '{\"MidenFalconRpo\":{\"cosigner_commitments\":[]}}'::jsonb, \
+                         '{\"kind\":\"other\"}'::jsonb, \
                          now(), now(), false)",
             )
-            .bind::<Text, _>(&evm)
+            .bind::<Text, _>(&other_network)
             .execute(&mut conn)
             .await
-            .expect("insert evm metadata");
+            .expect("insert non-Miden metadata");
         }
 
         let membership = store.filter_release_sweep_ids(&ids).await.unwrap();
@@ -1812,7 +1809,7 @@ mod tests {
             .set_has_pending_candidate(&busy_id, true, &Utc::now().to_rfc3339())
             .await
             .expect("flag the busy row");
-        let evm_id = format!("{prefix}-ac-evm");
+        let other_network_id = format!("{prefix}-ac-other");
         {
             let mut conn = store
                 .pool
@@ -1822,14 +1819,14 @@ mod tests {
             diesel::sql_query(
                 "INSERT INTO account_metadata \
                  (account_id, auth, network_config, created_at, updated_at, has_pending_candidate) \
-                 VALUES ($1, '{\"EvmEcdsa\":{\"signers\":[\"0xaa\"]}}'::jsonb, \
-                         '{\"kind\":\"evm\",\"chain_id\":1,\"account_address\":\"0xabc\",\"multisig_validator_address\":\"0xdef\"}'::jsonb, \
+                 VALUES ($1, '{\"MidenFalconRpo\":{\"cosigner_commitments\":[]}}'::jsonb, \
+                         '{\"kind\":\"other\"}'::jsonb, \
                          now(), now(), false)",
             )
-            .bind::<Text, _>(&evm_id)
+            .bind::<Text, _>(&other_network_id)
             .execute(&mut conn)
             .await
-            .expect("insert evm metadata");
+            .expect("insert non-Miden metadata");
         }
 
         // Other tests' rows may sit before or after ours; scope every
@@ -1857,10 +1854,10 @@ mod tests {
         let second = ours(second);
         // `second.first()` would resolve to diesel's `FirstDsl` here.
         assert_eq!(second.as_slice().first(), Some(&format!("{prefix}-d")));
-        for excluded in [&released_id, &busy_id, &evm_id] {
+        for excluded in [&released_id, &busy_id, &other_network_id] {
             assert!(
                 !second.contains(excluded),
-                "released, busy and EVM rows are filtered at the store"
+                "released, busy and non-Miden rows are filtered at the store"
             );
         }
         let everything = ours(
@@ -1870,8 +1867,8 @@ mod tests {
                 .unwrap(),
         );
         assert!(
-            !everything.contains(&busy_id) && !everything.contains(&evm_id),
-            "busy and EVM rows never appear in any page"
+            !everything.contains(&busy_id) && !everything.contains(&other_network_id),
+            "busy and non-Miden rows never appear in any page"
         );
 
         // The cursor is strictly exclusive.

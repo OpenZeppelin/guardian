@@ -6,10 +6,7 @@
 //! Returns multisig proposals across all accounts that are still
 //! collecting cosigner signatures (`DeltaStatus::Pending` rows in
 //! `delta_proposals`). The endpoint takes no `status` filter — every
-//! entry is in-flight by definition (FR-035). EVM accounts
-//! (`Auth::EvmEcdsa`) never appear in v1 (FR-017): EVM proposals are
-//! tracked in a separate, feature-gated storage path that does not
-//! flow through `delta_proposals`.
+//! entry is in-flight by definition (FR-035).
 //!
 //! ## Cursor stability
 //!
@@ -141,8 +138,7 @@ pub async fn list_global_proposals(
         })?;
 
     // `has_more` is judged from the raw storage count, BEFORE any
-    // service-layer filtering. Otherwise EVM-account filtering (or any
-    // other drop) would underflow `entries.len() > limit` and emit
+    // service-layer filtering. Otherwise any service-layer drop would underflow `entries.len() > limit` and emit
     // `next_cursor = null` while more in-flight proposals exist. We
     // truncate to `limit` raw rows first, then build the cursor from
     // the last raw row that survived the truncation.
@@ -152,9 +148,9 @@ pub async fn list_global_proposals(
     let cursor_anchor = records.last().cloned();
 
     // Resolve each account's auth once so we can derive
-    // `signatures_required` per FR-019 and drop EVM accounts per
-    // FR-017. The cache treats EVM and vanished-metadata as `None` so
-    // a duplicated account_id doesn't trigger repeat metadata reads.
+    // `signatures_required` per FR-019. The cache treats vanished
+    // metadata as `None` so a duplicated account_id doesn't trigger
+    // repeat metadata reads.
     let mut entries: Vec<DashboardGlobalProposalEntry> = Vec::new();
     let mut auth_cache: std::collections::HashMap<String, Option<Auth>> =
         std::collections::HashMap::new();
@@ -162,21 +158,22 @@ pub async fn list_global_proposals(
         let auth_slot = match auth_cache.get(&record.account_id) {
             Some(slot) => slot.clone(),
             None => {
-                let resolved = match state.metadata.get(&record.account_id).await.map_err(|e| {
-                    // Surface as 503 `data_unavailable` rather than
-                    // 500 `storage_error` — this matches the
-                    // dashboard-feed error contract (FR-022/FR-028):
-                    // metadata-present-but-unreadable is the
-                    // transient case the client should retry.
-                    GuardianError::DataUnavailable(format!(
-                        "Failed to load metadata for '{}': {}",
-                        record.account_id, e
-                    ))
-                })? {
-                    Some(metadata) if matches!(metadata.auth, Auth::EvmEcdsa { .. }) => None,
-                    Some(metadata) => Some(metadata.auth),
-                    None => None,
-                };
+                let resolved = state
+                    .metadata
+                    .get(&record.account_id)
+                    .await
+                    .map_err(|e| {
+                        // Surface as 503 `data_unavailable` rather than
+                        // 500 `storage_error`; this matches the
+                        // dashboard-feed error contract (FR-022/FR-028):
+                        // metadata-present-but-unreadable is the
+                        // transient case the client should retry.
+                        GuardianError::DataUnavailable(format!(
+                            "Failed to load metadata for '{}': {}",
+                            record.account_id, e
+                        ))
+                    })?
+                    .map(|metadata| metadata.auth);
                 auth_cache.insert(record.account_id.clone(), resolved.clone());
                 resolved
             }
@@ -292,12 +289,10 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 
-    // Sort/filter/EVM-exclusion tests moved to the storage layer +
+    // Sort/filter tests moved to the storage layer +
     // integration tests. Service-layer tests below cover what the
     // service still owns: cursor-kind validation and storage-error
     // mapping.
@@ -339,8 +334,6 @@ mod tests {
             clock: Arc::new(MockClock::default()),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         };
         let err = list_global_proposals(&state, 50, None).await.unwrap_err();
         assert!(matches!(err, GuardianError::DataUnavailable(_)));

@@ -17,7 +17,6 @@ this doc covers *how* to bootstrap, replace, and respond to compromise.
 | ACK signing keys (prod) | Secrets Manager — IDs selected by `GUARDIAN_ACK_{FALCON,ECDSA}_SECRET_ID` env vars; default `guardian-prod/server/ack-{falcon,ecdsa}-secret-key`; Terraform sets per-stack `${stack_name}/server/ack-{falcon,ecdsa}-secret-key` | Bootstrapped once via `aws-deploy.sh bootstrap-ack-keys`; never rotated by deploys; replacement is incident/migration work | ECS task **runtime** role, at server startup |
 | Storage encryption key (optional) | Secrets Manager — ID from `GUARDIAN_STORAGE_ENCRYPTION_KEY_SECRET_ID` | Created once against an empty store; rotate by adding keys to the structured secret | ECS task **runtime** role, at server startup (loaded once, cached) |
 | Operator public keys | Secrets Manager (Terraform-managed or pre-existing ARN) | Updated by editing Terraform var or rotating the secret value | ECS task runtime role, on each dashboard challenge **and each authenticated `/dashboard/*` request** (hot-reloaded — no restart needed) |
-| EVM allowed chains + RPC URLs | Secrets Manager (Terraform-managed) | Updated by editing `config/evm/chains.json` and redeploying | ECS task execution role; surfaced as env to the task |
 | Remote prover URL (optional, Guardian execution) | Secrets Manager: Terraform-managed `<stack>/server/tx-prover-url` from `guardian_tx_prover_url`, or a pre-existing ARN in `guardian_tx_prover_url_secret_arn`. An `http(s)` URL with a host and no userinfo, query or fragment (the server refuses those at startup), so it holds no credentials; a private prover is restricted at the network level | Managed secret: change `guardian_tx_prover_url` and redeploy. The task definition reads the secret at its pinned version, so the new version produces a new task definition revision and the deploy (including `deploy --skip-build`) rolls the tasks onto the new URL. Pre-existing ARN: the task reads `AWSCURRENT` when it starts, and rotating the value does not change the task definition, so run `aws ecs update-service --cluster <cluster> --service <service> --force-new-deployment` afterwards. The managed secret has a 7-day recovery window (`aws secretsmanager restore-secret`), and a plan that would delete it fails unless `guardian_execution_enabled = false` | ECS task execution role (plus `kms:Decrypt` on the key when a pre-existing secret uses a customer-managed KMS key); surfaced as `GUARDIAN_TX_PROVER_URL` to the task |
 | Policy module credentials (optional) | `GUARDIAN_MODULE_SECRET_PROVIDER`: Secrets Manager (`aws`, the prod default) or owner-only files (`file`); names come from the module catalog | Created and rotated by the operator; read once at startup, so a change takes effect at the next restart | ECS task **runtime** role, at server startup |
 
@@ -513,27 +512,6 @@ To rotate the database password:
 There is no separate read-only credential; the server connects with the
 master user. This is a known production-hardening gap.
 
-## EVM allowed chains and RPC URLs
-
-Populated by the deploy script from
-[`config/evm/chains.json`](../../config/evm/chains.json) when
-`GUARDIAN_SERVER_FEATURES=postgres,evm`.
-
-To add a chain:
-1. Edit `config/evm/chains.json` — append a new entry to `chains` with
-   `chainId`, `name`, `network`, and `rpcUrl`. The `entrypointAddress`
-   is a single top-level field shared by every chain (exposed to the
-   server as `GUARDIAN_EVM_ENTRYPOINT_ADDRESS`) — do not add it
-   per-chain.
-2. `./scripts/aws-deploy.sh deploy` — the script rebuilds the Secrets
-   Manager values from the JSON and Terraform updates the secret
-   versions.
-3. ECS rolls and the new task reads the updated lists.
-
-To rotate an RPC URL (e.g. switch provider):
-1. Edit `chains.json`, redeploy. No special handling — the server treats
-   chain config as a startup-time read.
-
 ## Policy module secrets
 
 A module catalog (`GUARDIAN_MODULES_CONFIG`) names three kinds of secrets: the
@@ -593,7 +571,6 @@ relevant principals you should see hitting each secret:
 | `database-credentials` (proxy) | RDS Proxy IAM role only |
 | ACK Falcon / ECDSA | ECS task runtime role (on cold start) + operators running `bootstrap-ack-keys` or emergency replacement |
 | Operator pubkeys | ECS task runtime role + operators updating the list |
-| EVM chains / RPCs | ECS task execution role only |
 | Prover URL | ECS task execution role only |
 | Policy module credentials | ECS task runtime role (on cold start) + operators rotating them |
 

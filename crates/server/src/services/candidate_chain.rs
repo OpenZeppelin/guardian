@@ -891,7 +891,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_network_without_auth_bindings_has_nothing_to_compare() {
-        // The mock's default answer, and what an EVM client would say.
+        // The mock's default answer.
         let state = app_state_with(MockNetworkClient::new());
         ensure_tail_keeps_auth(&state, &stored_state(), &queued_tail())
             .await

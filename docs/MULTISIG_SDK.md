@@ -2672,7 +2672,6 @@ cargo test --locked \
 cd packages
 npm ci
 npm test -w @openzeppelin/guardian-client
-npm test -w @openzeppelin/guardian-evm-client
 npm test -w @openzeppelin/guardian-operator-client
 npm run build -w @openzeppelin/guardian-client
 npm test -w @openzeppelin/miden-multisig-client
@@ -2683,7 +2682,6 @@ npm test -w @openzeppelin/miden-multisig-client
 ```bash
 cd packages
 npm run build -w @openzeppelin/guardian-client
-npm run build -w @openzeppelin/guardian-evm-client
 npm run build -w @openzeppelin/guardian-operator-client
 npm run build -w @openzeppelin/miden-multisig-client
 ```
@@ -2711,7 +2709,6 @@ Update the version in these files:
 | `crates/client/Cargo.toml` | `guardian-shared` dep version | - |
 | `crates/miden-multisig-client/Cargo.toml` | `guardian-client`, `guardian-shared`, `miden-confidential-contracts` dep versions | - |
 | `packages/guardian-client/package.json` | `version` | - |
-| `packages/guardian-evm-client/package.json` | `version` | - |
 | `packages/guardian-operator-client/package.json` | `version` | - |
 | `packages/miden-multisig-client/package.json` | `version` + `@openzeppelin/guardian-client` dep version | - |
 | `packages/package-lock.json` | workspace lockfile | refresh with `npm install` in `packages/` |
@@ -2780,13 +2777,11 @@ npm ci
 
 # 1. Build TypeScript packages
 npm run build -w @openzeppelin/guardian-client
-npm run build -w @openzeppelin/guardian-evm-client
 npm run build -w @openzeppelin/guardian-operator-client
 npm run build -w @openzeppelin/miden-multisig-client
 
 # 2. Publish base clients first (no internal deps)
 npm publish -w @openzeppelin/guardian-client --access public
-npm publish -w @openzeppelin/guardian-evm-client --access public
 npm publish -w @openzeppelin/guardian-operator-client --access public
 
 # 3. Publish miden-multisig-client (depends on guardian-client)

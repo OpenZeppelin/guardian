@@ -151,19 +151,6 @@ pub async fn check_proposal(
 async fn propose(state: &AppState, params: PushDeltaProposalParams, mode: Mode) -> Result<Outcome> {
     tracing::debug!("Pushing delta proposal");
 
-    if crate::metadata::network::is_evm_account_id(&params.account_id)
-        || params
-            .delta_payload
-            .get("kind")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|kind| kind == "evm")
-    {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "delta_proposal".to_string(),
-        });
-    }
-
     let PushDeltaProposalParams {
         account_id,
         nonce,
@@ -211,13 +198,6 @@ async fn propose(state: &AppState, params: PushDeltaProposalParams, mode: Mode) 
         (Mode::DryRun, None) => Some((Vec::new(), true)),
         (Mode::Create, _) => None,
     };
-    if resolved.metadata.network_config.is_evm() {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "delta_proposal".to_string(),
-        });
-    }
-
     // Fetch current state to validate delta
     let mut current_state = resolved
         .storage

@@ -1,6 +1,6 @@
 # Horizontal scaling: two Guardian replicas behind a round-robin proxy, sharing
 # one Postgres. Demonstrates the coordination layer (issue #242) end to end and
-# locally: shared operator/EVM sessions and login challenges, the single-owner
+# locally: shared operator sessions and login challenges, the single-owner
 # canonicalization lease with failover, per-replica rate-limit partitioning, and
 # fail-closed auth when the shared store is unavailable.
 #

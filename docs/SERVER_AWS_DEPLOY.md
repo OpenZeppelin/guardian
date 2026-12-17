@@ -115,8 +115,8 @@ definition (new environment variables, secrets, or IAM grants in `infra/`),
 apply that release's Terraform first with `scripts/aws-deploy.sh`, then deploy
 the image. Stacks that override the default `<stack>-server` / `<stack>-cluster`
 resource names in Terraform (or `ECR_REPO_NAME` in the script) are not
-supported by the workflow. The `guardian-evm` stack is also out of scope: GHCR
-release images are built with the `postgres` feature only.
+supported by the workflow. GHCR release images are built with the `postgres`
+feature only.
 
 One-time setup per target (infra):
 
@@ -139,7 +139,7 @@ One-time setup per target (infra):
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.12 (older releases fail the plan on the null-default variable validations)
 - AWS CLI configured with permissions for ECS, ECR, ELB, EC2, IAM, CloudWatch, RDS, and Secrets Manager
 - Docker installed locally
-- `jq` installed locally when deploying with `GUARDIAN_SERVER_FEATURES=postgres,evm`
+- `jq` installed locally (used by the ACK key and storage encryption key commands)
 
 ```bash
 aws sts get-caller-identity
@@ -169,9 +169,7 @@ export GUARDIAN_NETWORK_TYPE=MidenDevnet
 # Optional: use an existing dashboard operator public keys secret instead
 # export GUARDIAN_OPERATOR_PUBLIC_KEYS_SECRET_ARN='arn:aws:secretsmanager:us-east-1:123456789012:secret:guardian/operators'
 
-# Optional: enable EVM support from config/evm/chains.json
-# export GUARDIAN_SERVER_FEATURES=postgres,evm
-# export GUARDIAN_EVM_CHAIN_CONFIG_FILE=config/evm/chains.json
+# Optional: allow credentialed CORS from explicit browser origins
 # export GUARDIAN_CORS_ALLOWED_ORIGINS=https://accounts.openzeppelin.com
 
 # Optional: choose the deployment profile
@@ -252,10 +250,7 @@ aws_region = "us-east-1"
 # prod.
 # guardian_ack_ecdsa_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/<key-id>"
 
-# Optional: EVM runtime configuration
-# guardian_evm_allowed_chain_ids = "1,11155111"
-# guardian_evm_rpc_urls = "1=https://ethereum-rpc.publicnode.com,11155111=https://ethereum-sepolia-rpc.publicnode.com"
-# guardian_evm_entrypoint_address = "0x433709009b8330fda32311df1c2afa402ed8d009"
+# Optional: CORS and account scheme policy
 # guardian_cors_allowed_origins = "https://accounts.openzeppelin.com"
 # guardian_allowed_account_schemes = "ecdsa"   # new accounts and added schemes; existing Falcon accounts keep working
 
@@ -477,7 +472,7 @@ become the only trusted ones.
 The deploy script resolves the ECR `latest` tag to an immutable digest before calling Terraform, so image pushes always produce a real ECS task-definition revision instead of relying on tag reuse.
 It also keeps separate local Terraform state files per `STACK_NAME` and `DEPLOY_STAGE`, using `infra/terraform.<stack>.<stage>.tfstate` by default.
 
-AWS deployments must include the `postgres` server feature. The script defaults `GUARDIAN_SERVER_FEATURES` to `postgres`; add `evm` only when deploying the optional EVM API surface. Guardian execution is always built in and stays off until `GUARDIAN_TX_PROVER_URL` is set. To turn it on, pass `GUARDIAN_TX_PROVER_URL` to the script (or `guardian_tx_prover_url` to Terraform): the stack stores it in a `<stack-name>/server/tx-prover-url` Secrets Manager secret, because a private prover's hostname can be sensitive, grants the ECS task execution role read access, and injects it as a container secret. The URL must be `http` or `https` with a host and no userinfo (`user:pass@`), query or fragment, or the server refuses to start: the prover client sends no credentials, so restrict a private prover at the network level (security group, private subnet or VPC endpoint). Point at an existing secret with `GUARDIAN_TX_PROVER_URL_SECRET_ARN` instead; when that secret is encrypted with a customer-managed KMS key, Terraform also grants the task execution role `kms:Decrypt` on the key. Changing `GUARDIAN_TX_PROVER_URL` writes a new version of the managed secret, and the task definition references that version, so the deploy (also `deploy --skip-build`) registers a new task definition revision and rolls the tasks onto the new URL. A secret passed by ARN is read at its `AWSCURRENT` version when a task starts: after rotating its value, run `aws ecs update-service --cluster <cluster> --service <service> --force-new-deployment`, because the task definition does not change. `GUARDIAN_PROVING_ENABLED=false` is the kill switch. The lease, reconcile interval, prover timeout and expiration horizon take `TF_VAR_guardian_*` overrides (see `infra/README.md`). The prover receives the full transaction inputs, so it must be one you trust; see [`CONFIGURATION.md`](./CONFIGURATION.md#runtime--guardian-execution).
+AWS deployments must include the `postgres` server feature. The script defaults `GUARDIAN_SERVER_FEATURES` to `postgres`. Guardian execution is always built in and stays off until `GUARDIAN_TX_PROVER_URL` is set. To turn it on, pass `GUARDIAN_TX_PROVER_URL` to the script (or `guardian_tx_prover_url` to Terraform): the stack stores it in a `<stack-name>/server/tx-prover-url` Secrets Manager secret, because a private prover's hostname can be sensitive, grants the ECS task execution role read access, and injects it as a container secret. The URL must be `http` or `https` with a host and no userinfo (`user:pass@`), query or fragment, or the server refuses to start: the prover client sends no credentials, so restrict a private prover at the network level (security group, private subnet or VPC endpoint). Point at an existing secret with `GUARDIAN_TX_PROVER_URL_SECRET_ARN` instead; when that secret is encrypted with a customer-managed KMS key, Terraform also grants the task execution role `kms:Decrypt` on the key. Changing `GUARDIAN_TX_PROVER_URL` writes a new version of the managed secret, and the task definition references that version, so the deploy (also `deploy --skip-build`) registers a new task definition revision and rolls the tasks onto the new URL. A secret passed by ARN is read at its `AWSCURRENT` version when a task starts: after rotating its value, run `aws ecs update-service --cluster <cluster> --service <service> --force-new-deployment`, because the task definition does not change. `GUARDIAN_PROVING_ENABLED=false` is the kill switch. The lease, reconcile interval, prover timeout and expiration horizon take `TF_VAR_guardian_*` overrides (see `infra/README.md`). The prover receives the full transaction inputs, so it must be one you trust; see [`CONFIGURATION.md`](./CONFIGURATION.md#runtime--guardian-execution).
 
 The script passes `guardian_tx_prover_url` to Terraform only when `GUARDIAN_TX_PROVER_URL` is set in that run, and `guardian_tx_prover_url_secret_arn` only when `GUARDIAN_TX_PROVER_URL_SECRET_ARN` is set, so a value kept in `infra/terraform.tfvars` is not overridden with an empty one. A later `deploy` without it falls back to the variable's empty default, which would delete the managed `<stack-name>/server/tx-prover-url` secret and start the new task definition with execution off. The plan refuses that: while the managed secret exists, a deploy with no prover fails with a message naming `GUARDIAN_TX_PROVER_URL`, unless `guardian_execution_enabled = false` says turning execution off is intended. Set `guardian_execution_enabled = true` (in `infra/terraform.tfvars`, or `TF_VAR_guardian_execution_enabled=true`) to make a missing prover fail every plan, including the first. Keep `guardian_tx_prover_url` in `infra/terraform.tfvars`, or create the secret yourself and pass `GUARDIAN_TX_PROVER_URL_SECRET_ARN`, so every deploy carries it. The managed secret has a 7-day recovery window: a deleted one is restored with `aws secretsmanager restore-secret --secret-id <stack-name>/server/tx-prover-url` and then `terraform import 'aws_secretsmanager_secret.tx_prover_url[0]' <arn>`, and re-creating it by name within those 7 days fails until it is restored or the window passes. The plan reads the secret with `secretsmanager:ListSecrets`, so the identity running Terraform needs it.
 
@@ -559,24 +554,10 @@ server rereads that secret during operator auth checks, so adding or removing a
 key in the existing secret takes effect without an application restart. When
 Terraform manages the secret, update the public key list and rerun deploy.
 
-EVM deployments need the `evm` server feature plus server-owned chain config.
-By default, `scripts/aws-deploy.sh` derives allowed chain IDs, RPC URLs, and the
-shared EntryPoint address from `config/evm/chains.json`. It passes RPC URLs to
-Terraform as a stack-scoped Secrets Manager secret and the EntryPoint address as
-a normal ECS environment variable. To use an alternate JSON file, set
-`GUARDIAN_EVM_CHAIN_CONFIG_FILE`.
-
-You can still override the derived values by setting
-`GUARDIAN_EVM_ALLOWED_CHAIN_IDS`, `GUARDIAN_EVM_RPC_URLS`, or
-`GUARDIAN_EVM_ENTRYPOINT_ADDRESS` directly, or by passing existing secret ARNs
-through `GUARDIAN_EVM_ALLOWED_CHAIN_IDS_SECRET_ARN` and
-`GUARDIAN_EVM_RPC_URLS_SECRET_ARN`.
-
-When an EVM UI runs on a different origin, set
+When a browser UI runs on a different origin, set
 `GUARDIAN_CORS_ALLOWED_ORIGINS` to a comma-separated list of exact origins.
 Wildcard origins are rejected. When this value is configured, the server enables
-credentialed CORS so browsers can include the host-only, `HttpOnly`
-`guardian_evm_session` cookie.
+credentialed CORS so browsers can include host-only, `HttpOnly` session cookies.
 
 If you still have an older local state file at `infra/terraform.tfstate`, move it manually before using the split-state workflow:
 
@@ -996,7 +977,6 @@ aws ecr delete-repository --repository-name guardian-server --force --region us-
 | RDS Proxy | Managed PostgreSQL proxy in the production profile |
 | Secrets Manager | Secret containing `DATABASE_URL` for the server task |
 | Secrets Manager | Optional operator public keys secret for dashboard auth |
-| Secrets Manager | Optional EVM allowed chain IDs and RPC URLs secrets |
 | Secrets Manager | Secrets containing the Falcon and ECDSA ack private keys used to seed the server keystore in prod |
 | Security Groups | ALB, server, and database security groups |
 | CloudWatch Log Groups | Cluster execute-command logs, server logs, and the EMF metrics log group |
@@ -1023,10 +1003,7 @@ aws ecr delete-repository --repository-name guardian-server --force --region us-
 | `database_url_secret_arn` | Secrets Manager ARN for the server `DATABASE_URL` |
 | `operator_public_keys_secret_arn` | Secrets Manager ARN used for dashboard operator public keys |
 | `operator_public_keys_secret_name` | Terraform-managed operator public keys secret name, when created |
-| `guardian_evm_allowed_chain_ids_secret_arn` | Secrets Manager ARN used for EVM allowed chain IDs |
-| `guardian_evm_rpc_urls_secret_arn` | Secrets Manager ARN used for EVM RPC URLs |
 | `guardian_tx_prover_url_secret_arn` | Secrets Manager ARN the server reads its prover URL from; empty when execution is not configured |
-| `guardian_evm_entrypoint_address` | Shared EVM EntryPoint address configured for the server |
 | `guardian_cors_allowed_origins` | Explicit CORS origins configured for the server |
 | `guardian_allowed_account_schemes` | Signature schemes new accounts may register with, and a reconfiguration may add (`GUARDIAN_ALLOWED_ACCOUNT_SCHEMES`); empty keeps every scheme |
 | `ack_falcon_secret_name` | Secrets Manager name for the Falcon ack key |

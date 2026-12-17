@@ -14,7 +14,7 @@ use crate::testing::helpers::{
     create_test_app_state,
 };
 use crate::testing::integration::lookup_helpers::{
-    ecdsa_account, evm_account, falcon_account, fresh_account_id_hex, now_ms, seed, sign_lookup,
+    ecdsa_account, falcon_account, fresh_account_id_hex, now_ms, seed, sign_lookup,
     sign_lookup_ecdsa, sign_lookup_eip712,
 };
 
@@ -185,39 +185,6 @@ async fn grpc_lookup_returns_all_matches_for_shared_commitment() {
     let mut expected = [account_a.as_str(), account_b.as_str()];
     expected.sort();
     assert_eq!(ids, expected.to_vec());
-}
-
-#[tokio::test]
-async fn grpc_lookup_excludes_evm_accounts() {
-    let state = create_test_app_state().await;
-    let signer = TestSigner::new();
-    seed(
-        &state,
-        evm_account(
-            &fresh_account_id_hex(14),
-            vec![signer.commitment_hex.clone()],
-        ),
-    )
-    .await;
-    let service = create_grpc_service(state);
-
-    let timestamp = now_ms();
-    let signature = sign_lookup(&signer, &signer.commitment_hex, timestamp);
-    let req = GetAccountByKeyCommitmentRequest {
-        key_commitment: signer.commitment_hex.clone(),
-    };
-    let request = create_request_with_auth(req, &signer.pubkey_hex, &signature, timestamp);
-
-    let response = service
-        .get_account_by_key_commitment(request)
-        .await
-        .expect("OK")
-        .into_inner();
-
-    assert!(
-        response.accounts.is_empty(),
-        "EVM accounts must not match Miden-key lookups"
-    );
 }
 
 // --- Negative paths ------------------------------------------------------

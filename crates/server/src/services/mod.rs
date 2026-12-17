@@ -328,14 +328,6 @@ async fn resolve_unique_session_read(
     }
     .map_err(|e| GuardianError::StorageError(format!("Failed to check account: {e}")))?
     .ok_or_else(|| GuardianError::AccountNotFound(account_id.to_string()))?;
-    if metadata.network_config.is_evm()
-        || matches!(metadata.auth, crate::metadata::Auth::EvmEcdsa { .. })
-    {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "delta_api".to_string(),
-        });
-    }
     let signer_commitment = check_session_grant(state, account_id, &metadata, session)?;
     admit_read_record(state, account_id, request_timestamp, rule, outcome)?;
     Ok((
@@ -561,15 +553,6 @@ async fn resolve_account_with_head(
     let window_ms = MAX_TIMESTAMP_SKEW_MS;
     let request_timestamp = validate_request_timestamp(state, account_id, creds, window_ms)
         .inspect_err(|_| record_auth_rejection(credential, AuthRejectionReason::TimestampWindow))?;
-
-    if metadata.network_config.is_evm()
-        || matches!(metadata.auth, crate::metadata::Auth::EvmEcdsa { .. })
-    {
-        return Err(GuardianError::UnsupportedForNetwork {
-            network: "evm".to_string(),
-            operation: "delta_api".to_string(),
-        });
-    }
 
     let (signer_commitment, floor_key) = if creds.auth_format() == RequestAuthFormat::Session {
         let RouteAccess::Session(operation) = access else {
@@ -1196,8 +1179,6 @@ mod tests {
             clock: Arc::new(clock),
             dashboard: Arc::new(crate::dashboard::DashboardState::default()),
             auditor: Arc::new(crate::audit::LogAuditor::new()),
-            #[cfg(feature = "evm")]
-            evm: Arc::new(crate::evm::EvmAppState::for_tests()),
         }
     }
 

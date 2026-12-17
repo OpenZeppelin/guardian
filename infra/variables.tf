@@ -421,32 +421,8 @@ variable "guardian_operator_public_keys_secret_arn" {
   default     = ""
 }
 
-variable "guardian_evm_allowed_chain_ids_secret_arn" {
-  description = "Secrets Manager secret ARN containing comma-separated EVM chain IDs allowed by the server"
-  type        = string
-  default     = ""
-}
-
 variable "guardian_ack_ecdsa_kms_key_arn" {
   description = "KMS key ARN for the hosted ECDSA ACK signer backend. When set, the ECS task is granted kms:Sign and kms:GetPublicKey on this key, and the ECDSA ACK secret in Secrets Manager is no longer required."
-  type        = string
-  default     = ""
-}
-
-variable "guardian_evm_allowed_chain_ids" {
-  description = "Comma-separated EVM chain IDs allowed by the server; when set, Terraform creates a Secrets Manager secret containing this value"
-  type        = string
-  default     = ""
-  sensitive   = true
-
-  validation {
-    condition     = var.guardian_evm_allowed_chain_ids == "" || can(regex("^\\s*[0-9]+(\\s*,\\s*[0-9]+)*\\s*$", var.guardian_evm_allowed_chain_ids))
-    error_message = "guardian_evm_allowed_chain_ids must be a comma-separated list of numeric chain IDs."
-  }
-}
-
-variable "guardian_evm_rpc_urls_secret_arn" {
-  description = "Secrets Manager secret ARN containing comma-separated chain_id=url EVM RPC entries"
   type        = string
   default     = ""
 }
@@ -473,24 +449,6 @@ variable "guardian_dashboard_cursor_secret_name" {
   description = "Secrets Manager secret name holding the 64-hex dashboard pagination cursor secret (prod only). Defaults to $${stack_name}/server/dashboard-cursor-secret when empty. The secret must exist before planning or deploying prod."
   type        = string
   default     = ""
-}
-
-variable "guardian_evm_rpc_urls" {
-  description = "Comma-separated chain_id=url EVM RPC entries; when set, Terraform creates a Secrets Manager secret containing this value"
-  type        = string
-  default     = ""
-  sensitive   = true
-}
-
-variable "guardian_evm_entrypoint_address" {
-  description = "Shared EVM EntryPoint address used for every configured EVM chain"
-  type        = string
-  default     = ""
-
-  validation {
-    condition     = var.guardian_evm_entrypoint_address == "" || can(regex("^0x[0-9a-fA-F]{40}$", var.guardian_evm_entrypoint_address))
-    error_message = "guardian_evm_entrypoint_address must be a 20-byte 0x-prefixed hex address."
-  }
 }
 
 variable "guardian_operator_public_keys" {

@@ -53,7 +53,6 @@ Warning: This is a work in progress.
 #### TypeScript Packages
 
 - **[packages/guardian-client](packages/guardian-client/README.md)** - TypeScript HTTP client for GUARDIAN server
-- **[packages/guardian-evm-client](packages/guardian-evm-client/README.md)** - TypeScript EVM client for GUARDIAN proposal workflows
 - **[packages/guardian-operator-client](packages/guardian-operator-client/README.md)** - Lean TypeScript HTTP client for operator dashboard auth and account APIs
 - **[packages/miden-multisig-client](packages/miden-multisig-client/README.md)** - TypeScript SDK for Miden multisig accounts with GUARDIAN integration
 
@@ -80,8 +79,6 @@ For env-driven benchmark network/canonicalization settings, apply the runtime co
 - `GUARDIAN_RATE_PER_MIN` - Maximum requests per minute (default: `60`)
 - `GUARDIAN_MAX_REQUEST_BYTES` - Maximum request body size in bytes (default: `1048576` = 1 MB)
 - `GUARDIAN_MAX_PENDING_PROPOSALS_PER_ACCOUNT` - Maximum pending delta proposals per account (default: `20`)
-- `GUARDIAN_EVM_RPC_URLS` - Comma-separated `chain_id=rpc_url` map for EVM proposal support
-- `GUARDIAN_EVM_ENTRYPOINT_ADDRESS` - Shared EntryPoint address used for EVM proposal finality checks (single address across chains; defaults to EntryPoint v0.9 `0x433709009b8330fda32311df1c2afa402ed8d009`)
 
 ### Running
 
@@ -94,17 +91,6 @@ GUARDIAN_NETWORK_TYPE=MidenTestnet cargo run --bin server
 `GUARDIAN_NETWORK_TYPE` (`MidenLocal`, `MidenDevnet`, `MidenTestnet`, `MidenCedar`, or `MidenMainnet`) is
 required — the server refuses to start without it. A root `.env` file works
 too; see [`docs/LOCAL_DEV.md`](docs/LOCAL_DEV.md#environment-file).
-
-EVM proposal support is feature-gated. Default builds do not register EVM
-routes. EVM-enabled servers use the domain-separated `/evm/auth/*`,
-`/evm/accounts`, and `/evm/proposals*` routes.
-
-```bash
-GUARDIAN_NETWORK_TYPE=MidenTestnet \
-GUARDIAN_EVM_RPC_URLS=31337=http://127.0.0.1:8545 \
-GUARDIAN_EVM_ENTRYPOINT_ADDRESS=0x... \
-cargo run -p guardian-server --features evm --bin server
-```
 
 #### Running with Docker Compose
 
@@ -181,7 +167,6 @@ cd packages
 npm ci
 
 npm test -w @openzeppelin/guardian-client
-npm test -w @openzeppelin/guardian-evm-client
 npm test -w @openzeppelin/guardian-operator-client
 npm run build -w @openzeppelin/guardian-client
 npm test -w @openzeppelin/miden-multisig-client

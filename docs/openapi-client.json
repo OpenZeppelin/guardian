@@ -2653,30 +2653,6 @@
                 }
               }
             }
-          },
-          {
-            "type": "object",
-            "description": "EVM ECDSA account signer snapshot",
-            "required": [
-              "EvmEcdsa"
-            ],
-            "properties": {
-              "EvmEcdsa": {
-                "type": "object",
-                "description": "EVM ECDSA account signer snapshot",
-                "required": [
-                  "signers"
-                ],
-                "properties": {
-                  "signers": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
           }
         ],
         "description": "Authentication and authorization handler\nDefines which signature scheme to use and handles verification\nEach variant contains auth-specific authorization data"
@@ -3004,7 +2980,7 @@
       },
       "DeltaMetadata": {
         "type": "object",
-        "description": "Persisted activity metadata for a canonical delta. Stored as JSONB\nin the `deltas.metadata` column. `None` for EVM deltas and any\nhistorical row never reprocessed by [`build_metadata`].",
+        "description": "Persisted activity metadata for a canonical delta. Stored as JSONB\nin the `deltas.metadata` column. `None` for an undecodable payload\nand any historical row never reprocessed by [`build_metadata`].",
         "required": [
           "category"
         ],
@@ -3051,7 +3027,7 @@
               },
               {
                 "$ref": "#/components/schemas/ProposalMetadata",
-                "description": "Multisig proposal intent lifted from the matching\n`delta_proposals` row at push time. Absent for single-key\n`push_delta`, EVM deltas, and pushes where no proposal matched."
+                "description": "Multisig proposal intent lifted from the matching\n`delta_proposals` row at push time. Absent for single-key\n`push_delta` and pushes where no proposal matched."
               }
             ]
           }
@@ -3094,7 +3070,7 @@
               },
               {
                 "$ref": "#/components/schemas/DeltaMetadata",
-                "description": "Typed dashboard metadata derived at push time. Stored as JSONB\nin the `deltas.metadata` column. `None` for EVM deltas and any\nhistorical row never reprocessed by the push-time pipeline."
+                "description": "Typed dashboard metadata derived at push time. Stored as JSONB\nin the `deltas.metadata` column. `None` for an undecodable\npayload and any historical row never reprocessed by the push-time pipeline."
               }
             ]
           },
@@ -3653,34 +3629,6 @@
               },
               "network_type": {
                 "$ref": "#/components/schemas/MidenNetworkType"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "chain_id",
-              "account_address",
-              "multisig_validator_address",
-              "kind"
-            ],
-            "properties": {
-              "account_address": {
-                "type": "string"
-              },
-              "chain_id": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "evm"
-                ]
-              },
-              "multisig_validator_address": {
-                "type": "string"
               }
             }
           }

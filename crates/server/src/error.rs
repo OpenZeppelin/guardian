@@ -77,9 +77,6 @@ pub enum GuardianError {
         network: String,
         operation: String,
     },
-    UnsupportedEvmChain {
-        chain_id: u64,
-    },
     InvalidNetworkConfig(String),
     RpcUnavailable(String),
     RpcValidationFailed(String),
@@ -107,7 +104,6 @@ pub enum GuardianError {
         drift_ms: u64,
         window_ms: u64,
     },
-    InvalidEvmProposal(String),
     InsufficientSignatures {
         required: usize,
         got: usize,
@@ -316,7 +312,6 @@ impl GuardianError {
             GuardianError::CommitmentMismatch { .. } => StatusCode::BAD_REQUEST,
             GuardianError::InvalidProposalSignature(_) => StatusCode::BAD_REQUEST,
             GuardianError::UnsupportedForNetwork { .. } => StatusCode::BAD_REQUEST,
-            GuardianError::UnsupportedEvmChain { .. } => StatusCode::BAD_REQUEST,
             GuardianError::InvalidNetworkConfig(_) => StatusCode::BAD_REQUEST,
             GuardianError::RpcUnavailable(_) => StatusCode::BAD_GATEWAY,
             GuardianError::RpcValidationFailed(_) => StatusCode::BAD_GATEWAY,
@@ -327,7 +322,6 @@ impl GuardianError {
             GuardianError::SessionRevoked => StatusCode::UNAUTHORIZED,
             GuardianError::UnsupportedAuthVersion => StatusCode::BAD_REQUEST,
             GuardianError::TimestampOutOfWindow { .. } => StatusCode::UNAUTHORIZED,
-            GuardianError::InvalidEvmProposal(_) => StatusCode::BAD_REQUEST,
             GuardianError::InsufficientSignatures { .. } => StatusCode::BAD_REQUEST,
             GuardianError::RateLimitExceeded { .. } => StatusCode::TOO_MANY_REQUESTS,
             GuardianError::NetworkError(_) => StatusCode::BAD_GATEWAY,
@@ -386,7 +380,6 @@ impl GuardianError {
             GuardianError::CommitmentMismatch { .. } => tonic::Code::InvalidArgument,
             GuardianError::InvalidProposalSignature(_) => tonic::Code::InvalidArgument,
             GuardianError::UnsupportedForNetwork { .. } => tonic::Code::FailedPrecondition,
-            GuardianError::UnsupportedEvmChain { .. } => tonic::Code::FailedPrecondition,
             GuardianError::InvalidNetworkConfig(_) => tonic::Code::InvalidArgument,
             GuardianError::RpcUnavailable(_) => tonic::Code::Unavailable,
             GuardianError::RpcValidationFailed(_) => tonic::Code::Unavailable,
@@ -397,7 +390,6 @@ impl GuardianError {
             GuardianError::SessionRevoked => tonic::Code::Unauthenticated,
             GuardianError::UnsupportedAuthVersion => tonic::Code::InvalidArgument,
             GuardianError::TimestampOutOfWindow { .. } => tonic::Code::Unauthenticated,
-            GuardianError::InvalidEvmProposal(_) => tonic::Code::InvalidArgument,
             GuardianError::InsufficientSignatures { .. } => tonic::Code::FailedPrecondition,
             GuardianError::RateLimitExceeded { .. } => tonic::Code::ResourceExhausted,
             GuardianError::NetworkError(_) => tonic::Code::Unavailable,
@@ -463,7 +455,6 @@ impl GuardianError {
             GuardianError::ProposalAlreadySigned { .. } => "proposal_already_signed",
             GuardianError::InvalidProposalSignature(_) => "invalid_proposal_signature",
             GuardianError::UnsupportedForNetwork { .. } => "unsupported_for_network",
-            GuardianError::UnsupportedEvmChain { .. } => "unsupported_evm_chain",
             GuardianError::InvalidNetworkConfig(_) => "invalid_network_config",
             GuardianError::RpcUnavailable(_) => "rpc_unavailable",
             GuardianError::RpcValidationFailed(_) => "rpc_validation_failed",
@@ -474,7 +465,6 @@ impl GuardianError {
             GuardianError::SessionRevoked => "session_revoked",
             GuardianError::UnsupportedAuthVersion => "unsupported_auth_version",
             GuardianError::TimestampOutOfWindow { .. } => "timestamp_out_of_window",
-            GuardianError::InvalidEvmProposal(_) => "invalid_evm_proposal",
             GuardianError::InsufficientSignatures { .. } => "insufficient_signatures",
             GuardianError::RateLimitExceeded { .. } => "rate_limit_exceeded",
             GuardianError::InvalidCursor(_) => "invalid_cursor",
@@ -548,7 +538,6 @@ impl GuardianError {
             | GuardianError::InvalidProposalSignature(_)
             | GuardianError::InvalidInput(_)
             | GuardianError::InvalidNetworkConfig(_)
-            | GuardianError::InvalidEvmProposal(_)
             | GuardianError::InvalidCursor(_)
             | GuardianError::InvalidLimit(_)
             | GuardianError::InvalidStatusFilter(_)
@@ -597,8 +586,7 @@ impl GuardianError {
             GuardianError::InsufficientSignatures { .. } => {
                 "This transaction still needs more signatures."
             }
-            GuardianError::UnsupportedForNetwork { .. }
-            | GuardianError::UnsupportedEvmChain { .. } => {
+            GuardianError::UnsupportedForNetwork { .. } => {
                 "That action isn't supported for this account's network."
             }
             GuardianError::RateLimitExceeded { .. } => {
@@ -773,9 +761,6 @@ impl fmt::Display for GuardianError {
                     "Operation '{operation}' is unsupported for {network} accounts"
                 )
             }
-            GuardianError::UnsupportedEvmChain { chain_id } => {
-                write!(f, "Unsupported EVM chain '{chain_id}'")
-            }
             GuardianError::InvalidNetworkConfig(msg) => write!(f, "Invalid network config: {msg}"),
             GuardianError::RpcUnavailable(msg) => write!(f, "RPC unavailable: {msg}"),
             GuardianError::RpcValidationFailed(msg) => write!(f, "RPC validation failed: {msg}"),
@@ -801,7 +786,6 @@ impl fmt::Display for GuardianError {
                 f,
                 "Request timestamp outside allowed window: {drift_ms}ms drift (max {window_ms}ms)"
             ),
-            GuardianError::InvalidEvmProposal(msg) => write!(f, "Invalid EVM proposal: {msg}"),
             GuardianError::InsufficientSignatures { required, got } => {
                 write!(f, "Insufficient signatures: required {required}, got {got}")
             }
@@ -2020,10 +2004,9 @@ mod tests {
             },
             GuardianError::InvalidProposalSignature("0xSIGNATURE".into()),
             GuardianError::UnsupportedForNetwork {
-                network: "evm".into(),
+                network: "miden".into(),
                 operation: "push_delta".into(),
             },
-            GuardianError::UnsupportedEvmChain { chain_id: 1 },
             GuardianError::InvalidNetworkConfig("https://rpc.internal".into()),
             GuardianError::RpcUnavailable("https://rpc.internal:8080".into()),
             GuardianError::RpcValidationFailed("https://rpc.internal".into()),
@@ -2034,7 +2017,6 @@ mod tests {
             },
             GuardianError::SessionExpired,
             GuardianError::SessionRevoked,
-            GuardianError::InvalidEvmProposal("0xCALLDATA".into()),
             GuardianError::InsufficientSignatures {
                 required: 3,
                 got: 1,

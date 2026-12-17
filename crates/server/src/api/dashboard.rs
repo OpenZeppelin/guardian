@@ -389,7 +389,7 @@ pub async fn get_operator_account(
     params(("account_id" = String, Path, description = "Account identifier")),
     responses(
         (status = 200, description = "Account snapshot", body = DashboardAccountSnapshot),
-        (status = 400, description = "Unsupported for this network (e.g. EVM)", body = crate::openapi::ApiErrorResponse),
+        (status = 400, description = "Unsupported for this network", body = crate::openapi::ApiErrorResponse),
         (status = 401, description = "No operator session", body = crate::openapi::ApiErrorResponse),
         (status = 403, description = "Missing dashboard:read permission", body = crate::openapi::ApiErrorResponse),
         (status = 404, description = "Account not found", body = crate::openapi::ApiErrorResponse),
@@ -632,72 +632,6 @@ mod tests {
         assert!(snapshot_body["has_pending_candidate"].is_boolean());
         assert!(snapshot_body["vault"]["fungible"].is_array());
         assert!(snapshot_body["vault"]["non_fungible"].is_array());
-    }
-
-    #[tokio::test]
-    async fn snapshot_endpoint_rejects_evm_accounts_with_unsupported_for_network() {
-        use crate::metadata::AccountMetadata;
-        use crate::metadata::auth::Auth;
-
-        let operator = TestSigner::new();
-        let mut state = create_test_app_state().await;
-        state.dashboard = Arc::new(DashboardState::for_tests(vec![(
-            "operator-1".to_string(),
-            operator.commitment_hex.clone(),
-        )]));
-
-        // Seed an EVM-network account. The snapshot endpoint must
-        // surface this as `400 unsupported_for_network` per FR-045,
-        // not 503/`account_data_unavailable` — EVM has no Miden vault
-        // to decode and the condition is permanent for this surface.
-        let account_address = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        let chain_id: u64 = 11155111;
-        let evm_account_id = crate::metadata::network::evm_account_id(chain_id, account_address);
-        let evm_metadata = AccountMetadata {
-            account_id: evm_account_id.clone(),
-            auth: Auth::EvmEcdsa {
-                signers: vec![account_address.to_string()],
-            },
-            network_config: crate::metadata::NetworkConfig::Evm {
-                chain_id,
-                account_address: account_address.to_string(),
-                multisig_validator_address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-                    .to_string(),
-            },
-            created_at: "2026-05-11T00:00:00Z".to_string(),
-            updated_at: "2026-05-11T00:00:00Z".to_string(),
-            has_pending_candidate: false,
-            paused_at: None,
-            paused_reason: None,
-            released_at: None,
-        };
-        state
-            .metadata
-            .set(evm_metadata)
-            .await
-            .expect("metadata should be written");
-
-        let app = create_router(state);
-        let cookie = authenticate_operator(&app, &operator).await;
-
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(format!("/dashboard/accounts/{evm_account_id}/snapshot"))
-                    .header(header::COOKIE, &cookie)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let body: serde_json::Value = {
-            let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-            serde_json::from_slice(&bytes).unwrap()
-        };
-        assert_eq!(body["code"], "unsupported_for_network");
     }
 
     #[tokio::test]

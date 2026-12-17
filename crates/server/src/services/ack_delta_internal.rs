@@ -345,7 +345,7 @@ pub(crate) async fn lookup_matching_proposal(
                     nonce,
                     error = %err,
                     "delta_proposal_id could not compute an id for this payload; \
-                     persisting metadata without proposal block (EVM / malformed payload)"
+                     persisting metadata without proposal block (malformed payload)"
                 );
                 return ProposalMatch::Missing;
             }

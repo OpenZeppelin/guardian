@@ -105,9 +105,10 @@ message AuthConfig {
   oneof auth_type {
     MidenFalconRpoAuth miden_falcon_rpo = 1;
     MidenEcdsaAuth miden_ecdsa = 2;
-    EvmEcdsaAuth evm_ecdsa = 3;
     MidenAuth miden = 4;
   }
+  reserved 3;
+  reserved "evm_ecdsa";
 }
 
 // Miden Falcon RPO authentication config
@@ -136,30 +137,18 @@ message MidenAuth {
   string guardian_scheme = 2; // "falcon" or "ecdsa"
 }
 
-// EVM ECDSA authentication config
-message EvmEcdsaAuth {
-  repeated string signers = 1;
-}
-
 // Per-account network configuration
 message NetworkConfig {
   oneof network_type {
     MidenNetworkConfig miden = 1;
-    EvmNetworkConfig evm = 2;
   }
+  reserved 2;
+  reserved "evm";
 }
 
 // Miden account network config
 message MidenNetworkConfig {
   string network_type = 1; // "local", "devnet", "testnet", "cedar", or "mainnet"
-}
-
-// EVM account network config
-message EvmNetworkConfig {
-  uint64 chain_id = 1;
-  string account_address = 2;
-  string multisig_validator_address = 3;
-  reserved 4;
 }
 
 // Configure request

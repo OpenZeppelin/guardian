@@ -47,20 +47,6 @@ pub fn ecdsa_account(account_id: &str, cosigner_commitments: Vec<String>) -> Acc
     }
 }
 
-pub fn evm_account(account_id: &str, signers: Vec<String>) -> AccountMetadata {
-    AccountMetadata {
-        account_id: account_id.to_string(),
-        auth: Auth::EvmEcdsa { signers },
-        network_config: NetworkConfig::miden_default(),
-        created_at: "2024-01-01T00:00:00Z".to_string(),
-        updated_at: "2024-01-01T00:00:00Z".to_string(),
-        has_pending_candidate: false,
-        paused_at: None,
-        paused_reason: None,
-        released_at: None,
-    }
-}
-
 /// A configured account: its metadata and a stored state.
 pub async fn seed(state: &AppState, metadata: AccountMetadata) {
     let account_id = metadata.account_id.clone();

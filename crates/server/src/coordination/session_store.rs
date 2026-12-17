@@ -20,9 +20,6 @@ pub enum SessionSubject {
         operator_id: String,
         commitment: String,
     },
-    Evm {
-        address: String,
-    },
     /// Miden account session: a wallet-authorized P-256 delegated signer
     /// acting for `signer_commitment`. The Guardian ACK-key commitment and
     /// network the grant named are re-checked on every request; the origin is

@@ -14,7 +14,6 @@ Read the current source of truth at the start of every release task:
 - `crates/contracts/Cargo.toml`
 - `crates/miden-multisig-client/Cargo.toml`
 - `packages/guardian-client/package.json`
-- `packages/guardian-evm-client/package.json`
 - `packages/miden-multisig-client/package.json`
 - `packages/guardian-operator-client/package.json`
 - `packages/package-lock.json`
@@ -81,7 +80,6 @@ Rust crates:
 TypeScript packages:
 
 - `@openzeppelin/guardian-client`
-- `@openzeppelin/guardian-evm-client`
 - `@openzeppelin/miden-multisig-client`
 - `@openzeppelin/guardian-operator-client`
 
@@ -94,7 +92,6 @@ For a coordinated release, update all of these:
 - `crates/contracts/Cargo.toml` internal `guardian-shared` dependency version
 - `crates/miden-multisig-client/Cargo.toml` internal `guardian-client`, `guardian-shared`, and `miden-confidential-contracts` dependency versions
 - `packages/guardian-client/package.json` `version`
-- `packages/guardian-evm-client/package.json` `version`
 - `packages/miden-multisig-client/package.json` `version`
 - `packages/miden-multisig-client/package.json` `@openzeppelin/guardian-client` dependency range
 - `packages/guardian-operator-client/package.json` `version`
@@ -125,8 +122,6 @@ cd packages
 npm ci
 npm run build -w @openzeppelin/guardian-client
 npm test -w @openzeppelin/guardian-client
-npm run build -w @openzeppelin/guardian-evm-client
-npm test -w @openzeppelin/guardian-evm-client
 npm run build -w @openzeppelin/miden-multisig-client
 npm test -w @openzeppelin/miden-multisig-client
 npm run build -w @openzeppelin/guardian-operator-client
@@ -160,7 +155,6 @@ cargo publish --dry-run --locked \
 ```bash
 cd packages
 npm publish -w @openzeppelin/guardian-client --access public --dry-run
-npm publish -w @openzeppelin/guardian-evm-client --access public --dry-run
 npm publish -w @openzeppelin/miden-multisig-client --access public --dry-run
 npm publish -w @openzeppelin/guardian-operator-client --access public --dry-run
 ```
@@ -232,9 +226,8 @@ trusted-publisher entry above. Until then a release run fails when it reaches
 TypeScript packages must be published in dependency order:
 
 1. `@openzeppelin/guardian-client`
-2. `@openzeppelin/guardian-evm-client`
-3. `@openzeppelin/miden-multisig-client`
-4. `@openzeppelin/guardian-operator-client` (no internal deps — order-independent, listed last for convenience)
+2. `@openzeppelin/miden-multisig-client`
+3. `@openzeppelin/guardian-operator-client` (no internal deps, order-independent, listed last for convenience)
 
 ## Manual Boundary
 

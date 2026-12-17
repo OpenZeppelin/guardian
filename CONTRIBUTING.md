@@ -113,14 +113,13 @@ POSTGRES_PASSWORD=guardian docker compose -f docker-compose.postgres.yml up -d p
 cd packages
 npm ci
 npm test -w @openzeppelin/guardian-client
-npm test -w @openzeppelin/guardian-evm-client
 npm test -w @openzeppelin/guardian-operator-client
 npm run build -w @openzeppelin/guardian-client
 npm test -w @openzeppelin/miden-multisig-client
 
 # Examples (manual)
 cd examples/demo && cargo run --release   # Rust TUI multisig flow
-# smoke-web / operator-smoke-web / evm-smoke-web have their own READMEs
+# smoke-web / operator-smoke-web have their own READMEs
 ```
 
 The Postgres-backed server tests stay `#[ignore]`, so `cargo test --workspace`
@@ -141,9 +140,8 @@ pushing when you touch a package or browser example.
 For UI / SDK changes you cannot fully verify with `cargo test` alone,
 run the matching smoke example end to end. The
 `smoke-test-*` skills (`smoke-test-rust-multisig-sdk`,
-`smoke-test-ts-multisig-sdk`, `smoke-test-operator-dashboard`,
-`smoke-test-evm-proposal-support`) automate this when you have agent
-tooling; otherwise follow the example's README.
+`smoke-test-ts-multisig-sdk`, `smoke-test-operator-dashboard`) automate
+this when you have agent tooling; otherwise follow the example's README.
 
 ## Code style
 

@@ -138,7 +138,7 @@ You are a contributor.
 - [`crates/server/proto/guardian.proto`](../crates/server/proto/guardian.proto)
   — authoritative wire contract for the gRPC API.
 - [`examples/`](../examples) — runnable harnesses (`demo`, `smoke-web`,
-  `operator-smoke-web`, `evm-smoke-web`, `web`) that exercise each SDK
+  `operator-smoke-web`, `web`) that exercise each SDK
   end-to-end.
 - [`infra/`](../infra) — Terraform configuration for the AWS stack.
 - [`scripts/aws-deploy.sh`](../scripts/aws-deploy.sh) — deploy entry

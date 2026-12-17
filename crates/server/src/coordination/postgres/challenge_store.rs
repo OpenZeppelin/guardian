@@ -201,6 +201,7 @@ mod tests {
     use crate::storage::postgres::build_postgres_pool_lazy;
     use crate::testing::pg::test_database_url;
     use chrono::Duration;
+    use miden_protocol::Word;
 
     #[tokio::test]
     async fn active_for_fails_closed_when_store_unreachable() {
@@ -222,11 +223,11 @@ mod tests {
         let url = test_database_url().await;
         let replica_a = PgChallengeStore::new(
             build_postgres_pool_lazy(&url, 2).expect("pool a"),
-            Realm::Evm,
+            Realm::Operator,
         );
         let replica_b = PgChallengeStore::new(
             build_postgres_pool_lazy(&url, 2).expect("pool b"),
-            Realm::Evm,
+            Realm::Operator,
         );
         let now = Utc::now();
         let stamp = now.timestamp_micros();
@@ -238,12 +239,7 @@ mod tests {
                 &principal,
                 StoredChallenge {
                     key: key.clone(),
-                    payload: ChallengePayload::EvmChallenge {
-                        address: principal.clone(),
-                        nonce: key.clone(),
-                        issued_at: now,
-                        expires_at: now + Duration::minutes(5),
-                    },
+                    payload: ChallengePayload::OperatorDigest(Word::default()),
                     issued_at: now,
                     expires_at: now + Duration::minutes(5),
                 },

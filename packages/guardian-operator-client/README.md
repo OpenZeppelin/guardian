@@ -168,8 +168,8 @@ at L1 (feature 007). `category` is the server-curated coarse
 classification; `assets` (array) / `counterparty` / `noteCounts` are
 derived from the on-chain `TransactionSummary`; `proposalType` echoes
 the operator's intent label for multisig commits. All five fields are
-optional — absent fields mean "not derivable from this row" (EVM
-deltas, pre-feature-007 historical rows whose proposal was already
+optional; absent fields mean "not derivable from this row"
+(pre-feature-007 historical rows whose proposal was already
 deleted, or undecodable payloads).
 
 ```typescript
@@ -218,8 +218,7 @@ console.log('raw bytes (base64):', debug.rawTransactionSummary);
 
 ### Per-Account In-Flight Proposals
 
-Single-key Miden accounts and EVM accounts always return an empty
-proposal queue.
+Single-key Miden accounts always return an empty proposal queue.
 
 Send proposals carry their P2ID fields on the entry metadata. `noteType`
 is the note's visibility, absent meaning public (issue #322).
@@ -258,8 +257,8 @@ await client.unpauseAccount('0x...', 'cleared by legal');
 While an account is paused, mutating endpoints (delta submission,
 proposal creation, proposal signing) reject with HTTP 409 and code
 `account_paused` (normalized by the client from the server wire code
-`GUARDIAN_ACCOUNT_PAUSED`). Account setup paths (`configureAccount`,
-EVM register) are admin operations and remain available while paused.
+`GUARDIAN_ACCOUNT_PAUSED`). Account setup paths (`configureAccount`)
+are admin operations and remain available while paused.
 Read endpoints — including `listAccounts({ paused: true })` and
 `getAccount()` — continue to work and surface `pausedAt` /
 `pausedReason` on the response.
@@ -283,8 +282,7 @@ for (const entry of page.items) {
 ### Cross-Account In-Flight Proposal Feed
 
 Paginated newest-first by `originating_timestamp DESC`. There is no
-`status` filter — every entry is in-flight by definition. EVM accounts
-do not appear in v1.
+`status` filter: every entry is in-flight by definition.
 
 ```typescript
 const page = await client.listGlobalProposals({ limit: 50 });

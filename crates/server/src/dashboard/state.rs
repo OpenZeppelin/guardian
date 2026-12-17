@@ -308,7 +308,6 @@ impl DashboardState {
             .await?;
         let matched = active.iter().find(|challenge| match &challenge.payload {
             ChallengePayload::OperatorDigest(digest) => public_key.verify(*digest, &signature),
-            _ => false,
         });
 
         let Some(matched) = matched else {

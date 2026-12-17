@@ -19,7 +19,6 @@ Resources created:
 - RDS PostgreSQL instance and subnet group
 - Secrets Manager secret for `DATABASE_URL`
 - Optional Secrets Manager secret for dashboard operator public keys
-- Optional Secrets Manager secrets for EVM allowed chain IDs and RPC URLs
 - Secrets Manager secrets for stable Falcon and ECDSA ack keys in `prod`
 - Pre-created Secrets Manager secret for the shared dashboard cursor key in `prod`
 - Security groups for the ALB, server task, and database
@@ -128,11 +127,7 @@ server_image_uri = "123456789012.dkr.ecr.us-east-1.amazonaws.com/guardian-server
 # Optional: existing dashboard operator Falcon public keys secret
 # guardian_operator_public_keys_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:guardian/operators"
 
-# Optional: EVM runtime configuration when using Terraform directly.
-# scripts/aws-deploy.sh derives these from config/evm/chains.json by default.
-# guardian_evm_allowed_chain_ids = "1,11155111"
-# guardian_evm_rpc_urls = "1=https://ethereum-rpc.publicnode.com,11155111=https://ethereum-sepolia-rpc.publicnode.com"
-# guardian_evm_entrypoint_address = "0x433709009b8330fda32311df1c2afa402ed8d009"
+# Optional: CORS origins and account scheme policy
 # guardian_cors_allowed_origins = "https://accounts.openzeppelin.com"
 # guardian_allowed_account_schemes = "ecdsa"   # new accounts only; recommended in production
 
@@ -248,10 +243,6 @@ aws ecr delete-repository --repository-name "$ECR_REPO_NAME" --force --region "$
 | `server_image_uri` | (required) | ECR image URI for the server, preferably pinned to a digest |
 | `guardian_operator_public_keys` | `[]` | Falcon public keys used to create a stack-scoped operator public keys secret |
 | `guardian_operator_public_keys_secret_arn` | `""` | Existing operator public keys secret ARN; takes precedence over the managed list |
-| `guardian_evm_allowed_chain_ids` | `""` | EVM chain IDs used to create a stack-scoped allowed chain IDs secret |
-| `guardian_evm_allowed_chain_ids_secret_arn` | `""` | Existing EVM allowed chain IDs secret ARN; takes precedence over the managed value |
-| `guardian_evm_rpc_urls` | `""` | EVM `chain_id=url` entries used to create a stack-scoped RPC URLs secret |
-| `guardian_evm_rpc_urls_secret_arn` | `""` | Existing EVM RPC URLs secret ARN; takes precedence over the managed value |
 | `guardian_execution_enabled` | `null` | `true` fails the plan without a prover URL or secret ARN; `false` turns execution off on purpose and refuses a prover; unset infers it from the prover but fails the plan rather than delete the stack's existing managed prover secret. Needs `secretsmanager:ListSecrets` at plan time |
 | `guardian_tx_prover_url` | `""` | Remote transaction prover URL; creates a stack-scoped secret (7-day recovery window) and turns Guardian execution on. An `http(s)` URL with a host and no userinfo, query or fragment, or the server refuses to start: a private prover is restricted at the network level, never by credentials in the URL |
 | `guardian_tx_prover_url_secret_arn` | `""` | Existing prover URL secret ARN; takes precedence over the managed value. A customer-managed KMS key on it is granted to the task execution role (`kms:Decrypt`). Read at `AWSCURRENT` when a task starts, so force a new deployment after rotating it; a changed `guardian_tx_prover_url` instead rolls the tasks by itself, since the task definition pins the managed secret's version |
@@ -268,7 +259,6 @@ aws ecr delete-repository --repository-name "$ECR_REPO_NAME" --force --region "$
 | `guardian_tx_prover_max_concurrent` | `null` | Sets `GUARDIAN_TX_PROVER_MAX_CONCURRENT`, an optional limit on proofs one task has at the prover at once (unset by default, at least 1 when set); set it for a shared or small prover, which sees this times the task count |
 | `guardian_execution_max_txs_per_batch` | `null` | Overrides `GUARDIAN_EXECUTION_MAX_TXS_PER_BATCH`, the most transactions of different accounts one task submits together as a proven batch (server default 1, each sent alone; at most 4, the node's own `max_txs_per_batch` by default on node 0.18). Experimental |
 | `guardian_execution_batch_window_ms` | `null` | Overrides `GUARDIAN_EXECUTION_BATCH_WINDOW_MS`, how long a batch collects transactions before it is sent (server default 1000, at most 5000); used only with batching on |
-| `guardian_evm_entrypoint_address` | `""` | Shared EVM EntryPoint address injected into the server task |
 | `guardian_cors_allowed_origins` | `""` | Comma-separated explicit HTTP origins allowed by credentialed CORS |
 | `guardian_allowed_account_schemes` | `""` (every scheme) | Comma-separated signature schemes new accounts may register with (`falcon`, `ecdsa`); the production checklist recommends `ecdsa`. Existing accounts unaffected |
 | `vpc_id` | (default VPC) | VPC ID |
@@ -352,10 +342,7 @@ aws ecr delete-repository --repository-name "$ECR_REPO_NAME" --force --region "$
 | `database_url_secret_arn` | Secrets Manager ARN for the server `DATABASE_URL` |
 | `operator_public_keys_secret_arn` | Secrets Manager ARN used for dashboard operator public keys |
 | `operator_public_keys_secret_name` | Terraform-managed operator public keys secret name, when created |
-| `guardian_evm_allowed_chain_ids_secret_arn` | Secrets Manager ARN used for EVM allowed chain IDs |
-| `guardian_evm_rpc_urls_secret_arn` | Secrets Manager ARN used for EVM RPC URLs |
 | `guardian_tx_prover_url_secret_arn` | Secrets Manager ARN the server reads its prover URL from; empty when execution is not configured |
-| `guardian_evm_entrypoint_address` | Shared EVM EntryPoint address configured for the server |
 | `guardian_cors_allowed_origins` | Explicit CORS origins configured for the server |
 | `guardian_allowed_account_schemes` | Signature schemes new accounts may register with (`GUARDIAN_ALLOWED_ACCOUNT_SCHEMES`) |
 | `ack_falcon_secret_name` | Secrets Manager name for the Falcon ack key |

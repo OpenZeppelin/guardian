@@ -276,12 +276,6 @@ resource "aws_ecs_task_definition" "server" {
               value = var.guardian_allowed_account_schemes
             }
           ] : [],
-          var.guardian_evm_entrypoint_address != "" ? [
-            {
-              name  = "GUARDIAN_EVM_ENTRYPOINT_ADDRESS"
-              value = var.guardian_evm_entrypoint_address
-            }
-          ] : [],
           var.guardian_ack_ecdsa_kms_key_arn != "" ? [
             {
               name  = "GUARDIAN_ACK_ECDSA_BACKEND"
@@ -384,18 +378,6 @@ resource "aws_ecs_task_definition" "server" {
             valueFrom = aws_secretsmanager_secret.database_url.arn
           }
           ],
-          local.evm_allowed_chain_ids_secret_arn != "" ? [
-            {
-              name      = "GUARDIAN_EVM_ALLOWED_CHAIN_IDS"
-              valueFrom = local.evm_allowed_chain_ids_secret_arn
-            }
-          ] : [],
-          local.evm_rpc_urls_secret_arn != "" ? [
-            {
-              name      = "GUARDIAN_EVM_RPC_URLS"
-              valueFrom = local.evm_rpc_urls_secret_arn
-            }
-          ] : [],
           # The managed prover URL secret is pinned to its version, so a new URL changes the
           # task definition and rolls the service; an operator-supplied one is read at
           # AWSCURRENT and needs a forced deployment after rotation.
@@ -526,8 +508,6 @@ resource "aws_ecs_service" "server" {
     aws_lb_listener.https,
     aws_lb_listener_rule.https_grpc,
     aws_secretsmanager_secret_version.database_url,
-    aws_secretsmanager_secret_version.evm_allowed_chain_ids,
-    aws_secretsmanager_secret_version.evm_rpc_urls,
     aws_secretsmanager_secret_version.tx_prover_url,
     aws_secretsmanager_secret_version.operator_public_keys
   ]
