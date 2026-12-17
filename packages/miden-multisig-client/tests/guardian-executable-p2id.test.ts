@@ -230,6 +230,14 @@ describe('A pending Guardian execution of a P2ID proposal', () => {
     const proposal = {
       nonce: Number(before.nonce().asInt()) + 1,
       txSummary: uint8ArrayToBase64(proposed.summary.serialize()),
+      metadata: {
+        proposalType: 'p2id' as const,
+        description: '',
+        recipientId: RECIPIENT_ID,
+        faucetId,
+        amount: '10',
+        saltHex: '0x' + '0'.repeat(64),
+      },
     };
     const pending = new PendingGuardianExecutions(client, accountId);
 
