@@ -81,6 +81,17 @@ enum StatusReadFailure {
     Guardian(ClientError),
 }
 
+impl StatusReadFailure {
+    /// Whether the failed request provably started nothing: it never reached GUARDIAN, or
+    /// GUARDIAN refused it conclusively.
+    fn started_nothing(&self) -> bool {
+        match self {
+            Self::Connection(_) => true,
+            Self::Guardian(error) => is_conclusive_refusal(error),
+        }
+    }
+}
+
 /// What a failed status read asks the wait to do next.
 enum ReadRetry {
     After(Duration),
@@ -298,7 +309,7 @@ impl MultisigClient {
         let account_id = self.require_account()?.id();
         let transaction = self.known_proposals.admit(account_id, proposal_id)?;
         let recorded = self.record_or_warn(proposal_id, &transaction).await;
-        self.forget_requested_attempt(proposal_id).await;
+        let previous_attempt = self.take_requested_attempt(proposal_id).await;
         let failure = match self.execute_on_guardian(account_id, proposal_id).await {
             Ok(execution) => {
                 self.keep_requested_attempt(proposal_id, execution.attempt)
@@ -307,9 +318,15 @@ impl MultisigClient {
             }
             Err(failure) => failure,
         };
-        Err(self
+        let started_nothing = failure.started_nothing();
+        let error = self
             .settle_failed_request(proposal_id, recorded, failure)
-            .await)
+            .await;
+        if started_nothing {
+            self.keep_requested_attempt(proposal_id, previous_attempt)
+                .await;
+        }
+        Err(error)
     }
 
     /// Records the proposal's transaction as pending before GUARDIAN executes it. Recording is
@@ -421,10 +438,14 @@ impl MultisigClient {
         }
     }
 
-    async fn roll_back_failed_execution(&mut self, execution: &ProposalExecution) {
-        if let Err(rollback) = self.discard_failed_execution(execution).await {
+    async fn roll_back_failed_execution(
+        &mut self,
+        proposal_id: &str,
+        execution: &ProposalExecution,
+    ) {
+        if let Err(rollback) = self.discard_failed_attempt(proposal_id, execution).await {
             tracing::warn!(
-                proposal_id = execution.proposal_id,
+                proposal_id,
                 error = %rollback,
                 "rolling back the pending transaction failed"
             );
@@ -499,8 +520,10 @@ impl MultisigClient {
     /// attempt is the one this client last requested or a later one, as
     /// [`discard_failed_execution`](Self::discard_failed_execution) does: GUARDIAN reports a failure
     /// only once that attempt's transaction cannot land. A failure of an earlier attempt, or one
-    /// when no attempt is known, leaves the transaction to a later sync or to the app. Status reads that fail with a retryable or
-    /// transport error are retried; any other error is returned. Past `options.deadline` it returns
+    /// when no attempt is known, keeps the transaction: request the execution again, which reports
+    /// its attempt, or call [`discard_pending_execution`](Self::discard_pending_execution) once the
+    /// app knows it cannot land. Status reads that fail with a retryable or transport error are
+    /// retried; any other error is returned. Past `options.deadline` it returns
     /// [`GuardianExecutionWaitTimedOut`](MultisigError::GuardianExecutionWaitTimedOut). It never
     /// requests execution, so call
     /// [`request_guardian_execution`](Self::request_guardian_execution) first.
@@ -522,7 +545,8 @@ impl MultisigClient {
         };
         let execution = wait.run(&runtime, &mut source).await?;
         if execution.state == ExecutionState::Failed {
-            self.roll_back_failed_execution(&execution).await;
+            self.roll_back_failed_execution(proposal_id, &execution)
+                .await;
         }
         Ok(execution)
     }

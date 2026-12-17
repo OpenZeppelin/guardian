@@ -276,15 +276,21 @@ impl MultisigClient {
     }
 
     /// Forgets the attempt kept for a proposal before a request whose answer may never arrive, so
-    /// a failure of an earlier attempt is never taken for one of the attempt it starts or joins.
-    pub(super) async fn forget_requested_attempt(&self, proposal_id: &str) {
-        let Ok(account) = self.require_account() else {
-            return;
-        };
+    /// a failure of an earlier attempt is never taken for one of the attempt it starts or joins,
+    /// and returns it, for a request that provably started nothing to keep again.
+    pub(super) async fn take_requested_attempt(&self, proposal_id: &str) -> Option<u32> {
+        let account = self.require_account().ok()?;
         let key = requested_attempt_key(&pending_execution_key(account.id(), proposal_id));
+        let kept = self
+            .miden_client
+            .get_setting::<u32>(key.clone())
+            .await
+            .ok()
+            .flatten();
         if let Err(error) = self.miden_client.remove_setting(key).await {
             tracing::warn!(proposal_id, %error, "forgetting the requested attempt failed");
         }
+        kept
     }
 
     /// Keeps the attempt GUARDIAN reported for a request while a pending transaction is recorded
@@ -320,11 +326,21 @@ impl MultisigClient {
         &mut self,
         execution: &ProposalExecution,
     ) -> Result<bool> {
+        let proposal_id = execution.proposal_id.clone();
+        self.discard_failed_attempt(&proposal_id, execution).await
+    }
+
+    /// [`discard_failed_execution`](Self::discard_failed_execution) for `proposal_id`'s execution.
+    pub(super) async fn discard_failed_attempt(
+        &mut self,
+        proposal_id: &str,
+        execution: &ProposalExecution,
+    ) -> Result<bool> {
         if execution.state != ExecutionState::Failed {
             return Ok(false);
         }
         let account_id = self.require_account()?.id();
-        let key = requested_attempt_key(&pending_execution_key(account_id, &execution.proposal_id));
+        let key = requested_attempt_key(&pending_execution_key(account_id, proposal_id));
         let requested = self
             .miden_client
             .get_setting::<u32>(key)
@@ -337,7 +353,7 @@ impl MultisigClient {
             })?;
         match (requested, execution.attempt) {
             (Some(requested), Some(failed)) if failed >= requested => {
-                self.discard_pending_execution(&execution.proposal_id).await
+                self.discard_pending_execution(proposal_id).await
             }
             _ => Ok(false),
         }

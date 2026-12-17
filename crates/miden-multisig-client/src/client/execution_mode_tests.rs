@@ -2129,6 +2129,25 @@ async fn the_wait_keeps_the_pending_transaction_of_a_retry_in_doubt() {
     );
 }
 
+/// A retry GUARDIAN refused conclusively started nothing, so the attempt the previous request was
+/// answered with stays, and its failure rolls the transaction back.
+#[tokio::test]
+async fn the_wait_rolls_back_after_a_retry_that_started_nothing() {
+    assert!(
+        !waited_after_requests(
+            vec![
+                Ok(attempt_envelope("pending", None, 1)),
+                Err(guardian_refusal(
+                    tonic::Code::NotFound,
+                    "GUARDIAN_PROPOSAL_NOT_FOUND"
+                )),
+            ],
+            1,
+        )
+        .await
+    );
+}
+
 /// A GUARDIAN that does not report attempts leaves nothing to compare either.
 #[tokio::test]
 async fn the_wait_keeps_the_pending_transaction_when_guardian_reports_no_attempt() {

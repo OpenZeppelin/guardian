@@ -348,7 +348,7 @@ describe('PendingGuardianExecutions', () => {
       const { client, transactions } = recorded();
       if (requested !== null) await executions(client).keepAttempt(PROPOSAL_ID, requested);
 
-      await expect(executions(client).discardFailed(failedAt(failed))).resolves.toBe(discards);
+      await expect(executions(client).discardFailed(PROPOSAL_ID, failedAt(failed))).resolves.toBe(discards);
 
       expect(transactions.discardPending).toHaveBeenCalledTimes(discards ? 1 : 0);
     });
@@ -358,17 +358,18 @@ describe('PendingGuardianExecutions', () => {
       await executions(client).keepAttempt(PROPOSAL_ID, 1);
 
       await expect(
-        executions(client).discardFailed({ ...failedAt(1), state: 'committed' } as ProposalExecution),
+        executions(client).discardFailed(PROPOSAL_ID, { ...failedAt(1), state: 'committed' } as ProposalExecution),
       ).resolves.toBe(false);
 
       expect(transactions.discardPending).not.toHaveBeenCalled();
     });
 
-    it('forgets the attempt before a request and with the recorded transaction', async () => {
+    it('takes the attempt before a request and forgets it with the recorded transaction', async () => {
       const { client, values } = recorded();
       await executions(client).keepAttempt(PROPOSAL_ID, 1);
-      await executions(client).forgetAttempt(PROPOSAL_ID);
+      await expect(executions(client).takeAttempt(PROPOSAL_ID)).resolves.toBe(1);
       expect(values.has(ATTEMPT_KEY)).toBe(false);
+      await expect(executions(client).takeAttempt(PROPOSAL_ID)).resolves.toBeNull();
 
       await executions(client).keepAttempt(PROPOSAL_ID, 1);
       await executions(client).discard(PROPOSAL_ID);

@@ -234,7 +234,10 @@ paths under `packages/miden-multisig-client/src/`.
   attempt `failed` only once its transaction can no longer land; the
   SDKs act only on the attempt their request was answered with or a later
   one, so an earlier attempt's failure never stands in for it. Attempts
-  themselves are not modeled.
+  themselves are not modeled, and `WaitDiscards` is weakly fair in
+  `FairSpec`, so `DeviceConverges` assumes the attempt is known: when the
+  request's answer was lost, the record stays until the app requests
+  again or discards it.
 - The account is private: chain sync never installs a state, it only
   undoes recorded discarded transactions. A public account's chain sync
   can also update the tracked account; not modeled.

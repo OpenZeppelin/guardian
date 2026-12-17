@@ -852,10 +852,11 @@ left may still land: the pending transaction stays and the request throws
 `cause`. Guardian reporting no execution of the proposal does not settle it, since a request still
 on its way can start one later. A request for a proposal whose request is still under way shares
 that request's outcome. Guardian numbers the attempts of a proposal's execution, and the request
-keeps the attempt it was answered with. `waitForGuardianExecution` rolls the pending transaction
-back when it finds that attempt, or a later one, `failed`: an earlier attempt's failure, or one when
-no attempt is known (the request's answer never arrived, or the server does not report attempts),
-leaves it for a later sync or the app. An app that polls `executionStatus` itself passes a `failed`
+keeps the attempt it was answered with; a retry Guardian refused, which started nothing, keeps the
+previous one. `waitForGuardianExecution` rolls the pending transaction back when it finds that
+attempt, or a later one, `failed`. An earlier attempt's failure, or one when no attempt is known
+(the request's answer never arrived, or the server does not report attempts), keeps it: request the
+execution again, which reports its attempt, or discard it once the app knows it cannot land. An app that polls `executionStatus` itself passes a `failed`
 execution to `discardFailedExecution(execution)`, which applies the same rule, and calls
 `discardPendingExecution(proposalId)` once it otherwise knows the transaction cannot land. Both
 resolve with whether they rolled a pending transaction back and throw if the rollback fails, while

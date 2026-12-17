@@ -1750,12 +1750,18 @@ export class Multisig {
     const readPinnedBase = async () =>
       (stored ?? (await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId))).prevCommitment;
     const recordedTransactionId = await this.recordPendingExecution(proposalId, proposal, readPinnedBase);
-    await this.pendingExecutions.forgetAttempt(proposalId);
+    const previousAttempt = await this.pendingExecutions.takeAttempt(proposalId);
     let execution: ProposalExecution;
     try {
       execution = await this.guardian.executeDeltaProposal(this._accountId, proposalId);
     } catch (error) {
-      throw await this.failedRequestError(proposalId, recordedTransactionId, error);
+      const failure = await this.failedRequestError(proposalId, recordedTransactionId, error);
+      if (isConclusiveRefusal(error)) {
+        await this.pendingExecutions.keepAttempt(proposalId, previousAttempt).catch((keeping: unknown) =>
+          console.warn(`Keeping the requested attempt of ${proposalId} failed`, keeping),
+        );
+      }
+      throw failure;
     }
     await this.pendingExecutions.keepAttempt(proposalId, execution.attempt).catch((error: unknown) =>
       console.warn(`Keeping the requested attempt of ${proposalId} failed`, error),
@@ -1798,9 +1804,9 @@ export class Multisig {
         });
   }
 
-  private async rollBackFailedExecution(execution: ProposalExecution): Promise<void> {
-    await this.discardFailedExecution(execution).catch((rollback) =>
-      console.warn(`Rolling back the pending transaction of ${execution.proposalId} failed`, rollback),
+  private async rollBackFailedExecution(proposalId: string, execution: ProposalExecution): Promise<void> {
+    await this.discardFailedAttempt(proposalId, execution).catch((rollback) =>
+      console.warn(`Rolling back the pending transaction of ${proposalId} failed`, rollback),
     );
   }
 
@@ -1912,10 +1918,14 @@ export class Multisig {
    * thrown.
    */
   async discardFailedExecution(execution: ProposalExecution): Promise<boolean> {
-    await this.executionRequests.get(normalizeHexWord(execution.proposalId))?.catch(() => undefined);
+    return this.discardFailedAttempt(execution.proposalId, execution);
+  }
+
+  private async discardFailedAttempt(proposalId: string, execution: ProposalExecution): Promise<boolean> {
+    await this.executionRequests.get(normalizeHexWord(proposalId))?.catch(() => undefined);
     return this.queuePendingChange(async () => {
       try {
-        return await this.pendingExecutions.discardFailed(execution);
+        return await this.pendingExecutions.discardFailed(proposalId, execution);
       } finally {
         await this.refreshConfigAfterPendingChange();
       }
@@ -1937,8 +1947,9 @@ export class Multisig {
    * `failed`. On `failed` it rolls back the proposal's pending transaction when the failed attempt
    * is the one this client last requested or a later one, as {@link discardFailedExecution} does:
    * GUARDIAN reports a failure only once that attempt's transaction cannot land. A failure of an
-   * earlier attempt, or one when no attempt is known, leaves the transaction to a later sync or to
-   * the app. Status reads that fail with a retryable or
+   * earlier attempt, or one when no attempt is known, keeps the transaction: request the execution
+   * again, which reports its attempt, or call {@link discardPendingExecution} once the app knows it
+   * cannot land. Status reads that fail with a retryable or
    * transport error are retried; any other error is thrown. Past `options.deadlineMs` it throws
    * `GuardianExecutionWaitTimeoutError`. It never requests execution, so call
    * {@link requestGuardianExecution} first.
@@ -1949,7 +1960,7 @@ export class Multisig {
       startWaitRuntime(),
     );
     if (execution.state === 'failed') {
-      await this.rollBackFailedExecution(execution);
+      await this.rollBackFailedExecution(proposalId, execution);
     }
     return execution;
   }

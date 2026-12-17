@@ -115,13 +115,17 @@ export class PendingGuardianExecutions {
 
   /**
    * Forgets the attempt kept for `proposalId` before a request whose answer may never arrive, so
-   * a failure of an earlier attempt is never taken for one of the attempt it starts or joins.
+   * a failure of an earlier attempt is never taken for one of the attempt it starts or joins, and
+   * returns it, for a request that provably started nothing to keep again.
    */
-  async forgetAttempt(proposalId: string): Promise<void> {
+  async takeAttempt(proposalId: string): Promise<number | null> {
     try {
+      const kept = await this.requestedAttempt(proposalId);
       await this.midenClient.settings.remove(this.attemptKeyOf(proposalId));
+      return kept;
     } catch (error) {
       console.warn(`Forgetting the requested attempt of ${proposalId} failed`, error);
+      return null;
     }
   }
 
@@ -136,20 +140,20 @@ export class PendingGuardianExecutions {
   }
 
   /**
-   * Rolls back the pending transaction recorded for the proposal of a `failed` execution when the
-   * failed attempt is the one last requested or a later one, and returns whether it did. Any
-   * other execution leaves the transaction: a failure of an earlier attempt, or one when no
-   * attempt is known, says nothing about the attempt the transaction may still land with.
+   * Rolls back the pending transaction recorded for `proposalId` when its `failed` execution
+   * failed the attempt last requested or a later one, and returns whether it did. Any other
+   * execution leaves the transaction: a failure of an earlier attempt, or one when no attempt is
+   * known, says nothing about the attempt the transaction may still land with.
    */
-  async discardFailed(execution: ProposalExecution): Promise<boolean> {
+  async discardFailed(proposalId: string, execution: ProposalExecution): Promise<boolean> {
     if (execution.state !== 'failed' || execution.attempt === null) {
       return false;
     }
-    const requested = await this.requestedAttempt(execution.proposalId);
+    const requested = await this.requestedAttempt(proposalId);
     if (requested === null || execution.attempt < requested) {
       return false;
     }
-    return this.discard(execution.proposalId);
+    return this.discard(proposalId);
   }
 
   private async requestedAttempt(proposalId: string): Promise<number | null> {
