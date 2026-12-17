@@ -1013,6 +1013,19 @@ enum RepeatAnswer {
     Refused { code: Option<String>, error: String },
 }
 
+/// The code GUARDIAN refused a request with, also when the refusal left the request in doubt.
+fn refusal_code(error: &miden_multisig_client::MultisigError) -> Option<String> {
+    match error {
+        miden_multisig_client::MultisigError::GuardianExecutionRefused { code, .. } => {
+            Some(code.clone())
+        }
+        miden_multisig_client::MultisigError::GuardianExecutionInDoubt { cause, .. } => {
+            refusal_code(cause)
+        }
+        _ => None,
+    }
+}
+
 impl RepeatAnswer {
     fn from_sdk(
         answer: Result<guardian_client::ProposalExecution, miden_multisig_client::MultisigError>,
@@ -1020,12 +1033,7 @@ impl RepeatAnswer {
         match answer {
             Ok(execution) => Self::Execution(execution),
             Err(error) => Self::Refused {
-                code: match &error {
-                    miden_multisig_client::MultisigError::GuardianExecutionRefused {
-                        code, ..
-                    } => Some(code.clone()),
-                    _ => None,
-                },
+                code: refusal_code(&error),
                 error: error.to_string(),
             },
         }
@@ -3861,5 +3869,35 @@ pub async fn abandon_stranded_head_and_recover(runner: &Runner) -> ActionOutcome
         Completion::Pending(reason) => ActionOutcome::EnvironmentBlocked {
             reason: format!("the fresh transfer was {reason}"),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use miden_multisig_client::MultisigError;
+    use miden_protocol::Word;
+    use miden_protocol::transaction::TransactionId;
+
+    use super::refusal_code;
+
+    #[test]
+    fn a_refusal_that_left_the_request_in_doubt_keeps_its_code() {
+        let refused = MultisigError::GuardianExecutionRefused {
+            code: "GUARDIAN_EXECUTION_BUSY".to_string(),
+            message: String::new(),
+            retryable: true,
+            retry_after: None,
+            blocking_proposal_id: None,
+        };
+        let in_doubt = MultisigError::GuardianExecutionInDoubt {
+            proposal_id: "0x01".to_string(),
+            pending_transaction_id: TransactionId::from_raw(Word::default()),
+            cause: Box::new(refused),
+        };
+
+        assert_eq!(
+            refusal_code(&in_doubt).as_deref(),
+            Some("GUARDIAN_EXECUTION_BUSY")
+        );
     }
 }

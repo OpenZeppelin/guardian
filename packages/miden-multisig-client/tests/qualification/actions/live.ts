@@ -8,6 +8,7 @@ import type { ProposalExecutionMode } from '../../../src/transaction/expiration.
 import { AccountInspector } from '../../../src/inspector.js';
 import { AccountId, FeltArray, NoteType, Poseidon2, TransactionSummary, Word } from '@miden-sdk/miden-sdk';
 
+import { GuardianExecutionInDoubtError } from '../../../src/multisig/executionDoubt.js';
 import { computeCommitmentFromTxSummary } from '../../../src/multisig/helpers.js';
 import { ProposalMetadataCodec } from '../../../src/proposal/metadata.js';
 import { buildP2idTransactionRequest } from '../../../src/transaction.js';
@@ -694,7 +695,8 @@ async function assertRepeatStartsNothing(
       reason: `a repeated request for the execution in flight started another or answered for another proposal: ${JSON.stringify(again)}`,
     };
   } catch (error) {
-    const failure = error as { rawCode?: string | null; code?: string | null };
+    const refusal = error instanceof GuardianExecutionInDoubtError ? error.cause : error;
+    const failure = refusal as { rawCode?: string | null; code?: string | null };
     const code = failure.rawCode ?? failure.code ?? null;
     if (code !== null && REPEAT_AFTER_PROGRESS.includes(code)) return null;
     return {
