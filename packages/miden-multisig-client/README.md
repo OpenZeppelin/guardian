@@ -17,7 +17,7 @@ Miden multisig accounts store their authentication logic on-chain, but **their s
 ## Installation
 
 ```bash
-npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.2
+npm install @openzeppelin/miden-multisig-client@0.22.0 @miden-sdk/miden-sdk@0.19.2
 ```
 
 A browser store written by `@miden-sdk/miden-sdk` 0.17.8 (this package through

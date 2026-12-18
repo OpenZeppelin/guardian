@@ -309,7 +309,7 @@ Tracing exporters remain an open gap.
   configured via `rds_backup_retention_days` (default 7) and the manual
   restore procedure is documented in
   [`runbooks/backup-restore.md`](../runbooks/backup-restore.md), but there
-  is no rehearsed, automated DR path. Multi-AZ standby failover is opt-in
-  via `rds_multi_az` (off by default).
+  is no rehearsed, automated DR path. Multi-AZ standby failover is on
+  by default in the prod stage only (override with `rds_multi_az`).
 - **No KMS-managed Secrets Manager keys.** Secrets use the default AWS-owned
   key. Rotation is manual.
