@@ -145,7 +145,7 @@ export async function startGuardianSession(
       throw new Error('The session grant was confirmed too late; start the session again');
     }
   }
-  const signature = await signer.signSessionGrant(grant);
+  const signature = await signer.signSessionGrant(grant, guardian.signContext());
   if (nowSeconds() - grant.issuedAt > GRANT_WINDOW_SECONDS) {
     throw new Error(
       `The wallet took more than ${GRANT_WINDOW_SECONDS} seconds to sign the session grant; ` +

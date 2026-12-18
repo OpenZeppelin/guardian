@@ -1,4 +1,4 @@
-import type { ProposalSignature, Signer } from '@openzeppelin/guardian-client';
+import type { ProposalSignature, ProposalToSign, Signer } from '@openzeppelin/guardian-client';
 import type { SignatureScheme } from '../types.js';
 
 export function toGuardianSignature(
@@ -29,7 +29,7 @@ export function toGuardianSignature(
 export async function buildGuardianSignatureFromSigner(
   signer: Signer,
   commitment: string,
-  proposal?: { txSummary: string; accountId: string },
+  proposal?: Omit<ProposalToSign, 'commitment'>,
 ): Promise<ProposalSignature> {
   const signatureHex =
     signer.signProposal && proposal

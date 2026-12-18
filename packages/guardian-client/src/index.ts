@@ -82,6 +82,7 @@ export type {
   StatusResponse,
   SessionsStatus,
   ProposalToSign,
+  SignContext,
   SessionGrantFields,
   SessionRequestSigner,
   SessionEndReason,

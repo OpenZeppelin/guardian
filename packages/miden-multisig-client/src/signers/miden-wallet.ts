@@ -1,4 +1,4 @@
-import type { ProposalToSign, RequestAuthPayload, SessionGrantFields } from '@openzeppelin/guardian-client';
+import type { ProposalToSign, RequestAuthPayload, SessionGrantFields, SignContext } from '@openzeppelin/guardian-client';
 import type { Signer, SignatureScheme } from '../types.js';
 import { AuthDigest } from '../utils/digest.js';
 import { EcdsaFormat } from '../utils/ecdsa.js';
@@ -52,8 +52,9 @@ export interface WalletSigningContext {
 interface WalletGuardianAuthBase {
   version: 1;
   /**
-   * The Guardian this signer talks to, when the app gave a non-empty one;
-   * after a Guardian switch, the endpoint the multisig moved to.
+   * The Guardian the request goes to: the base URL of the `GuardianHttpClient`
+   * (or multisig) that asked for it, else the signer's `guardianEndpoint`
+   * option. Left out when neither is a non-empty string.
    */
   guardianEndpoint?: string;
   /** Hex commitment of the key the wallet is asked to sign with. */
@@ -126,9 +127,9 @@ export interface WalletCosignature {
 /** Settings of a {@link MidenWalletSigner} beyond its key. */
 export interface MidenWalletSignerOptions {
   /**
-   * The Guardian this signer talks to; passed to the wallet so it can show it.
-   * When it is given, `Multisig.setGuardianClient` replaces it with the new
-   * client's endpoint.
+   * The Guardian to name to the wallet when a request comes without one, as a
+   * direct call does. A request from a `GuardianHttpClient` names that
+   * client's endpoint instead.
    */
   guardianEndpoint?: string;
 }
@@ -144,7 +145,8 @@ export class MidenWalletSigner implements Signer {
   private lastSignature: Uint8Array | null = null;
   /** Whether {@link lastSignature} came from a dedicated request's answer. */
   private lastSignatureFromDedicatedAnswer = false;
-  private endpoint: string | undefined;
+  /** The Guardian named when the caller does not say which one a request goes to. */
+  private readonly configuredEndpoint: string | undefined;
   /**
    * Approve a proposal from its transaction summary. Defined only for a wallet
    * that offers {@link WalletSigningContext.requestProposalApproval}, so the
@@ -164,7 +166,7 @@ export class MidenWalletSigner implements Signer {
     this.commitment = commitment;
     this.scheme = scheme;
     this.localAuthSigner = localAuthSigner ?? null;
-    this.setGuardianEndpoint(options.guardianEndpoint);
+    this.configuredEndpoint = nonBlank(options.guardianEndpoint);
     const requestProposalApproval = wallet.requestProposalApproval?.bind(wallet);
     if (requestProposalApproval) {
       this.signProposal = async (proposal) =>
@@ -174,7 +176,7 @@ export class MidenWalletSigner implements Signer {
             txSummary: proposal.txSummary,
             commitment: normalizeHexWord(proposal.commitment),
             multisigAccountId: normalizeAccountId(proposal.accountId),
-            ...this.endpointField(),
+            ...this.endpointField(proposal.guardianEndpoint),
             signerCommitment: normalizeHexWord(this.commitment),
           }),
           proposal.commitment,
@@ -188,22 +190,6 @@ export class MidenWalletSigner implements Signer {
       this.explicitPublicKey = null;
       this.resolvedPublicKey = publicKey ?? localAuthSigner?.publicKey ?? commitment;
     }
-  }
-
-  /**
-   * Name another Guardian in the requests this signer sends the wallet from
-   * now on. `Multisig.setGuardianClient` calls it for a signer that names a
-   * Guardian, so after a Guardian switch the wallet shows the Guardian the
-   * requests go to. An empty or blank endpoint is not one: it is then left out
-   * of the requests.
-   */
-  setGuardianEndpoint(guardianEndpoint: string | undefined): void {
-    this.endpoint = guardianEndpoint?.trim() || undefined;
-  }
-
-  /** The Guardian this signer names in its requests, if any. */
-  get guardianEndpoint(): string | undefined {
-    return this.endpoint;
   }
 
   /**
@@ -295,28 +281,29 @@ export class MidenWalletSigner implements Signer {
     return this.localAuthSigner?.requestAuthFormat;
   }
 
-  async signAccountIdWithTimestamp(accountId: string, timestamp: number): Promise<string> {
+  async signAccountIdWithTimestamp(accountId: string, timestamp: number, context?: SignContext): Promise<string> {
     if (this.localAuthSigner) {
-      return this.localAuthSigner.signAccountIdWithTimestamp(accountId, timestamp);
+      return this.localAuthSigner.signAccountIdWithTimestamp(accountId, timestamp, context);
     }
     const word = AuthDigest.fromAccountIdWithTimestamp(accountId, timestamp);
-    return this.signAuth(word, { kind: 'accountRequest', accountId: normalizeAccountId(accountId), timestamp });
+    return this.signAuth(word, { kind: 'accountRequest', accountId: normalizeAccountId(accountId), timestamp }, context);
   }
 
   async signRequest(
     accountId: string,
     timestamp: number,
     requestPayload: RequestAuthPayload,
+    context?: SignContext,
   ): Promise<string> {
     if (this.localAuthSigner?.signRequest) {
-      return this.localAuthSigner.signRequest(accountId, timestamp, requestPayload);
+      return this.localAuthSigner.signRequest(accountId, timestamp, requestPayload, context);
     }
     return this.signAuth(AuthDigest.fromRequest(accountId, timestamp, requestPayload), {
       kind: 'accountRequest',
       accountId: normalizeAccountId(accountId),
       timestamp,
       requestPayload: requestPayload.toBytes(),
-    });
+    }, context);
   }
 
   async signCommitment(commitmentHex: string): Promise<string> {
@@ -334,50 +321,50 @@ export class MidenWalletSigner implements Signer {
    * Sign a `LookupAuthMessage` digest for the `/state/lookup` endpoint.
    * Account-less; used directly by `recoverByKey`.
    */
-  async signLookupMessage(keyCommitmentHex: string, timestampMs: number): Promise<string> {
+  async signLookupMessage(keyCommitmentHex: string, timestampMs: number, context?: SignContext): Promise<string> {
     if (this.localAuthSigner?.signLookupMessage) {
-      return this.localAuthSigner.signLookupMessage(keyCommitmentHex, timestampMs);
+      return this.localAuthSigner.signLookupMessage(keyCommitmentHex, timestampMs, context);
     }
     const digest = lookupAuthDigest(timestampMs, keyCommitmentHex);
-    return this.signAuth(digest, { kind: 'lookup', keyCommitment: normalizeHexWord(keyCommitmentHex), timestampMs });
+    return this.signAuth(digest, { kind: 'lookup', keyCommitment: normalizeHexWord(keyCommitmentHex), timestampMs }, context);
   }
 
   /**
    * Sign a session grant. Follows the same signer as request
    * authentication, so the session acts for the key Guardian already knows.
    */
-  async signSessionGrant(grant: SessionGrantFields): Promise<string> {
+  async signSessionGrant(grant: SessionGrantFields, context?: SignContext): Promise<string> {
     if (this.localAuthSigner?.signSessionGrant) {
-      return this.localAuthSigner.signSessionGrant(grant);
+      return this.localAuthSigner.signSessionGrant(grant, context);
     }
-    return this.signAuth(sessionGrantDigest(grant), { kind: 'sessionGrant', grant });
+    return this.signAuth(sessionGrantDigest(grant), { kind: 'sessionGrant', grant }, context);
   }
 
   /** Sign a session revoke-all with the same signer as request authentication. */
-  async signSessionRevokeAll(signerCommitment: string, timestampMs: number): Promise<string> {
+  async signSessionRevokeAll(signerCommitment: string, timestampMs: number, context?: SignContext): Promise<string> {
     if (this.localAuthSigner?.signSessionRevokeAll) {
-      return this.localAuthSigner.signSessionRevokeAll(signerCommitment, timestampMs);
+      return this.localAuthSigner.signSessionRevokeAll(signerCommitment, timestampMs, context);
     }
     // The request names the commitment the digest commits to: the one whose sessions end.
     return this.signAuth(sessionRevokeAllDigest(signerCommitment, timestampMs), {
       kind: 'sessionRevokeAll',
       signerCommitment: normalizeHexWord(signerCommitment),
       timestampMs,
-    });
+    }, context);
   }
 
   /**
    * Sign a Guardian authentication digest: through the wallet's dedicated
    * request when it offers one, as a raw word otherwise.
    */
-  private async signAuth(word: AuthWord, request: AuthRequestFields): Promise<string> {
+  private async signAuth(word: AuthWord, request: AuthRequestFields, context?: SignContext): Promise<string> {
     const requestGuardianAuth = this.wallet.requestGuardianAuth?.bind(this.wallet);
     if (!requestGuardianAuth) return this.signWord(word);
     const digest = normalizeHexWord(wordToHex(word as never));
     return this.acceptCosignature(
       await requestGuardianAuth({
         version: 1,
-        ...this.endpointField(),
+        ...this.endpointField(context?.guardianEndpoint),
         signerCommitment: normalizeHexWord(this.commitment),
         ...request,
         digest,
@@ -386,8 +373,14 @@ export class MidenWalletSigner implements Signer {
     );
   }
 
-  private endpointField(): { guardianEndpoint?: string } {
-    return this.endpoint === undefined ? {} : { guardianEndpoint: this.endpoint };
+  /**
+   * The Guardian a request names: the one the caller says it goes to (a
+   * `GuardianHttpClient` always says), else the one the signer was built with.
+   * One signer can serve several clients, so it keeps no current Guardian.
+   */
+  private endpointField(requestEndpoint: string | undefined): { guardianEndpoint?: string } {
+    const endpoint = nonBlank(requestEndpoint) ?? this.configuredEndpoint;
+    return endpoint === undefined ? {} : { guardianEndpoint: endpoint };
   }
 
   /**
@@ -465,6 +458,11 @@ export class MidenWalletSigner implements Signer {
 }
 
 type AuthWord = { toFelts: () => Array<{ asInt: () => bigint }> };
+
+/** An empty or blank endpoint is not one: it is left out of the requests. */
+function nonBlank(endpoint: string | undefined): string | undefined {
+  return endpoint?.trim() || undefined;
+}
 
 /** A hex account id as `0x` + lowercase hex; anything else (a Bech32 address) as given. */
 function normalizeAccountId(accountId: string): string {

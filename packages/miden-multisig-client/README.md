@@ -260,7 +260,7 @@ const signer = new MidenWalletSigner(
 
 - `requestGuardianAuth` receives a `WalletGuardianAuthRequest`: its `kind`, the
   fields that kind is made of, the signer's key commitment, the Guardian
-  endpoint when you gave a non-empty one, and the `digest` the signer computed.
+  endpoint (see below), and the `digest` the signer computed.
   The request timestamps (`accountRequest.timestamp`, `lookup.timestampMs`,
   `sessionRevokeAll.timestampMs`) are Unix milliseconds. A session grant's
   `grant.issuedAt` and `grant.expiresAt` are Unix seconds, forwarded unchanged
@@ -286,9 +286,12 @@ accepted, and the key is then recovered from the signature, as on the
 with its recovery byte. A 64-byte signature cannot be recovered: reading the
 signer's `publicKey` then fails, naming the missing recovery byte.
 
-After a Guardian switch, `Multisig.setGuardianClient` gives a signer built with
-`guardianEndpoint` the new Guardian's endpoint, so the wallet shows the Guardian
-the requests go to. A signer built without one keeps sending none.
+Each request names the Guardian it goes to: the base URL of the
+`GuardianHttpClient` (or multisig) that asked for the signature, passed with the
+request (`SignContext`, `ProposalToSign.guardianEndpoint`). One signer can serve
+several multisigs and clients, and after a Guardian switch the requests of the
+switched multisig name the new Guardian. The `guardianEndpoint` option is used
+only for a request that comes without one, such as a direct call.
 
 With `requestProposalApproval` present, the multisig client approves proposals
 through `Signer.signProposal`, which carries the summary, and `signCommitment`

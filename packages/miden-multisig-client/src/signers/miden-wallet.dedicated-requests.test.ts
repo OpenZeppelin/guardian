@@ -365,24 +365,33 @@ describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
     expect(w.requestProposalApproval.mock.calls[0][0]).toMatchObject({ multisigAccountId: 'mtst1qpzv4s7r9xd' });
   });
 
-  it('names the Guardian it is rebound to in both requests, and none once the endpoint is cleared', async () => {
+  it('names the Guardian each request goes to, so a signer shared by two clients names each one', async () => {
     const w = wallet();
     const signer = new MidenWalletSigner(w, C, 'falcon', undefined, undefined, {
-      guardianEndpoint: 'https://old-guardian.example',
+      guardianEndpoint: 'https://configured.example',
     });
     const proposal = { commitment: '0x' + 'cc'.repeat(32), txSummary: 'c3VtbWFyeQ==', accountId: ACCOUNT };
 
-    signer.setGuardianEndpoint('https://new-guardian.example');
-    await signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD);
+    await signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD, { guardianEndpoint: 'https://a.example' });
+    await signer.signLookupMessage('0x' + 'dd'.repeat(32), 1_700_000_000_001, { guardianEndpoint: 'https://b.example' });
+    await signer.signSessionGrant(GRANT, { guardianEndpoint: 'https://a.example' });
+    await signer.signSessionRevokeAll(C, 1_700_000_000_002, { guardianEndpoint: 'https://b.example' });
+    await signer.signAccountIdWithTimestamp(ACCOUNT, 1_700_000_000_003);
+    await signer.signProposal!({ ...proposal, guardianEndpoint: 'https://b.example' });
     await signer.signProposal!(proposal);
-    expect(w.requestGuardianAuth.mock.calls[0][0]).toMatchObject({ guardianEndpoint: 'https://new-guardian.example' });
-    expect(w.requestProposalApproval.mock.calls[0][0]).toMatchObject({ guardianEndpoint: 'https://new-guardian.example' });
 
-    signer.setGuardianEndpoint(' ');
-    await signer.signRequest(ACCOUNT, 1_700_000_000_001, PAYLOAD);
-    await signer.signProposal!(proposal);
-    expect(w.requestGuardianAuth.mock.calls[1][0]).not.toHaveProperty('guardianEndpoint');
-    expect(w.requestProposalApproval.mock.calls[1][0]).not.toHaveProperty('guardianEndpoint');
+    expect(w.requestGuardianAuth.mock.calls.map(([request]) => request.guardianEndpoint)).toEqual([
+      'https://a.example',
+      'https://b.example',
+      'https://a.example',
+      'https://b.example',
+      // Without a client's word, the endpoint the signer was built with.
+      'https://configured.example',
+    ]);
+    expect(w.requestProposalApproval.mock.calls.map(([request]) => request.guardianEndpoint)).toEqual([
+      'https://b.example',
+      'https://configured.example',
+    ]);
   });
 
   it('omits an empty or blank Guardian endpoint instead of forwarding it', async () => {

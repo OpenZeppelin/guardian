@@ -12,11 +12,16 @@ export interface Signer {
   readonly requestAuthFormat?: 'eip712';
   /** Tags an ECDSA proposal approval as an EIP-712 transaction-summary signature. */
   readonly proposalMessageFormat?: 'eip712';
-  signAccountIdWithTimestamp(accountId: string, timestamp: number): Promise<string> | string;
+  signAccountIdWithTimestamp(
+    accountId: string,
+    timestamp: number,
+    context?: SignContext
+  ): Promise<string> | string;
   signRequest?(
     accountId: string,
     timestamp: number,
-    requestPayload: RequestAuthPayload
+    requestPayload: RequestAuthPayload,
+    context?: SignContext
   ): Promise<string> | string;
   signCommitment(commitmentHex: string): Promise<string> | string;
 
@@ -42,7 +47,8 @@ export interface Signer {
    */
   signLookupMessage?(
     keyCommitmentHex: string,
-    timestampMs: number
+    timestampMs: number,
+    context?: SignContext
   ): Promise<string> | string;
 
   /**
@@ -51,7 +57,7 @@ export interface Signer {
    * signers sign readable `GuardianSession` typed data. The canonical
    * implementation lives in `@openzeppelin/miden-multisig-client`.
    */
-  signSessionGrant?(grant: SessionGrantFields): Promise<string> | string;
+  signSessionGrant?(grant: SessionGrantFields, context?: SignContext): Promise<string> | string;
 
   /**
    * Sign the account-less revoke-all message for `POST /session/revoke-all`,
@@ -60,8 +66,20 @@ export interface Signer {
    */
   signSessionRevokeAll?(
     signerCommitment: string,
-    timestampMs: number
+    timestampMs: number,
+    context?: SignContext
   ): Promise<string> | string;
+}
+
+/**
+ * What the caller of a signer knows about the request being signed. A signer
+ * may show it; it is not part of what is signed. One signer can serve several
+ * GUARDIAN clients, so this travels with each request instead of living on
+ * the signer.
+ */
+export interface SignContext {
+  /** Base URL of the GUARDIAN the signed request goes to. */
+  guardianEndpoint?: string;
 }
 
 /** A proposal as a signer that shows it before signing receives it. */
@@ -72,6 +90,8 @@ export interface ProposalToSign {
   txSummary: string;
   /** Hex id of the multisig account the proposal belongs to. */
   accountId: string;
+  /** Base URL of the GUARDIAN the approval goes to, when the caller has one. */
+  guardianEndpoint?: string;
 }
 
 /**

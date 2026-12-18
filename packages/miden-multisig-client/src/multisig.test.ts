@@ -5,7 +5,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { isProposalActionable, type Proposal, type ProposalType } from './types/proposal.js';
 import type { ProcedureName } from './procedures.js';
 import { Multisig } from './multisig.js';
-import { MidenWalletSigner } from './signers/miden-wallet.js';
 import {
   GuardianExecutionRefusedError,
   LocalExecutionRequiredError,
@@ -2369,6 +2368,48 @@ describe('Multisig', () => {
       const signed = multisig.listProposals().find((p) => p.id === proposalId);
       expect(signed?.signatures).toHaveLength(2);
       expect(signed?.status).toBe('pending');
+    });
+
+    it('is each multisig\'s own, after one of two multisigs sharing a signer switches', async () => {
+      const signer: Signer = {
+        ...mockSigner,
+        signProposal: vi.fn().mockResolvedValue('0x' + 'b'.repeat(128)),
+      };
+      const config = {
+        threshold: 2,
+        signerCommitments: [signer.commitment, '0x' + 'a'.repeat(64)],
+        guardianCommitment: '0x' + 'c'.repeat(64),
+      };
+      const proposalId = '0x' + 'c'.repeat(64);
+      mockWebClient.accounts.get.mockResolvedValue(mockedAccount(LOCAL_ACCOUNT_COMMITMENT, 1));
+      mockDetectConfig.mockReturnValue({
+        threshold: 2,
+        numSigners: 2,
+        signerCommitments: config.signerCommitments,
+        guardianCommitment: config.guardianCommitment,
+        vaultBalances: [],
+        procedureThresholds: new Map(),
+      });
+
+      const switched = createTestMultisig(config, signer, '0x' + 'a'.repeat(30));
+      guardian = new GuardianHttpClient('http://kept-guardian:3000');
+      guardian.setSigner(signer);
+      const kept = createTestMultisig(config, signer, '0x' + 'a'.repeat(30));
+      switched.setGuardianClient(new GuardianHttpClient('http://new-guardian:3000'));
+
+      for (const multisig of [kept, switched]) {
+        mockFetch.mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ proposals: [pendingDeltaProposal('AQID')] }),
+        });
+        await multisig.syncProposals();
+        await multisig.signProposalOffline(proposalId);
+      }
+
+      expect(vi.mocked(signer.signProposal!).mock.calls.map(([proposal]) => proposal.guardianEndpoint)).toEqual([
+        'http://kept-guardian:3000',
+        'http://new-guardian:3000',
+      ]);
     });
 
     it('checks offline signatures against the signer set after its chain sync', async () => {
@@ -6171,62 +6212,6 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
         multisig.createP2idProposal('0xrecipient', '0xfaucet', 100n),
       ).rejects.toThrow(/too large to label a proposal with as a number; pass options\.nonce/);
       expect(proposalPushes()).toEqual([]);
-    });
-  });
-
-  describe('setGuardianClient', () => {
-    it('makes a wallet signer name the new GUARDIAN in its next request', async () => {
-      const wallet = {
-        signBytes: vi.fn(),
-        requestProposalApproval: vi.fn(async (request: { commitment: string }) => ({
-          signature: '0x' + 'ab'.repeat(1524),
-          scheme: 'falcon' as const,
-          signedCommitment: request.commitment,
-        })),
-      };
-      const signer = new MidenWalletSigner(wallet, '0x' + '1'.repeat(64), 'falcon', undefined, undefined, {
-        guardianEndpoint: 'http://localhost:3000',
-      });
-      const multisig = createTestMultisig(
-        {
-          threshold: 1,
-          signerCommitments: ['0x' + '1'.repeat(64)],
-          guardianCommitment: '0x' + 'c'.repeat(64),
-        },
-        signer,
-      );
-
-      multisig.setGuardianClient(new GuardianHttpClient('http://other-guardian:3000'));
-      await signer.signProposal!({ commitment: '0x' + 'c'.repeat(64), txSummary: 'AQID', accountId: multisig.accountId });
-
-      expect(wallet.requestProposalApproval).toHaveBeenCalledWith(
-        expect.objectContaining({ guardianEndpoint: 'http://other-guardian:3000' }),
-      );
-    });
-
-    it('leaves a wallet signer that names no GUARDIAN naming none', async () => {
-      const wallet = {
-        signBytes: vi.fn(),
-        requestProposalApproval: vi.fn(async (request: { commitment: string }) => ({
-          signature: '0x' + 'ab'.repeat(1524),
-          scheme: 'falcon' as const,
-          signedCommitment: request.commitment,
-        })),
-      };
-      const signer = new MidenWalletSigner(wallet, '0x' + '1'.repeat(64), 'falcon');
-      const multisig = createTestMultisig(
-        {
-          threshold: 1,
-          signerCommitments: ['0x' + '1'.repeat(64)],
-          guardianCommitment: '0x' + 'c'.repeat(64),
-        },
-        signer,
-      );
-
-      multisig.setGuardianClient(new GuardianHttpClient('http://other-guardian:3000'));
-      await signer.signProposal!({ commitment: '0x' + 'c'.repeat(64), txSummary: 'AQID', accountId: multisig.accountId });
-
-      expect(wallet.requestProposalApproval.mock.calls[0][0]).not.toHaveProperty('guardianEndpoint');
     });
   });
 

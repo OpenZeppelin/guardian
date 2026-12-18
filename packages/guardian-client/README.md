@@ -51,6 +51,11 @@ const signer: Signer = {
 client.setSigner(signer);
 ```
 
+Each wallet-signed request also passes the signer a last argument, a
+`SignContext` whose `guardianEndpoint` is this client's base URL (`client.endpoint`).
+It is not signed; a signer that shows what it signs (a wallet) can name the
+Guardian the request goes to, even when one signer serves several clients.
+
 ### Sessions
 
 When the Guardian advertises `sessions` on `getStatus()`, a wallet can sign one
