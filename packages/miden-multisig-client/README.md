@@ -216,19 +216,39 @@ handle `null`.
 
 #### Wallets that refuse raw words
 
-A wallet may refuse `signBytes(data, 'word')`, because it will not sign what it
-cannot show (Bread 1.18.1 and later does, for every account type). Such a
-wallet offers dedicated requests instead, and `MidenWalletSigner` uses them
-when the wallet object passed to it has them:
+Bread 1.18.1 and later no longer signs `signBytes(data, 'word')` as a raw
+word: it refuses it for Guardian accounts, and signs a domain-separated
+commitment instead for single-key accounts. Neither gives a signature Guardian
+or the multisig account accepts. Such a wallet offers dedicated requests, and
+`MidenWalletSigner` uses them when the wallet object passed to it has them.
+
+The signer takes two plain functions that answer with hex strings. Bread's
+injected provider names the approval request `requestMultisigProposalApproval`
+and returns byte arrays, so an app maps it like this:
 
 ```typescript
+const hex = (bytes: Uint8Array) =>
+  '0x' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+const toCosignature = (answer: {
+  signature: Uint8Array;
+  scheme: 'ecdsa' | 'falcon';
+  publicKey?: Uint8Array;
+  signedCommitment: Uint8Array;
+}) => ({
+  signature: hex(answer.signature),
+  scheme: answer.scheme,
+  ...(answer.publicKey ? { publicKey: hex(answer.publicKey) } : {}),
+  signedCommitment: hex(answer.signedCommitment),
+});
+
 const signer = new MidenWalletSigner(
   {
-    signBytes: (data, kind) => adapter.signBytes(data, kind),
+    signBytes: (data, kind) => wallet.signBytes(data, kind),
     // Guardian authentication: an account request, a lookup, a session grant or a revoke-all.
-    requestGuardianAuth: (request) => adapter.requestGuardianAuth(request),
+    requestGuardianAuth: async (request) => toCosignature(await wallet.requestGuardianAuth(request)),
     // Proposal approval: the wallet receives the transaction summary and shows it.
-    requestProposalApproval: (request) => adapter.requestProposalApproval(request),
+    requestProposalApproval: async (request) =>
+      toCosignature(await wallet.requestMultisigProposalApproval(request)),
   },
   commitment,
   scheme,
@@ -238,25 +258,34 @@ const signer = new MidenWalletSigner(
 );
 ```
 
-The adapter calls above stand for whatever your wallet adapter names them; the
-signer only needs the two functions.
-
 - `requestGuardianAuth` receives a `WalletGuardianAuthRequest`: its `kind`, the
   fields that kind is made of, the signer's key commitment, the Guardian
-  endpoint when you gave one, and the `digest` the signer computed.
+  endpoint when you gave a non-empty one, and the `digest` the signer computed.
+  Timestamps are Unix milliseconds.
 - `requestProposalApproval` receives a `WalletProposalApprovalRequest`: the
   base64 transaction summary, its commitment, the multisig account id, and the
   same key commitment and endpoint.
 - Both return a `WalletCosignature`: the raw signature in hex (no scheme tag
-  byte), the scheme, the commitment the wallet signed, and for ECDSA the public
-  key.
+  byte), the scheme, the commitment the wallet signed, and for ECDSA the
+  compressed public key.
 
-The signer rejects an answer whose `signedCommitment` is not the one it
-requested, whose scheme is not the signer's, or whose ECDSA public key does not
-match the signer's commitment. With `requestProposalApproval` present, the
-multisig client approves proposals through `Signer.signProposal`, which carries
-the summary, and `signCommitment` throws: the wallet has nothing to show for a
-bare commitment. A wallet without these functions is used as before.
+The signer sends commitments as `0x` + lowercase 32-byte hex and hex account
+ids as `0x` + lowercase hex. It rejects an answer whose `signedCommitment` is
+not the one it requested, whose scheme is not the signer's, or whose ECDSA
+public key does not match the signer's commitment (or the `publicKey` the
+signer was given). An ECDSA answer without a public key is accepted, and the key
+is then recovered from the signature, as on the `signBytes` path.
+
+With `requestProposalApproval` present, the multisig client approves proposals
+through `Signer.signProposal`, which carries the summary, and `signCommitment`
+throws: the wallet has nothing to show for a bare commitment. A wallet without
+these functions is used as before.
+
+Bread also checks what it is given: `guardianEndpoint` must be `https://` (or
+`http://` on localhost) without credentials, query or fragment, and a session
+grant's `origin` must be exactly the calling page's origin. `startGuardianSession`
+still asks for `confirm` for such a signer; since the wallet shows the grant
+itself, an app can pass `confirm: () => true`.
 
 The nested `prover` configuration is optional. Without it, the injected Miden
 client's prover is preserved. By default, cloneable remote provers get two total

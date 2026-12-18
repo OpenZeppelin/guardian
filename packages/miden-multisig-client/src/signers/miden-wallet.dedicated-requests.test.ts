@@ -8,6 +8,7 @@ import type {
 } from './miden-wallet.js';
 import type { Signer } from '../types.js';
 import { buildGuardianSignatureFromSigner } from '../multisig/signing.js';
+import { EcdsaFormat } from '../utils/ecdsa.js';
 
 vi.mock('@miden-sdk/miden-sdk', () => ({
   Word: {
@@ -50,6 +51,7 @@ vi.mock('@miden-sdk/miden-sdk', () => ({
 // The mocked SDK hashes everything to this word, so it is the digest of every request.
 const DIGEST = '0x' + 'bb'.repeat(32);
 const ACCOUNT = '0x' + 'aa'.repeat(15);
+const C = '0x' + '12'.repeat(32);
 const PAYLOAD = { toBytes: () => new Uint8Array([1, 2, 3, 4]) } as never;
 const GRANT = {
   signerCommitment: '0x' + '11'.repeat(32),
@@ -58,8 +60,8 @@ const GRANT = {
   issuedAt: 1_700_000_000,
   expiresAt: 1_700_003_600,
   guardianCommitment: '0x' + '33'.repeat(32),
-  environment: 'testnet',
-} as never;
+  network: 'testnet',
+};
 
 function wallet(reply: Partial<WalletCosignature> = {}) {
   const cosignature = (signedCommitment: string): WalletCosignature => ({
@@ -80,7 +82,7 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
 
   it('authenticates an account request by naming it, not by sending a raw word', async () => {
     const w = wallet();
-    const signer = new MidenWalletSigner(w, '0xcommitment', 'falcon', undefined, undefined, {
+    const signer = new MidenWalletSigner(w, C, 'falcon', undefined, undefined, {
       guardianEndpoint: 'https://guardian.example',
     });
 
@@ -90,7 +92,7 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
       version: 1,
       kind: 'accountRequest',
       guardianEndpoint: 'https://guardian.example',
-      signerCommitment: '0xcommitment',
+      signerCommitment: C,
       accountId: ACCOUNT,
       timestamp: 1_700_000_000,
       requestPayload: new Uint8Array([1, 2, 3, 4]),
@@ -101,12 +103,12 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
 
   it('authenticates a request without a payload as an account request too', async () => {
     const w = wallet();
-    const signer = new MidenWalletSigner(w, '0xcommitment', 'falcon');
+    const signer = new MidenWalletSigner(w, C, 'falcon');
     await signer.signAccountIdWithTimestamp(ACCOUNT, 1_700_000_000);
     expect(w.requestGuardianAuth).toHaveBeenCalledWith({
       version: 1,
       kind: 'accountRequest',
-      signerCommitment: '0xcommitment',
+      signerCommitment: C,
       accountId: ACCOUNT,
       timestamp: 1_700_000_000,
       digest: DIGEST,
@@ -115,7 +117,7 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
 
   it('names a lookup, a session grant and a revoke-all for what they are', async () => {
     const w = wallet();
-    const signer = new MidenWalletSigner(w, '0xcommitment', 'falcon');
+    const signer = new MidenWalletSigner(w, C, 'falcon');
     const key = '0x' + '44'.repeat(32);
 
     await signer.signLookupMessage(key, 1_700_000_000_000);
@@ -123,16 +125,17 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
     await signer.signSessionRevokeAll(key, 1_700_000_000_001);
 
     expect(w.requestGuardianAuth.mock.calls.map(([request]) => request)).toEqual([
-      { version: 1, kind: 'lookup', signerCommitment: '0xcommitment', keyCommitment: key, timestampMs: 1_700_000_000_000, digest: DIGEST },
-      { version: 1, kind: 'sessionGrant', signerCommitment: '0xcommitment', grant: GRANT, digest: DIGEST },
-      { version: 1, kind: 'sessionRevokeAll', signerCommitment: '0xcommitment', timestampMs: 1_700_000_000_001, digest: DIGEST },
+      { version: 1, kind: 'lookup', signerCommitment: C, keyCommitment: key, timestampMs: 1_700_000_000_000, digest: DIGEST },
+      { version: 1, kind: 'sessionGrant', signerCommitment: C, grant: GRANT, digest: DIGEST },
+      // The commitment hashed into the digest, which is the one whose sessions end.
+      { version: 1, kind: 'sessionRevokeAll', signerCommitment: key, timestampMs: 1_700_000_000_001, digest: DIGEST },
     ]);
     expect(w.signBytes).not.toHaveBeenCalled();
   });
 
   it('approves a proposal by handing the wallet its transaction summary', async () => {
     const w = wallet();
-    const signer = new MidenWalletSigner(w, '0xcommitment', 'falcon', undefined, undefined, {
+    const signer = new MidenWalletSigner(w, C, 'falcon', undefined, undefined, {
       guardianEndpoint: 'https://guardian.example',
     });
     const commitment = '0x' + 'cc'.repeat(32);
@@ -146,20 +149,20 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
       commitment,
       multisigAccountId: ACCOUNT,
       guardianEndpoint: 'https://guardian.example',
-      signerCommitment: '0xcommitment',
+      signerCommitment: C,
     });
     expect(w.signBytes).not.toHaveBeenCalled();
   });
 
   it('refuses to sign a bare proposal commitment: such a wallet signs only what it can show', async () => {
-    const signer = new MidenWalletSigner(wallet(), '0xcommitment', 'falcon');
+    const signer = new MidenWalletSigner(wallet(), C, 'falcon');
     await expect(signer.signCommitment('0x' + 'cc'.repeat(32))).rejects.toThrow(
       'MidenWalletSigner: this wallet approves a proposal only with its transaction summary',
     );
   });
 
   it('rejects a signature over anything but the digest it asked for', async () => {
-    const signer = new MidenWalletSigner(wallet({ signedCommitment: '0x' + 'ee'.repeat(32) }), '0xcommitment', 'falcon');
+    const signer = new MidenWalletSigner(wallet({ signedCommitment: '0x' + 'ee'.repeat(32) }), C, 'falcon');
     await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).rejects.toThrow(
       'MidenWalletSigner: the wallet signed 0x' + 'ee'.repeat(32) + ', not the requested ' + DIGEST,
     );
@@ -169,12 +172,12 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
   });
 
   it('accepts the signed commitment in any hex spelling', async () => {
-    const signer = new MidenWalletSigner(wallet({ signedCommitment: 'BB'.repeat(32) }), '0xcommitment', 'falcon');
+    const signer = new MidenWalletSigner(wallet({ signedCommitment: 'BB'.repeat(32) }), C, 'falcon');
     await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe('0x' + 'ab'.repeat(8));
   });
 
   it('rejects a signature made with the other scheme', async () => {
-    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa' }), '0xcommitment', 'falcon');
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa' }), C, 'falcon');
     await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).rejects.toThrow(
       'MidenWalletSigner: the wallet signed with ecdsa but this signer is configured for falcon; select ecdsa.',
     );
@@ -183,13 +186,13 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
   it('takes the ECDSA public key the wallet returns, so none has to be recovered', async () => {
     // The secp256k1 generator point, compressed.
     const publicKey = '0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
-    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey }), '0xcommitment', 'ecdsa');
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey }), C, 'ecdsa');
     await signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD);
     expect(signer.publicKey).toBe(publicKey);
   });
 
   it('rejects an ECDSA reply whose public key is not a key', async () => {
-    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: '0x1234' }), '0xcommitment', 'ecdsa');
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: '0x1234' }), C, 'ecdsa');
     await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).rejects.toThrow('invalid ECDSA public key');
   });
 
@@ -203,14 +206,14 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
       signRequest: vi.fn().mockResolvedValue('0xlocalsig'),
       signCommitment: vi.fn(),
     };
-    const signer = new MidenWalletSigner(w, '0xcommitment', 'ecdsa', local);
+    const signer = new MidenWalletSigner(w, C, 'ecdsa', local);
     await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe('0xlocalsig');
     expect(w.requestGuardianAuth).not.toHaveBeenCalled();
   });
 
   it('keeps signing raw words for a wallet without the dedicated requests', async () => {
     const plain = { signBytes: vi.fn().mockResolvedValue(new Uint8Array([0x00, 0x01, 0x02])) };
-    const signer = new MidenWalletSigner(plain, '0xcommitment', 'falcon');
+    const signer = new MidenWalletSigner(plain, C, 'falcon');
     await signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD);
     await signer.signCommitment('0x' + 'cc'.repeat(32));
     expect(plain.signBytes).toHaveBeenCalledTimes(2);
@@ -232,5 +235,90 @@ describe('buildGuardianSignatureFromSigner', () => {
   it('signs the commitment with every other signer', async () => {
     const signer: Signer = { ...base, signCommitment: vi.fn().mockResolvedValue('0xfromcommitment') };
     await expect(buildGuardianSignatureFromSigner(signer, '0xc', proposal)).resolves.toEqual({ scheme: 'falcon', signature: '0xfromcommitment' });
+  });
+});
+
+describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const G = '0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+
+  it('sends commitments as 0x-prefixed lowercase 32-byte hex and account ids as 0x-prefixed lowercase hex', async () => {
+    const w = wallet();
+    const signer = new MidenWalletSigner(w, 'AB'.repeat(16), 'falcon', undefined, undefined, {
+      guardianEndpoint: 'https://guardian.example',
+    });
+    await signer.signRequest('0xAA' + 'aa'.repeat(14), 1_700_000_000_000, PAYLOAD);
+    await signer.signLookupMessage('CD'.repeat(32), 1_700_000_000_000);
+    await signer.signProposal!({ commitment: 'EF'.repeat(32), txSummary: 'c3VtbWFyeQ==', accountId: 'AA'.repeat(15) });
+
+    const [auth, lookup] = w.requestGuardianAuth.mock.calls.map(([request]) => request);
+    expect(auth).toMatchObject({ signerCommitment: '0x' + '00'.repeat(16) + 'ab'.repeat(16), accountId: '0x' + 'aa'.repeat(15) });
+    expect(lookup).toMatchObject({ keyCommitment: '0x' + 'cd'.repeat(32) });
+    expect(w.requestProposalApproval.mock.calls[0][0]).toMatchObject({
+      commitment: '0x' + 'ef'.repeat(32),
+      multisigAccountId: '0x' + 'aa'.repeat(15),
+      signerCommitment: '0x' + '00'.repeat(16) + 'ab'.repeat(16),
+    });
+  });
+
+  it('leaves a Bech32 account id as it is', async () => {
+    const w = wallet();
+    const signer = new MidenWalletSigner(w, C, 'falcon');
+    await signer.signRequest('mtst1qpzv4s7r9xd', 1_700_000_000_000, PAYLOAD);
+    expect(w.requestGuardianAuth.mock.calls[0][0]).toMatchObject({ accountId: 'mtst1qpzv4s7r9xd' });
+  });
+
+  it('omits an empty or blank Guardian endpoint instead of forwarding it', async () => {
+    for (const guardianEndpoint of ['', '   ']) {
+      const w = wallet();
+      const signer = new MidenWalletSigner(w, C, 'falcon', undefined, undefined, { guardianEndpoint });
+      await signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD);
+      expect(w.requestGuardianAuth.mock.calls[0][0]).not.toHaveProperty('guardianEndpoint');
+    }
+  });
+
+  it('recovers the ECDSA key from the signature when the wallet returns none', async () => {
+    const message = new Uint8Array(32).fill(7);
+    const recovered = '0x02' + '9'.repeat(64);
+    const recover = vi.spyOn(EcdsaFormat, 'recoverCompressedPublicKeyHex').mockReturnValue(recovered);
+    const signed = '0x' + Buffer.from(message).toString('hex');
+    const signer = new MidenWalletSigner(
+      wallet({ scheme: 'ecdsa', signedCommitment: signed, signature: '0x' + '11'.repeat(65) }),
+      C,
+      'ecdsa',
+    );
+    // The mocked SDK digests every request to DIGEST, so request exactly what the wallet signed.
+    const signerWithDigest = signer as unknown as { signAuth: (w: unknown, r: unknown) => Promise<string> };
+    await signerWithDigest.signAuth(
+      { toHex: () => signed, toFelts: () => [] },
+      { kind: 'sessionRevokeAll', timestampMs: 1 },
+    );
+    expect(() => signer.publicKey).not.toThrow('not available yet');
+    expect(recover).toHaveBeenCalledWith(message, new Uint8Array(65).fill(0x11));
+    recover.mockRestore();
+  });
+
+  it('keeps no ECDSA key from the wallet when it does not match the commitment', async () => {
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: G }), C, 'ecdsa');
+    const internals = signer as unknown as { verifyAndCache: (k: string, r: boolean) => string; walletPublicKey: string | null };
+    const original = internals.verifyAndCache.bind(signer);
+    internals.verifyAndCache = () => { throw new Error('MidenWalletSigner: the ECDSA public key does not match the signer commitment.'); };
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD)).rejects.toThrow('does not match the signer commitment');
+    expect(internals.walletPublicKey).toBeNull();
+    internals.verifyAndCache = original;
+  });
+
+  it('rejects a wallet key that differs from the key the signer was given', async () => {
+    const other = '0x02' + 'c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5';
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: other }), C, 'ecdsa', undefined, G);
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD)).rejects.toThrow(
+      'MidenWalletSigner: the wallet signed with another ECDSA key than the one this signer was given.',
+    );
+  });
+
+  it('accepts the wallet key when it is the key the signer was given, in any encoding', async () => {
+    const uncompressed = EcdsaFormat.validatePublicKeyHex(G) ? G : G;
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: uncompressed.toUpperCase().replace('0X', '0x') }), C, 'ecdsa', undefined, G);
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD)).resolves.toBe('0x' + 'ab'.repeat(8));
   });
 });
