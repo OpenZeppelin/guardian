@@ -261,20 +261,34 @@ const signer = new MidenWalletSigner(
 - `requestGuardianAuth` receives a `WalletGuardianAuthRequest`: its `kind`, the
   fields that kind is made of, the signer's key commitment, the Guardian
   endpoint when you gave a non-empty one, and the `digest` the signer computed.
-  Timestamps are Unix milliseconds.
+  The request timestamps (`accountRequest.timestamp`, `lookup.timestampMs`,
+  `sessionRevokeAll.timestampMs`) are Unix milliseconds. A session grant's
+  `grant.issuedAt` and `grant.expiresAt` are Unix seconds, forwarded unchanged
+  from the grant.
 - `requestProposalApproval` receives a `WalletProposalApprovalRequest`: the
   base64 transaction summary, its commitment, the multisig account id, and the
   same key commitment and endpoint.
 - Both return a `WalletCosignature`: the raw signature in hex (no scheme tag
-  byte), the scheme, the commitment the wallet signed, and for ECDSA the
-  compressed public key.
+  byte; 1524 bytes for Falcon, 64 or 65 bytes `r||s||v` for ECDSA), the
+  scheme, the commitment the wallet signed, and for ECDSA the compressed public
+  key.
 
 The signer sends commitments as `0x` + lowercase 32-byte hex and hex account
 ids as `0x` + lowercase hex. It rejects an answer whose `signedCommitment` is
-not the one it requested, whose scheme is not the signer's, or whose ECDSA
-public key does not match the signer's commitment (or the `publicKey` the
-signer was given). An ECDSA answer without a public key is accepted, and the key
-is then recovered from the signature, as on the `signBytes` path.
+not the one it requested, whose scheme is not the signer's, whose signature is
+not hex of the scheme's length or still starts with the scheme tag byte, or
+whose ECDSA public key does not match the signer's commitment (or the
+`publicKey` the signer was given, or the key an earlier answer carried). The
+key is checked against the commitment before it is kept, so the Miden SDK must
+be initialized when the wallet answers. An ECDSA answer without a public key is
+accepted, and the key is then recovered from the signature, as on the
+`signBytes` path; for that the signature must be the 65-byte `r||s||v` form
+with its recovery byte. A 64-byte signature cannot be recovered: reading the
+signer's `publicKey` then fails, naming the missing recovery byte.
+
+After a Guardian switch, `Multisig.setGuardianClient` gives a signer built with
+`guardianEndpoint` the new Guardian's endpoint, so the wallet shows the Guardian
+the requests go to. A signer built without one keeps sending none.
 
 With `requestProposalApproval` present, the multisig client approves proposals
 through `Signer.signProposal`, which carries the summary, and `signCommitment`
