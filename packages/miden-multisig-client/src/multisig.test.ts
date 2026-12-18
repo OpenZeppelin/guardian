@@ -11847,6 +11847,23 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       if (settlements > 0) expect(discardFailed).toHaveBeenCalledWith(proposalId, finished);
     });
 
+    it('keeps the pending transaction when a request still under way does not settle before the deadline', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue(null);
+      vi.spyOn((multisig as any).pendingExecutions, 'takeAttempt').mockResolvedValue(null);
+      execute.mockImplementationOnce(() => new Promise<ProposalExecution>(() => undefined));
+      const failed = { ...accepted, state: 'failed', attempt: 1 } as unknown as ProposalExecution;
+      vi.spyOn(guardian, 'getDeltaProposalExecution').mockResolvedValue(failed);
+      const discardFailed = vi.spyOn((multisig as any).pendingExecutions, 'discardFailed').mockResolvedValue(true);
+
+      void multisig.requestGuardianExecution(proposalId);
+      await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+
+      await expect(multisig.waitForGuardianExecution(proposalId, { deadlineMs: 50 })).resolves.toBe(failed);
+      expect(discardFailed).not.toHaveBeenCalled();
+    });
+
     it('keeps the attempt GUARDIAN answered with, taking the previous one before asking', async () => {
       const { multisig, execute } = holding(publicP2id);
       vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});

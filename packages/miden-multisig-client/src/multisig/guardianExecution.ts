@@ -357,7 +357,8 @@ export class ExecutionWait {
     }
   }
 
-  private remainingMs(runtime: WaitRuntime): number {
+  /** The time left before the deadline, on `runtime`'s clock. */
+  remainingMs(runtime: WaitRuntime): number {
     return Math.max(0, this.options.deadlineMs - runtime.elapsedMs());
   }
 

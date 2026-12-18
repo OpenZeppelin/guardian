@@ -856,7 +856,9 @@ keeps the attempt it was answered with; a retry Guardian refused, which started 
 previous one. `waitForGuardianExecution` rolls the pending transaction back when it finds that
 attempt, or a later one, `failed`. An earlier attempt's failure, or one when no attempt is known
 (the request's answer never arrived, or the server does not report attempts), keeps it: request the
-execution again, which reports its attempt, or discard it once the app knows it cannot land. An app that polls `executionStatus` itself passes a `failed`
+execution again, which reports its attempt, or discard it once the app knows it cannot land. A
+request for the proposal still under way may start a later attempt, so the rollback waits for it,
+and keeps the transaction when it is still under way at the wait's deadline. An app that polls `executionStatus` itself passes a `failed`
 execution to `discardFailedExecution(execution)`, which applies the same rule, and calls
 `discardPendingExecution(proposalId)` once it otherwise knows the transaction cannot land. Both
 resolve with whether they rolled a pending transaction back and throw if the rollback fails, while

@@ -526,6 +526,14 @@ function assertExecutesOnPinnedBase(proposalId: string, localCommitment: string,
   return localCommitment;
 }
 
+/** Waits for an execution request under way and reports whether it settled. */
+type RequestAwait = (request: Promise<unknown>) => Promise<boolean>;
+
+const awaitWholeRequest: RequestAwait = async (request) => {
+  await request.catch(() => undefined);
+  return true;
+};
+
 /**
  * Whether `error` is a GUARDIAN up to 0.18.3 refusing the per-signer `Miden`
  * auth: its `/configure` body parser knows only the single-scheme variants and
@@ -1833,8 +1841,12 @@ export class Multisig {
         });
   }
 
-  private async rollBackFailedExecution(proposalId: string, execution: ProposalExecution): Promise<void> {
-    await this.discardFailedAttempt(proposalId, execution).catch((rollback) =>
+  private async rollBackFailedExecution(
+    proposalId: string,
+    execution: ProposalExecution,
+    awaitRequest: RequestAwait,
+  ): Promise<void> {
+    await this.discardFailedAttempt(proposalId, execution, awaitRequest).catch((rollback) =>
       console.warn(`Rolling back the pending transaction of ${proposalId} failed`, rollback),
     );
   }
@@ -1945,8 +1957,20 @@ export class Multisig {
     return this.discardFailedAttempt(execution.proposalId, execution);
   }
 
-  private async discardFailedAttempt(proposalId: string, execution: ProposalExecution): Promise<boolean> {
-    await this.executionRequests.get(normalizeHexWord(proposalId))?.catch(() => undefined);
+  /**
+   * {@link PendingGuardianExecutions.discardFailed} once the request for the proposal still under
+   * way, if any, settled: it may start the attempt the transaction lands with. `awaitRequest`
+   * reports whether it settled; while it has not, the transaction is kept.
+   */
+  private async discardFailedAttempt(
+    proposalId: string,
+    execution: ProposalExecution,
+    awaitRequest: RequestAwait = awaitWholeRequest,
+  ): Promise<boolean> {
+    const request = this.executionRequests.get(normalizeHexWord(proposalId));
+    if (request !== undefined && !(await awaitRequest(request))) {
+      return false;
+    }
     return this.queuePendingChange(async () => {
       try {
         return await this.pendingExecutions.discardFailed(proposalId, execution);
@@ -1973,18 +1997,21 @@ export class Multisig {
    * GUARDIAN reports a failure only once that attempt's transaction cannot land. A failure of an
    * earlier attempt, or one when no attempt is known, keeps the transaction: request the execution
    * again, which reports its attempt, or call {@link discardPendingExecution} once the app knows it
-   * cannot land. Status reads that fail with a retryable or
-   * transport error are retried; any other error is thrown. Past `options.deadlineMs` it throws
-   * `GuardianExecutionWaitTimeoutError`. It never requests execution, so call
-   * {@link requestGuardianExecution} first.
+   * cannot land. A request for the proposal this client still has under way may start a later
+   * attempt, so a rollback waits for it, and the transaction is kept when it is still under way at
+   * the deadline. Status reads that fail with a retryable or transport error are retried; any
+   * other error is thrown. Past `options.deadlineMs` it throws `GuardianExecutionWaitTimeoutError`.
+   * It never requests execution, so call {@link requestGuardianExecution} first.
    */
   async waitForGuardianExecution(proposalId: string, options: ExecutionWaitOptions = {}): Promise<ProposalExecution> {
-    const execution = await new ExecutionWait(proposalId, options).run(
-      () => this.guardian.getDeltaProposalExecution(this._accountId, proposalId),
-      startWaitRuntime(),
-    );
+    const wait = new ExecutionWait(proposalId, options);
+    const runtime = startWaitRuntime();
+    const execution = await wait.run(() => this.guardian.getDeltaProposalExecution(this._accountId, proposalId), runtime);
     if (execution.state === 'failed') {
-      await this.rollBackFailedExecution(proposalId, execution);
+      await this.rollBackFailedExecution(proposalId, execution, async (request) => {
+        const settled = await runtime.within(wait.remainingMs(runtime), request.catch(() => undefined));
+        return settled.kind === 'settled';
+      });
     }
     return execution;
   }
