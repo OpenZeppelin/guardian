@@ -937,8 +937,8 @@ export class Multisig {
    * so proposals orphaned by the repoint expire through the two-miss rule
    * instead of lingering.
    *
-   * A {@link MidenWalletSigner} is told the new client's endpoint, so the
-   * requests it sends the wallet name the GUARDIAN they are for.
+   * A {@link MidenWalletSigner} that names a GUARDIAN is told the new client's
+   * endpoint, so the requests it sends the wallet name the GUARDIAN they are for.
    *
    * @param guardianClient - The new GUARDIAN HTTP client
    */
@@ -965,8 +965,8 @@ export class Multisig {
   setGuardianClient(guardianClient: GuardianHttpClient): void {
     this.guardian = guardianClient;
     this.guardian.setSigner(this.signer);
-    // A wallet signer names its GUARDIAN in what it shows; keep that the one requests go to.
-    if (this.signer instanceof MidenWalletSigner) {
+    // A wallet signer that names its GUARDIAN in what it shows names the one requests go to.
+    if (this.signer instanceof MidenWalletSigner && this.signer.guardianEndpoint !== undefined) {
       this.signer.setGuardianEndpoint(guardianClient.endpoint);
     }
     this.syncGeneration += 1;

@@ -52,9 +52,8 @@ export interface WalletSigningContext {
 interface WalletGuardianAuthBase {
   version: 1;
   /**
-   * The Guardian this signer talks to, when it knows a non-empty one: the
-   * app's `guardianEndpoint` option, or after a Guardian switch the endpoint
-   * the multisig moved to.
+   * The Guardian this signer talks to, when the app gave a non-empty one;
+   * after a Guardian switch, the endpoint the multisig moved to.
    */
   guardianEndpoint?: string;
   /** Hex commitment of the key the wallet is asked to sign with. */
@@ -128,7 +127,8 @@ export interface WalletCosignature {
 export interface MidenWalletSignerOptions {
   /**
    * The Guardian this signer talks to; passed to the wallet so it can show it.
-   * `Multisig.setGuardianClient` replaces it with the new client's endpoint.
+   * When it is given, `Multisig.setGuardianClient` replaces it with the new
+   * client's endpoint.
    */
   guardianEndpoint?: string;
 }
@@ -144,7 +144,7 @@ export class MidenWalletSigner implements Signer {
   private lastSignature: Uint8Array | null = null;
   /** Whether {@link lastSignature} came from a dedicated request's answer. */
   private lastSignatureFromDedicatedAnswer = false;
-  private guardianEndpoint: string | undefined;
+  private endpoint: string | undefined;
   /**
    * Approve a proposal from its transaction summary. Defined only for a wallet
    * that offers {@link WalletSigningContext.requestProposalApproval}, so the
@@ -192,12 +192,18 @@ export class MidenWalletSigner implements Signer {
 
   /**
    * Name another Guardian in the requests this signer sends the wallet from
-   * now on. `Multisig.setGuardianClient` calls it, so after a Guardian switch
-   * the wallet shows the Guardian the requests go to. An empty or blank
-   * endpoint is not one: it is then left out of the requests.
+   * now on. `Multisig.setGuardianClient` calls it for a signer that names a
+   * Guardian, so after a Guardian switch the wallet shows the Guardian the
+   * requests go to. An empty or blank endpoint is not one: it is then left out
+   * of the requests.
    */
   setGuardianEndpoint(guardianEndpoint: string | undefined): void {
-    this.guardianEndpoint = guardianEndpoint?.trim() || undefined;
+    this.endpoint = guardianEndpoint?.trim() || undefined;
+  }
+
+  /** The Guardian this signer names in its requests, if any. */
+  get guardianEndpoint(): string | undefined {
+    return this.endpoint;
   }
 
   /**
@@ -381,7 +387,7 @@ export class MidenWalletSigner implements Signer {
   }
 
   private endpointField(): { guardianEndpoint?: string } {
-    return this.guardianEndpoint === undefined ? {} : { guardianEndpoint: this.guardianEndpoint };
+    return this.endpoint === undefined ? {} : { guardianEndpoint: this.endpoint };
   }
 
   /**

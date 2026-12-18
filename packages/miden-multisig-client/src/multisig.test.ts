@@ -6203,6 +6203,31 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
         expect.objectContaining({ guardianEndpoint: 'http://other-guardian:3000' }),
       );
     });
+
+    it('leaves a wallet signer that names no GUARDIAN naming none', async () => {
+      const wallet = {
+        signBytes: vi.fn(),
+        requestProposalApproval: vi.fn(async (request: { commitment: string }) => ({
+          signature: '0x' + 'ab'.repeat(1524),
+          scheme: 'falcon' as const,
+          signedCommitment: request.commitment,
+        })),
+      };
+      const signer = new MidenWalletSigner(wallet, '0x' + '1'.repeat(64), 'falcon');
+      const multisig = createTestMultisig(
+        {
+          threshold: 1,
+          signerCommitments: ['0x' + '1'.repeat(64)],
+          guardianCommitment: '0x' + 'c'.repeat(64),
+        },
+        signer,
+      );
+
+      multisig.setGuardianClient(new GuardianHttpClient('http://other-guardian:3000'));
+      await signer.signProposal!({ commitment: '0x' + 'c'.repeat(64), txSummary: 'AQID', accountId: multisig.accountId });
+
+      expect(wallet.requestProposalApproval.mock.calls[0][0]).not.toHaveProperty('guardianEndpoint');
+    });
   });
 
   describe('createSwitchGuardianProposal', () => {
