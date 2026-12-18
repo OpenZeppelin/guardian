@@ -1750,7 +1750,7 @@ export class Multisig {
     const readPinnedBase = async () =>
       (stored ?? (await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId))).prevCommitment;
     const recordedTransactionId = await this.recordPendingExecution(proposalId, proposal, readPinnedBase);
-    const previousAttempt = await this.pendingExecutions.takeAttempt(proposalId);
+    const previousAttempt = await this.takeAttemptBeforeRequest(proposalId, recordedTransactionId);
     let execution: ProposalExecution;
     try {
       execution = await this.guardian.executeDeltaProposal(this._accountId, proposalId);
@@ -1767,6 +1767,24 @@ export class Multisig {
       console.warn(`Keeping the requested attempt of ${proposalId} failed`, error),
     );
     return execution;
+  }
+
+  /**
+   * Forgets the attempt kept for `proposalId` before a request is sent and returns it. When it
+   * cannot be forgotten no request is sent, so the transaction this request recorded is rolled back.
+   */
+  private async takeAttemptBeforeRequest(
+    proposalId: string,
+    recordedTransactionId: string | null,
+  ): Promise<number | null> {
+    try {
+      return await this.pendingExecutions.takeAttempt(proposalId);
+    } catch (error) {
+      if (recordedTransactionId !== null) {
+        await this.rollBackRecordedExecution(proposalId, recordedTransactionId);
+      }
+      throw error;
+    }
   }
 
   /**

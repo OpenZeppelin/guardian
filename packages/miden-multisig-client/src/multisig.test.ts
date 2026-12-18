@@ -513,6 +513,11 @@ describe('Multisig', () => {
         import: vi.fn(),
         export: vi.fn(),
       },
+      settings: {
+        get: vi.fn().mockResolvedValue(null),
+        set: vi.fn().mockResolvedValue(undefined),
+        remove: vi.fn().mockResolvedValue(undefined),
+      },
     };
     mockWebClient.transactions.executeRequest.mockImplementation(
       async (accountId: unknown, request: unknown) => {
@@ -11871,6 +11876,22 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       await expect(multisig.requestGuardianExecution(proposalId)).rejects.toBeInstanceOf(GuardianExecutionRefusedError);
 
       expect(keepAttempt).toHaveBeenCalledWith(proposalId, 1);
+    });
+
+    it('sends no request and rolls back what it recorded when the previous attempt cannot be forgotten', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue('0xrecorded');
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+      vi.spyOn((multisig as any).pendingExecutions, 'takeAttempt').mockRejectedValue(new Error('settings are unavailable'));
+      const discardRecorded = vi
+        .spyOn((multisig as any).pendingExecutions, 'discardRecorded')
+        .mockResolvedValue(true);
+
+      await expect(multisig.requestGuardianExecution(proposalId)).rejects.toThrow('settings are unavailable');
+
+      expect(execute).not.toHaveBeenCalled();
+      expect(discardRecorded).toHaveBeenCalledWith(proposalId, '0xrecorded');
     });
 
     it('settles a failed execution only after a request for the proposal still under way', async () => {

@@ -277,20 +277,33 @@ impl MultisigClient {
 
     /// Forgets the attempt kept for a proposal before a request whose answer may never arrive, so
     /// a failure of an earlier attempt is never taken for one of the attempt it starts or joins,
-    /// and returns it, for a request that provably started nothing to keep again.
-    pub(super) async fn take_requested_attempt(&self, proposal_id: &str) -> Option<u32> {
-        let account = self.require_account().ok()?;
+    /// and returns it, for a request that provably started nothing to keep again. Fails when the
+    /// attempt cannot be forgotten: a request sent while it is still kept could have its answer
+    /// lost, and a failure of the kept attempt would then roll back a transaction the new one may
+    /// still land.
+    pub(super) async fn take_requested_attempt(&self, proposal_id: &str) -> Result<Option<u32>> {
+        let account = self.require_account()?;
         let key = requested_attempt_key(&pending_execution_key(account.id(), proposal_id));
         let kept = self
             .miden_client
             .get_setting::<u32>(key.clone())
             .await
-            .ok()
-            .flatten();
-        if let Err(error) = self.miden_client.remove_setting(key).await {
-            tracing::warn!(proposal_id, %error, "forgetting the requested attempt failed");
-        }
-        kept
+            .map_err(|error| {
+                MultisigError::miden_client_with_context(
+                    "failed to read the requested attempt",
+                    error,
+                )
+            })?;
+        self.miden_client
+            .remove_setting(key)
+            .await
+            .map_err(|error| {
+                MultisigError::miden_client_with_context(
+                    "failed to forget the requested attempt",
+                    error,
+                )
+            })?;
+        Ok(kept)
     }
 
     /// Keeps the attempt GUARDIAN reported for a request while a pending transaction is recorded

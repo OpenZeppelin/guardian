@@ -309,7 +309,15 @@ impl MultisigClient {
         let account_id = self.require_account()?.id();
         let transaction = self.known_proposals.admit(account_id, proposal_id)?;
         let recorded = self.record_or_warn(proposal_id, &transaction).await;
-        let previous_attempt = self.take_requested_attempt(proposal_id).await;
+        let previous_attempt = match self.take_requested_attempt(proposal_id).await {
+            Ok(previous_attempt) => previous_attempt,
+            Err(error) => {
+                if let Some(id) = recorded {
+                    self.roll_back_recorded_execution(proposal_id, id).await;
+                }
+                return Err(error);
+            }
+        };
         let failure = match self.execute_on_guardian(account_id, proposal_id).await {
             Ok(execution) => {
                 self.keep_requested_attempt(proposal_id, execution.attempt)

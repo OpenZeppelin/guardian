@@ -116,17 +116,14 @@ export class PendingGuardianExecutions {
   /**
    * Forgets the attempt kept for `proposalId` before a request whose answer may never arrive, so
    * a failure of an earlier attempt is never taken for one of the attempt it starts or joins, and
-   * returns it, for a request that provably started nothing to keep again.
+   * returns it, for a request that provably started nothing to keep again. Throws when the
+   * attempt cannot be forgotten: a request sent while it is still kept could have its answer lost,
+   * and a failure of the kept attempt would then roll back a transaction the new one may still land.
    */
   async takeAttempt(proposalId: string): Promise<number | null> {
-    try {
-      const kept = await this.requestedAttempt(proposalId);
-      await this.midenClient.settings.remove(this.attemptKeyOf(proposalId));
-      return kept;
-    } catch (error) {
-      console.warn(`Forgetting the requested attempt of ${proposalId} failed`, error);
-      return null;
-    }
+    const kept = await this.requestedAttempt(proposalId);
+    await this.midenClient.settings.remove(this.attemptKeyOf(proposalId));
+    return kept;
   }
 
   /** Keeps the attempt GUARDIAN reported for a request while a transaction is recorded for it. */

@@ -375,5 +375,13 @@ describe('PendingGuardianExecutions', () => {
       await executions(client).discard(PROPOSAL_ID);
       expect(values.size).toBe(0);
     });
+
+    it('throws when the attempt cannot be forgotten', async () => {
+      const { client, settings } = recorded();
+      await executions(client).keepAttempt(PROPOSAL_ID, 1);
+      settings.remove.mockRejectedValueOnce(new Error('settings are unavailable'));
+
+      await expect(executions(client).takeAttempt(PROPOSAL_ID)).rejects.toThrow('settings are unavailable');
+    });
   });
 });
