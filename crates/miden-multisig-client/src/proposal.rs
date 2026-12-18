@@ -426,6 +426,39 @@ pub struct ProposalMetadata {
 }
 
 impl ProposalMetadata {
+    /// The metadata fields that describe the transaction, as canonical JSON: the signers who have
+    /// signed and the summary, which the proposal's ID already binds, are left out, and hex is
+    /// lowercased. Two copies of a proposal's metadata describe the same transaction when their
+    /// fingerprints are equal.
+    pub(crate) fn fingerprint(&self) -> String {
+        let lower = |hex: &Option<String>| hex.as_deref().map(str::to_ascii_lowercase);
+        let lower_all = |hexes: &[String]| -> Vec<String> {
+            hexes.iter().map(|hex| hex.to_ascii_lowercase()).collect()
+        };
+        serde_json::json!({
+            "proposal_type": self.proposal_type,
+            "new_threshold": self.new_threshold,
+            "signer_commitments": lower_all(&self.signer_commitments_hex),
+            "signer_schemes": self.signer_scheme_names,
+            "salt": lower(&self.salt_hex),
+            "recipient": lower(&self.recipient_hex),
+            "faucet_id": lower(&self.faucet_id_hex),
+            "amount": self.amount,
+            "note_type": self.note_type,
+            "reclaim_height": self.reclaim_height,
+            "timelock_height": self.timelock_height,
+            "note_ids": lower_all(&self.note_ids_hex),
+            "consume_notes_metadata_version": self.consume_notes_metadata_version,
+            "consume_notes_notes": self.consume_notes_notes,
+            "new_guardian_pubkey": lower(&self.new_guardian_pubkey_hex),
+            "new_guardian_endpoint": self.new_guardian_endpoint,
+            "target_procedure": self.target_procedure,
+            "required_signatures": self.required_signatures,
+            "bound_block_num": self.bound_block_num,
+        })
+        .to_string()
+    }
+
     pub fn is_consume_notes_v1(&self) -> bool {
         matches!(self.consume_notes_metadata_version, None | Some(1))
     }
@@ -1129,6 +1162,51 @@ mod tests {
             0,
             TransactionSummaryUserParams::new([Felt::ZERO; 6]),
         )
+    }
+
+    /// Metadata the shared vector changes field by field, read through GUARDIAN's payload as a
+    /// cosigner reads it; the TypeScript SDK checks the same vector.
+    #[test]
+    fn metadata_fingerprint_matches_the_shared_vector() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/miden-multisig-client/metadata-fingerprint-vectors.json");
+        let vectors: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let fingerprint_of = |metadata: &Value| {
+            let metadata: serde_json::Map<String, Value> = metadata
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(_, value)| !value.is_null())
+                .map(|(field, value)| (field.clone(), value.clone()))
+                .collect();
+            let payload = serde_json::json!({
+                "tx_summary": guardian_shared::ToJson::to_json(&create_test_tx_summary()),
+                "signatures": [],
+                "metadata": metadata,
+            });
+            Proposal::from(&DeltaObject {
+                account_id: "0x7b7b7b7a7b7b7b017b7b7b7b7b7b7b".to_string(),
+                nonce: 1,
+                delta_payload: payload.to_string(),
+                ..Default::default()
+            })
+            .expect("the vector's metadata parses")
+            .metadata
+            .fingerprint()
+        };
+        let base = &vectors["base"];
+        for case in vectors["cases"].as_array().unwrap() {
+            let mut changed = base.clone();
+            for (field, value) in case["change"].as_object().unwrap() {
+                changed[field] = value.clone();
+            }
+            assert_eq!(
+                fingerprint_of(&changed) == fingerprint_of(base),
+                case["sameTransaction"].as_bool().unwrap(),
+                "{}",
+                case["name"]
+            );
+        }
     }
 
     /// A created proposal records the block its own summary binds, whatever

@@ -8,6 +8,7 @@ import type { ProposalExecutionMode } from '../../../src/transaction/expiration.
 import { AccountInspector } from '../../../src/inspector.js';
 import { AccountId, FeltArray, NoteType, Poseidon2, TransactionSummary, Word } from '@miden-sdk/miden-sdk';
 
+import { GuardianExecutionInDoubtError } from '../../../src/multisig/executionDoubt.js';
 import { computeCommitmentFromTxSummary } from '../../../src/multisig/helpers.js';
 import { ProposalMetadataCodec } from '../../../src/proposal/metadata.js';
 import { buildP2idTransactionRequest } from '../../../src/transaction.js';
@@ -694,7 +695,8 @@ async function assertRepeatStartsNothing(
       reason: `a repeated request for the execution in flight started another or answered for another proposal: ${JSON.stringify(again)}`,
     };
   } catch (error) {
-    const failure = error as { rawCode?: string | null; code?: string | null };
+    const refusal = error instanceof GuardianExecutionInDoubtError ? error.cause : error;
+    const failure = refusal as { rawCode?: string | null; code?: string | null };
     const code = failure.rawCode ?? failure.code ?? null;
     if (code !== null && REPEAT_AFTER_PROGRESS.includes(code)) return null;
     return {
@@ -2094,10 +2096,12 @@ export async function sendPrivateP2id(_context: ActionContext, scenarioId: strin
 
 /**
  * Delivers the executed private P2ID note the way a recipient receives it. Mirrors
- * `deliver_private_note` in the Rust driver: the note is first shown not to be consumable, a
- * cosigner other than the proposer exports it from its own copy of the proposal, listed before
- * GUARDIAN executed it, and the account imports the file and waits for that note to become
- * consumable, which `note-consume` then spends.
+ * `deliver_private_note` in the Rust driver: the cosigner that requested the execution recorded
+ * its transaction, private note included, so the delivery is checked on a cosigner that neither
+ * proposed nor requested it. The note is first shown not to be consumable there, another cosigner
+ * exports it from its own copy of the proposal, listed before GUARDIAN executed it, and the
+ * receiving cosigner imports the file and waits for that note to become consumable.
+ * `note-consume` then spends it through the requester.
  */
 export async function deliverPrivateNote(_context: ActionContext, scenarioId: string): Promise<ActionOutcome> {
   const session = sessions.get(scenarioId);
@@ -2115,11 +2119,26 @@ export async function deliverPrivateNote(_context: ActionContext, scenarioId: st
     return { kind: 'failed', classification: 'product', reason: `rebuilding the private note id failed: ${String(error)}` };
   }
   const consumable = (ids: string[]) => ids.some((id) => normalizeHex(id) === noteId);
+  const receiving = session.cosigners.length - 1;
+  if (receiving < 2) {
+    return {
+      kind: 'failed',
+      classification: 'setup',
+      reason: 'delivery needs a cosigner other than the requester and the exporter to receive the note',
+    };
+  }
+  const receiver = session.cosigners[receiving];
+  let received: Awaited<ReturnType<typeof receiver.multisigClient.load>>;
+  try {
+    received = await receiver.multisigClient.load(session.accountId, receiver.signer);
+  } catch (error) {
+    return { kind: 'failed', classification: 'product', reason: `the receiving cosigner could not load the account: ${String(error)}` };
+  }
 
   try {
-    await session.cosigners[0].midenClient.sync();
-    await session.multisig.syncState();
-    const before = await session.multisig.getConsumableNotes();
+    await receiver.midenClient.sync();
+    await received.syncState();
+    const before = await received.getConsumableNotes();
     if (consumable(before.map((note) => note.id))) {
       return {
         kind: 'failed',
@@ -2144,7 +2163,7 @@ export async function deliverPrivateNote(_context: ActionContext, scenarioId: st
     };
   }
   try {
-    const imported = await session.multisig.importNoteFromBytes(bytes);
+    const imported = await received.importNoteFromBytes(bytes);
     if (normalizeHex(imported) !== noteId) {
       return {
         kind: 'failed',
@@ -2161,9 +2180,9 @@ export async function deliverPrivateNote(_context: ActionContext, scenarioId: st
   let lastError: string | undefined;
   while (Date.now() < deadline) {
     try {
-      await session.cosigners[0].midenClient.sync();
-      await session.multisig.syncState();
-      const notes = await session.multisig.getConsumableNotes();
+      await receiver.midenClient.sync();
+      await received.syncState();
+      const notes = await received.getConsumableNotes();
       if (consumable(notes.map((note) => note.id))) return { kind: 'passed' };
     } catch (error) {
       lastError = String(error);

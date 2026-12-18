@@ -32,6 +32,10 @@ pub struct ProposalExecution {
     /// Stored signatures the server ignored as invalid, duplicate or not from a cosigner.
     pub ignored_signatures: u32,
     pub updated_at: String,
+    /// The attempt this execution describes, counted from 1 per proposal: a retry after a failed
+    /// attempt starts the next one, a repeated request joins the running one. `None` from a
+    /// server that does not report attempts.
+    pub attempt: Option<u32>,
 }
 
 impl TryFrom<proto::ExecutionEnvelope> for ProposalExecution {
@@ -72,6 +76,7 @@ impl TryFrom<proto::ExecutionEnvelope> for ProposalExecution {
             proposal_exists: envelope.proposal_exists,
             ignored_signatures: envelope.ignored_signatures,
             updated_at: envelope.updated_at,
+            attempt: (envelope.attempt > 0).then_some(envelope.attempt),
         })
     }
 }

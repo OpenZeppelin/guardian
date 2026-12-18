@@ -35,10 +35,12 @@ VARIABLES
     local,     \* per device: the state in its local store
     tracked,   \* per device: miden-client holds a transaction record for `local`
     cfg,       \* per device: the signer config the SDK caches (TS) or derives (Rust)
+    inserted,  \* per device: `local`'s record was inserted for a GUARDIAN execution, which
+               \* miden-client never undoes on its own
     staleUse   \* a TS decision read a cached signer config the local state no longer has
 
 vars == <<st, chain, mempool, drops, stored, cand, props, local, tracked, cfg, staleUse,
-          retained>>
+          retained, inserted>>
 
 ChainHead == chain[Len(chain)]
 InChain(s) == \E i \in 1..Len(chain) : chain[i] = s
@@ -59,6 +61,7 @@ Init ==
     /\ cfg = [d \in Devices |-> 0]
     /\ staleUse = FALSE
     /\ retained = {}
+    /\ inserted = [d \in Devices |-> FALSE]
 
 (***************************************************************************)
 (* Sync from Guardian. Rust client/account.rs sync_from_guardian_internal; *)
@@ -96,6 +99,7 @@ SyncGuardian(d) ==
     /\ local' = [local EXCEPT ![d] = stored]
     /\ tracked' = [tracked EXCEPT ![d] = FALSE]
     /\ cfg' = [cfg EXCEPT ![d] = Cfg(stored)]
+    /\ inserted' = [inserted EXCEPT ![d] = FALSE]
     /\ UNCHANGED <<retained, st, chain, mempool, drops, stored, cand, props, staleUse>>
 
 (* syncState's other outcomes still refresh the TS config cache from the   *)
@@ -103,7 +107,7 @@ SyncGuardian(d) ==
 RefreshConfig(d) ==
     /\ cfg[d] # Cfg(local[d])
     /\ cfg' = [cfg EXCEPT ![d] = Cfg(local[d])]
-    /\ UNCHANGED <<retained, st, chain, mempool, drops, stored, cand, props, local, tracked, staleUse>>
+    /\ UNCHANGED <<inserted, retained, st, chain, mempool, drops, stored, cand, props, local, tracked, staleUse>>
 
 (***************************************************************************)
 (* Chain sync (miden-client sync_state, both SDKs). miden-client undoes    *)
@@ -118,11 +122,12 @@ RefreshConfig(d) ==
 (***************************************************************************)
 SyncChainUndo(d) ==
     /\ tracked[d]
+    /\ ~inserted[d]
     /\ local[d] \notin mempool
     /\ ~InChain(local[d])
     /\ local' = [local EXCEPT ![d] = st[local[d]].p]
     /\ tracked' = [tracked EXCEPT ![d] = FALSE]
-    /\ UNCHANGED <<retained, st, chain, mempool, drops, stored, cand, props, cfg, staleUse>>
+    /\ UNCHANGED <<inserted, retained, st, chain, mempool, drops, stored, cand, props, cfg, staleUse>>
 
 (***************************************************************************)
 (* Proposal creation: summary built on the device's local state, nonce     *)
@@ -144,7 +149,7 @@ Propose(d) ==
                               c |-> IF kind = "config" THEN 1 - Cfg(local[d]) ELSE Cfg(local[d]),
                               k |-> kind, e |-> kind = "config" /\ Expiring])
          /\ props' = props \cup {[post |-> Len(st'), base |-> stored]}
-    /\ UNCHANGED <<retained, chain, mempool, drops, stored, cand, local, tracked, cfg, staleUse>>
+    /\ UNCHANGED <<inserted, retained, chain, mempool, drops, stored, cand, local, tracked, cfg, staleUse>>
 
 (***************************************************************************)
 (* Execution. The summary binding re-executes against the local state, so *)
@@ -178,7 +183,74 @@ Execute(d) ==
          /\ LET used == IF d = "ts" /\ Mutation = "m2" THEN cfg[d] ELSE Cfg(local[d])
             IN /\ cfg' = [cfg EXCEPT ![d] = IF d = "rust" THEN Cfg(p.post) ELSE used]
                /\ staleUse' = (staleUse \/ (d = "ts" /\ used # Cfg(local[d])))
+    /\ inserted' = [inserted EXCEPT ![d] = FALSE]
     /\ UNCHANGED <<retained, st, chain, drops, stored, props>>
+
+(***************************************************************************)
+(* GUARDIAN execution (Rust client/guardian_execution.rs                   *)
+(* request_guardian_execution, TS multisig.ts requestGuardianExecution):   *)
+(* the requesting device records the proposal's transaction as pending     *)
+(* (pending_execution.rs record_pending_execution, multisig/               *)
+(* pendingExecution.ts record) when its local state is the pinned base,    *)
+(* and GUARDIAN submits it. miden-client holds the record but never        *)
+(* undoes it on its own: it never submitted it, and from 0.19.2 never      *)
+(* discards it as stale. A request whose outcome is in doubt keeps the     *)
+(* record; whether to give up on an execution GUARDIAN never started is    *)
+(* the app's call, so only started executions are modeled.                 *)
+(***************************************************************************)
+GuardianExecute(d) ==
+    /\ \E p \in props :
+         /\ st[p.post].p = local[d]
+         /\ Nonce(p.post) > Nonce(local[d])
+         /\ p.base = local[d]
+         /\ local[d] = stored
+         /\ cand = 0
+         /\ cand' = p.post
+         /\ mempool' = mempool \cup {p.post}
+         /\ local' = [local EXCEPT ![d] = p.post]
+         /\ cfg' = [cfg EXCEPT ![d] = Cfg(p.post)]
+    /\ tracked' = [tracked EXCEPT ![d] = TRUE]
+    /\ inserted' = [inserted EXCEPT ![d] = TRUE]
+    /\ UNCHANGED <<retained, st, chain, drops, stored, props, staleUse>>
+
+(***************************************************************************)
+(* Settling a superseded pending transaction, part of each sync (Rust      *)
+(* client/account.rs settle_superseded_transaction from                    *)
+(* sync_from_guardian_internal; TS pendingExecution.ts settleSuperseded    *)
+(* from syncState and client.ts load). Once the chain holds GUARDIAN's     *)
+(* canonical state at another commitment and a nonce at or above local's, *)
+(* the pending record that leaves the account at local is settled: ahead   *)
+(* of it the chain is synced first, which commits a record that landed;    *)
+(* otherwise, and at the same nonce, it is rolled back. m4 rolls back      *)
+(* without the chain sync.                                                 *)
+(***************************************************************************)
+Settle(d) ==
+    /\ tracked[d]
+    /\ ChainHead = stored
+    /\ stored # local[d]
+    /\ Nonce(stored) >= Nonce(local[d])
+    /\ IF Nonce(stored) > Nonce(local[d]) /\ InChain(local[d]) /\ Mutation # "m4"
+       THEN local' = local
+       ELSE local' = [local EXCEPT ![d] = st[local[d]].p]
+    /\ tracked' = [tracked EXCEPT ![d] = FALSE]
+    /\ inserted' = [inserted EXCEPT ![d] = FALSE]
+    /\ UNCHANGED <<retained, st, chain, mempool, drops, stored, cand, props, cfg, staleUse>>
+
+(* waitForGuardianExecution / wait_for_guardian_execution (through        *)
+(* discard_failed_execution / discardFailedExecution) roll back the record *)
+(* once GUARDIAN reports failed the attempt the request was answered with, *)
+(* or a later one; a request answered with no attempt leaves the record.   *)
+(* GUARDIAN reports an attempt failed only once its transaction can no     *)
+(* longer land (an assumption about the server), and the attempt check     *)
+(* keeps an earlier attempt's failure from standing in for it.             *)
+WaitDiscards(d) ==
+    /\ inserted[d]
+    /\ local[d] \notin mempool
+    /\ ~InChain(local[d])
+    /\ local' = [local EXCEPT ![d] = st[local[d]].p]
+    /\ tracked' = [tracked EXCEPT ![d] = FALSE]
+    /\ inserted' = [inserted EXCEPT ![d] = FALSE]
+    /\ UNCHANGED <<retained, st, chain, mempool, drops, stored, cand, props, cfg, staleUse>>
 
 (***************************************************************************)
 (* The node: include a pending transaction built on the chain head, or     *)
@@ -190,14 +262,14 @@ Land ==
          /\ st[s].p = ChainHead
          /\ chain' = Append(chain, s)
          /\ mempool' = mempool \ {s}
-    /\ UNCHANGED <<retained, st, drops, stored, cand, props, local, tracked, cfg, staleUse>>
+    /\ UNCHANGED <<inserted, retained, st, drops, stored, cand, props, local, tracked, cfg, staleUse>>
 
 Drop ==
     /\ drops < MaxDrops
     /\ \E s \in mempool :
          /\ mempool' = mempool \ {s}
          /\ drops' = drops + 1
-    /\ UNCHANGED <<retained, st, chain, stored, cand, props, local, tracked, cfg, staleUse>>
+    /\ UNCHANGED <<inserted, retained, st, chain, stored, cand, props, local, tracked, cfg, staleUse>>
 
 Promote ==
     /\ cand # 0
@@ -205,14 +277,14 @@ Promote ==
     /\ st[cand].p = stored
     /\ stored' = cand
     /\ cand' = 0
-    /\ UNCHANGED <<retained, st, chain, mempool, drops, props, local, tracked, cfg, staleUse>>
+    /\ UNCHANGED <<inserted, retained, st, chain, mempool, drops, props, local, tracked, cfg, staleUse>>
 
 Retire ==
     /\ cand # 0
     /\ ~InChain(cand)
     /\ cand' = 0
     /\ retained' = retained \cup {cand}
-    /\ UNCHANGED <<st, chain, mempool, drops, stored, props, local, tracked, cfg, staleUse>>
+    /\ UNCHANGED <<inserted, st, chain, mempool, drops, stored, props, local, tracked, cfg, staleUse>>
 
 (* jobs/canonicalization/reconciliation.rs: a retained delta whose state   *)
 (* is the chain head is promoted from the stored base.                     *)
@@ -222,7 +294,7 @@ ReconcilePromote ==
          /\ st[r].p = stored
          /\ stored' = r
          /\ retained' = retained \ {r}
-    /\ UNCHANGED <<st, chain, mempool, drops, cand, props, local, tracked, cfg, staleUse>>
+    /\ UNCHANGED <<inserted, st, chain, mempool, drops, cand, props, local, tracked, cfg, staleUse>>
 
 (* retained_ttl_seconds: a retained delta whose transaction is gone ages   *)
 (* out. FairSpec assumes this of the server.                               *)
@@ -231,7 +303,7 @@ Expire ==
          /\ r \notin mempool
          /\ ~InChain(r)
          /\ retained' = retained \ {r}
-    /\ UNCHANGED <<st, chain, mempool, drops, stored, cand, props, local, tracked, cfg, staleUse>>
+    /\ UNCHANGED <<inserted, st, chain, mempool, drops, stored, cand, props, local, tracked, cfg, staleUse>>
 
 (* What the server can also do: drop a delta whose transaction the node    *)
 (* still has pending. Reconciliation expires a retained row past           *)
@@ -244,12 +316,13 @@ Expire ==
 (* chain, a server-side gap no client sync can close.                      *)
 Forget ==
     /\ \E r \in retained : retained' = retained \ {r}
-    /\ UNCHANGED <<st, chain, mempool, drops, stored, cand, props, local, tracked, cfg, staleUse>>
+    /\ UNCHANGED <<inserted, st, chain, mempool, drops, stored, cand, props, local, tracked, cfg, staleUse>>
 
 Core ==
     \/ \E d \in Devices :
          \/ SyncGuardian(d) \/ RefreshConfig(d) \/ SyncChainUndo(d)
          \/ Propose(d) \/ Execute(d)
+         \/ GuardianExecute(d) \/ Settle(d) \/ WaitDiscards(d)
     \/ Land \/ Drop \/ Promote \/ Retire \/ ReconcilePromote \/ Expire
 
 Next == Core \/ Forget
@@ -264,6 +337,7 @@ FairSpec ==
     /\ WF_vars(ReconcilePromote) /\ WF_vars(Expire)
     /\ \A d \in Devices :
          WF_vars(SyncGuardian(d)) /\ WF_vars(RefreshConfig(d)) /\ WF_vars(SyncChainUndo(d))
+         /\ WF_vars(Settle(d)) /\ WF_vars(WaitDiscards(d))
 
 (***************************************************************************)
 (* Properties                                                              *)
@@ -289,5 +363,16 @@ NeverRollsBackPending ==
          (/\ local'[d] # local[d]
           /\ local'[d] = stored
           /\ st[local'[d]].n <= st[local[d]].n) => local[d] \notin mempool]_vars
+
+(* A transaction the node could still include: pending, and the chain not  *)
+(* yet past its nonce (the chain only grows).                              *)
+MayLand(s) == s \in mempool /\ Nonce(s) > Nonce(ChainHead)
+
+(* No rollback to a parent discards a transaction that landed or may land: *)
+(* the device would drop changes the chain holds or is about to.          *)
+NeverDiscardsLandable ==
+    [][\A d \in Devices :
+         (/\ local'[d] # local[d]
+          /\ local'[d] = st[local[d]].p) => (~InChain(local[d]) /\ ~MayLand(local[d]))]_vars
 
 =============================================================================

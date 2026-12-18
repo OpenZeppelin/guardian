@@ -584,6 +584,9 @@ message ExecutionEnvelope {
   bool proposal_exists = 7;
   uint32 ignored_signatures = 8;
   string updated_at = 9;
+  // The attempt this envelope describes, counted from 1 per proposal. A retry after a failed
+  // attempt starts the next one; a repeated request joins the running one.
+  uint32 attempt = 10;
 }
 
 // Signed as the payload tagged with "guardian.ExecuteDeltaProposal\0" followed by the encoded

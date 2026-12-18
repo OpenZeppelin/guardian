@@ -4,6 +4,7 @@ use miden_client::rpc::{GrpcError, RpcError};
 use miden_protocol::account::AccountId;
 use miden_protocol::block::BlockNumber;
 use miden_protocol::note::NoteId;
+use miden_protocol::transaction::TransactionId;
 use thiserror::Error;
 
 /// Result type alias for multisig operations.
@@ -101,6 +102,24 @@ pub enum MultisigError {
         proposal_id: String,
         deadline: std::time::Duration,
         last_observed: Option<Box<guardian_client::ProposalExecution>>,
+    },
+
+    /// A GUARDIAN execution request failed in a way that may have started an execution: its
+    /// answer was lost, or GUARDIAN was busy. The proposal's transaction stays recorded as pending
+    /// in the Miden store: follow the execution with
+    /// [`execution_status`](crate::MultisigClient::execution_status), and roll the transaction back
+    /// with [`discard_pending_execution`](crate::MultisigClient::discard_pending_execution) once
+    /// the app decides it can no longer land. `cause` is the request's error, as the request would
+    /// report it. Mirrors the TypeScript SDK's `GuardianExecutionInDoubtError`.
+    #[error(
+        "GUARDIAN may be executing proposal {proposal_id}: the request failed, so transaction \
+         {pending_transaction_id} stays pending"
+    )]
+    GuardianExecutionInDoubt {
+        proposal_id: String,
+        pending_transaction_id: TransactionId,
+        #[source]
+        cause: Box<MultisigError>,
     },
 
     /// Miden client error.

@@ -149,6 +149,7 @@ export {
   type ExecutionWaitOptions,
   type LocalExecutionReason,
 } from './multisig/guardianExecution.js';
+export { GuardianExecutionInDoubtError } from './multisig/executionDoubt.js';
 export type {
   ExecutionFailure,
   ExecutionFailureCode,

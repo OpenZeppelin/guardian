@@ -523,6 +523,31 @@ describe('MultisigClient', () => {
         expect(multisig.account).toBe(incoming);
       });
 
+      it('rolls back the pending transaction the chain moved past without it, then adopts GUARDIAN state', async () => {
+        const { readOnChainCommitment } = await import('./state/adopt.js');
+        vi.mocked(readOnChainCommitment).mockResolvedValue(GUARDIAN_COMMITMENT);
+        const recordedId = { toHex: () => '0x' + '1'.repeat(64) };
+        const list = vi.fn().mockResolvedValue([
+          { id: () => recordedId, finalAccountState: () => ({ toHex: () => LOCAL_COMMITMENT }) },
+        ]);
+        const discardPending = vi.fn().mockResolvedValue(true);
+        const syncChain = vi.fn().mockResolvedValue({});
+        Object.assign(webClient, { transactions: { list, discardPending }, syncChain });
+
+        const incoming = accountAt(BigInt(3), GUARDIAN_COMMITMENT);
+        webClient.accounts.get
+          .mockResolvedValueOnce(accountAt(BigInt(2), LOCAL_COMMITMENT))
+          .mockResolvedValueOnce(accountAt(BigInt(1), '0x' + '9'.repeat(64)));
+        await stubGuardianAccount(incoming);
+
+        const multisig = await new MultisigClient(webClient, CLIENT_CONFIG).load(ACCOUNT_ID, mockSigner);
+
+        expect(syncChain).toHaveBeenCalledTimes(1);
+        expect(discardPending).toHaveBeenCalledWith(recordedId);
+        expect(webClient.accounts.insert).toHaveBeenCalledWith({ account: incoming, overwrite: true });
+        expect(multisig.account).toBe(incoming);
+      });
+
       it('keeps a store record that is ahead of GUARDIAN, and describes that one', async () => {
         // Between pushing a delta and GUARDIAN canonicalizing it, local is
         // legitimately ahead; overwriting would build the next transaction on a

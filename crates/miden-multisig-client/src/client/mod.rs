@@ -34,6 +34,7 @@ mod mixed_scheme_tests;
 mod note_recovery;
 mod notes;
 mod offline;
+mod pending_execution;
 mod proposal_note_import;
 mod proposals;
 mod public_note_backfill;

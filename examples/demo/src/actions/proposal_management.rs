@@ -786,6 +786,14 @@ fn describe_execution_error(error: MultisigError) -> String {
             };
             format!("{message} ({code}).{hint}")
         }
+        MultisigError::GuardianExecutionInDoubt {
+            pending_transaction_id,
+            cause,
+            ..
+        } => format!(
+            "The request failed ({cause}) and GUARDIAN may have started it; transaction \
+             {pending_transaction_id} stays pending. Check again with option 9, then sync"
+        ),
         MultisigError::GuardianExecutionWaitTimedOut {
             deadline,
             last_observed,

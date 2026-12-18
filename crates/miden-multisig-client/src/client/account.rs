@@ -19,6 +19,7 @@ use miden_confidential_contracts::multisig_guardian::{
 };
 use miden_protocol::Word;
 use miden_protocol::account::AccountId;
+use miden_protocol::transaction::TransactionId;
 
 use super::{MultisigClient, StateVerificationResult};
 use crate::account::MultisigAccount;
@@ -353,9 +354,8 @@ impl MultisigClient {
         Ok(())
     }
 
-    async fn refresh_cached_account_from_store(&mut self) -> Result<()> {
-        if let Some(current) = self.account.take() {
-            let account_id = current.id();
+    pub(super) async fn refresh_cached_account_from_store(&mut self) -> Result<()> {
+        if let Some(account_id) = self.account.as_ref().map(MultisigAccount::id) {
             let account_record = self
                 .miden_client
                 .get_account(account_id)
@@ -492,6 +492,82 @@ impl MultisigClient {
         }
     }
 
+    /// Settles the pending transaction the local account reflects, a GUARDIAN execution left over
+    /// for example, once the chain holds GUARDIAN's canonical head at another commitment and a
+    /// nonce at or above the local one. At the same nonce another transaction landed there, so
+    /// it is rolled back. Ahead of it, the chain is synced first, which commits the transaction
+    /// if it was the one that landed; one still pending after that did not land and is rolled
+    /// back. Returns whether the store changed. A failure to read the chain or to roll back is
+    /// logged and the local state kept.
+    async fn settle_superseded_transaction(
+        &mut self,
+        local_nonce: u64,
+        local_commitment: Word,
+        head: &CanonicalHead,
+    ) -> bool {
+        let Some(superseded) = self.superseded_transaction(local_commitment).await else {
+            return false;
+        };
+        if !self.chain_holds(head.commitment).await {
+            return false;
+        }
+        if head.nonce > local_nonce {
+            if let Err(error) = self.miden_client.sync_state().await {
+                tracing::warn!(%error, "failed to sync the chain; keeping the pending transaction");
+                return false;
+            }
+            if self.superseded_transaction(local_commitment).await != Some(superseded) {
+                return true;
+            }
+        }
+        match self
+            .miden_client
+            .discard_pending_transaction(superseded)
+            .await
+        {
+            Ok(discarded) => discarded,
+            Err(error) => {
+                tracing::warn!(%error, "rolling back a superseded pending transaction failed");
+                false
+            }
+        }
+    }
+
+    /// The pending transaction that leaves the account at `local_commitment`, if any.
+    async fn superseded_transaction(&self, local_commitment: Word) -> Option<TransactionId> {
+        let account_id = self.require_account().ok()?.id();
+        let pending = match self
+            .miden_client
+            .get_transactions(TransactionFilter::Uncommitted)
+            .await
+        {
+            Ok(pending) => pending,
+            Err(error) => {
+                tracing::warn!(%error, "failed to read pending transactions; keeping the local state");
+                return None;
+            }
+        };
+        pending
+            .into_iter()
+            .find(|record| {
+                matches!(record.status, TransactionStatus::Pending)
+                    && record.details.account_id == account_id
+                    && record.details.final_account_state == local_commitment
+            })
+            .map(|record| record.id)
+    }
+
+    /// Whether the chain holds the account at `commitment`.
+    async fn chain_holds(&self, commitment: Word) -> bool {
+        let Ok(account) = self.require_account() else {
+            return false;
+        };
+        matches!(
+            self.try_get_on_chain_account_commitment(account.id()).await,
+            Ok(Some(on_chain)) if on_chain == commitment
+        )
+    }
+
     /// Internal sync from GUARDIAN that returns whether the account was updated.
     ///
     /// Starts with the canonical-nonce pre-check (issue #191): when GUARDIAN's
@@ -517,6 +593,15 @@ impl MultisigClient {
                 ))
             })?;
         let head = CanonicalHead::from_response(&head)?;
+        if head.nonce >= local_nonce
+            && head.commitment != local_commitment
+            && self
+                .settle_superseded_transaction(local_nonce, local_commitment, &head)
+                .await
+        {
+            self.refresh_cached_account_from_store().await?;
+            return Box::pin(self.sync_from_guardian_internal()).await;
+        }
         let mut abandoned_against = None;
         if head.is_not_ahead_of(local_nonce, local_commitment) {
             if head.commitment == local_commitment

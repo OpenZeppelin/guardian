@@ -405,7 +405,7 @@ and a freshly parsed or imported proposal is `Unchecked`.
 `Failed { retryable: true }` means the re-execution hit a transient node
 error and the proposal may verify on the next listing; `retryable: false`
 means it cannot be reproduced (tampered metadata, for example) and has to
-be re-proposed. Verification is deliberately
+be re-proposed. A proposal whose GUARDIAN execution this client recorded counts as verified while its transaction is pending and its metadata is the one it was verified with when recorded; other metadata is rebuilt and fails. Verification is deliberately
 not part of `ProposalStatus`: a fully signed proposal can be dead, so
 `Ready` keeps meaning "threshold met" and `proposal.is_actionable()`
 answers "verified and ready". `sign_proposal` and `execute_proposal`
@@ -494,6 +494,40 @@ if execution.state == ExecutionState::Failed {
     anyhow::bail!("Guardian execution failed: {:?}", execution.error);
 }
 ```
+
+Before the request, `request_guardian_execution` records the proposal's transaction as pending in
+the Miden client's store (`Client::insert_pending_transaction`),
+when the store holds the account at the proposal's base state. The account and its notes, private
+output notes included, then already show it, and a sync commits it once it lands. Its ID is kept
+in the store's settings under the proposal, and `pending_execution_transaction_id(&proposal_id)`
+returns it, or `None`. A failure to record, such as an unreachable Miden node, is logged and the
+request goes on without it.
+
+When the request fails, a request that never reached Guardian because the client could not connect,
+and a client-error refusal Guardian answered, other than a busy one, roll back the transaction this
+request recorded and return their error. Any other failure (a lost answer, a server error, a busy
+refusal) may have started the execution, and a pending transaction an earlier request left may still
+land: the pending transaction stays and the request fails with
+`MultisigError::GuardianExecutionInDoubt { proposal_id, pending_transaction_id, cause }`. Guardian
+reporting no execution of the proposal does not settle it, since a request still on its way can
+start one later. Guardian numbers the attempts of a proposal's execution, and the request keeps the
+attempt it was answered with; a retry that provably started nothing (it never reached Guardian, or
+was refused) keeps the previous one. A request that cannot read or clear the attempt an earlier
+request kept fails without contacting Guardian. `wait_for_guardian_execution` rolls the pending transaction
+back when it finds that attempt, or a later one, `failed`. An earlier attempt's failure, or one when
+no attempt is known (the request's answer never arrived, or the server does not report attempts),
+keeps it: request the execution again, which reports its attempt, or discard it once the app knows
+it cannot land. An app that polls `execution_status` itself passes a `failed`
+execution to `discard_failed_execution(&execution)`, which applies the same rule, and calls
+`discard_pending_execution(&proposal_id)` once it otherwise knows the transaction cannot land. Both
+return whether they rolled a pending transaction back and an error if the rollback fails, while a
+rollback the request or the wait makes is only logged.
+
+The pending transaction stays until it commits, is rolled back, or the proposal's approval window
+expires. `sync_from_guardian` settles a leftover one once the chain holds Guardian's canonical
+state at another commitment and a nonce at or above its own: at its nonce another transaction
+landed instead, so it is rolled back; past it, the chain is synced first, which commits it if it
+landed, and it is rolled back only if still pending.
 
 `execution_status(&proposal_id)` reads the latest execution once and `current_execution()` the
 account's in-flight one. `wait_for_guardian_execution` only reads: it polls until the execution

@@ -137,6 +137,12 @@ export interface ProposalExecution {
   /** Stored signatures the server ignored as invalid, duplicate or not from a cosigner. */
   ignoredSignatures: number;
   updatedAt: string;
+  /**
+   * The attempt this execution describes, counted from 1 per proposal: a retry after a failed
+   * attempt starts the next one, a repeated request joins the running one. `null` from a server
+   * that does not report attempts.
+   */
+  attempt: number | null;
 }
 
 export interface ServerExecutionError {
@@ -155,6 +161,7 @@ export interface ServerProposalExecution {
   proposal_exists: boolean;
   ignored_signatures: number;
   updated_at: string;
+  attempt?: number;
 }
 
 export interface ServerCurrentExecution {
@@ -245,5 +252,16 @@ export function fromServerExecution(server: ServerProposalExecution): ProposalEx
     proposalExists: server.proposal_exists,
     ignoredSignatures: server.ignored_signatures,
     updatedAt: server.updated_at,
+    attempt: fromServerAttempt(server.attempt),
   };
+}
+
+function fromServerAttempt(attempt: number | undefined): number | null {
+  if (attempt === undefined || attempt === 0) {
+    return null;
+  }
+  if (!Number.isSafeInteger(attempt) || attempt < 0) {
+    throw new Error(`Guardian returned an invalid execution attempt '${String(attempt)}'`);
+  }
+  return attempt;
 }

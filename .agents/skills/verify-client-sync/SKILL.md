@@ -25,6 +25,7 @@ what a device believes.
 |---|---|---|
 | `DeviceConverges` | Once nothing is pending at the node, every device's local state ends up the chain's (under fair syncs). | A device stays on a state that never landed: its proposals are built on it and refused, and it cannot execute until the client restarts or its store is reset. |
 | `NeverRollsBackPending` | A sync never rolls a device back from a transaction the node still has pending. | If it then lands, the device has already built on the older base and forks against it; a private account cannot recover the discarded post-state from chain sync. |
+| `NeverDiscardsLandable` | No rollback to a parent state (miden-client undoing a record, settling a superseded GUARDIAN execution, the wait's discard on `failed`) discards a transaction the chain holds or may still include. | The device drops changes the chain holds or is about to, and builds on a state the chain already moved past. |
 | `ConfigFresh` | No TypeScript decision (readiness, the target signer list of a membership proposal, the cosigner list sent at registration) reads a cached signer config the local state no longer has. | A stale signer list is written into a membership proposal (dropping a signer added since), or readiness is judged against the wrong threshold. |
 
 ## Findings (both fixed)
@@ -187,7 +188,9 @@ Both findings are fixed and folded into the normal actions; mutations
 `m1` (no Rust rollback), `m2` (TS reads its cached config) and `m3` (roll
 back on Guardian's word alone, without the node-side drop; `m3-expiring`
 runs it with every config proposal expiring) put each back and must fail
-(`check.sh --mutations`). A new finding goes in the
+(`check.sh --mutations`). `m4` settles a superseded GUARDIAN execution
+without syncing the chain first when GUARDIAN is ahead, so it rolls back a
+transaction that landed, and must fail `NeverDiscardsLandable`. A new finding goes in the
 same way: an expected FAIL until the fix lands, then a mutation.
 
 ## Reading a result
@@ -209,6 +212,9 @@ paths under `packages/miden-multisig-client/src/`.
 | `SyncGuardian` | `client/account.rs` `sync_from_guardian_internal` with `is_not_ahead_of`, `local_state_abandoned` (`UntrackedSubmission::dropped_at` / `expired_at`, `delta_may_still_land_as`), `ensure_safe_to_overwrite_local_state`, then `input_notes_to_carry` and `roll_back_store` on a rollback | `multisig.ts` `syncState` with `guardianIsNotAhead`, `state/adopt.ts` `isSafeToAdoptGuardianState` |
 | `RefreshConfig` | (none: the config is read from the account each time) | `multisig.ts` `refreshConfigFromAccount`, from `syncState` / `syncNetworkOnly` |
 | `SyncChainUndo` | miden-client `sync_state` (sqlite store `undo_account_state`) for recorded transactions | the same, through the WASM client |
+| `GuardianExecute` | `client/guardian_execution.rs` `request_guardian_execution`, `client/pending_execution.rs` `record_pending_execution` (miden-client `insert_pending_transaction`) | `multisig.ts` `requestGuardianExecution`, `multisig/pendingExecution.ts` `record` (`transactions.insertPending`) |
+| `Settle` | `client/account.rs` `settle_superseded_transaction` (`chain_holds`, `sync_state` when GUARDIAN is ahead), from `sync_from_guardian_internal` | `multisig/pendingExecution.ts` `settleSuperseded`, from `multisig.ts` `syncState` and `client.ts` `adoptGuardianAccount` |
+| `WaitDiscards` | `client/guardian_execution.rs` `wait_for_guardian_execution` on `failed`, `client/pending_execution.rs` `discard_failed_execution` (the requested attempt or a later one) | `multisig.ts` `waitForGuardianExecution` on `failed`, `discardFailedExecution`, `multisig/pendingExecution.ts` `discardFailed` |
 | `Propose` | `client/proposals.rs` `propose_transaction_with_options` (label local + 1) | `multisig.ts` `createProposal`, `resolveProposalNonce` |
 | `Execute` | `client/proposals.rs` `execute_proposal`, `client/helpers.rs` `get_guardian_ack_signature`, `finalize_transaction` (untracked for `rebuilds_local_state_from_delta` types, recorded as an `UntrackedSubmission`) | `multisig.ts` `prepareProposalExecution` / `prepareCustomExecution` (store read, `adoptConfigFromAccount`, `assertExecutesOnPinnedBase`), `executeProposal`, `prover/workflow.ts` `submit` |
 | `Land`, `Drop` | the node: include a pending transaction built on the chain head, or drop one | |
@@ -221,6 +227,17 @@ paths under `packages/miden-multisig-client/src/`.
 - Two devices, one per SDK; up to 5 or 6 states, nonces up to 3 or 4,
   one dropped transaction. A proposal is plain (keeps the signer config)
   or a signer-config change.
+- A GUARDIAN execution is modeled once GUARDIAN started it. A request
+  whose outcome stays in doubt because GUARDIAN never started the
+  execution keeps its record until the app gives up on it, which is the
+  app's call and not modeled. `WaitDiscards` assumes GUARDIAN reports an
+  attempt `failed` only once its transaction can no longer land; the
+  SDKs act only on the attempt their request was answered with or a later
+  one, so an earlier attempt's failure never stands in for it. Attempts
+  themselves are not modeled, and `WaitDiscards` is weakly fair in
+  `FairSpec`, so `DeviceConverges` assumes the attempt is known: when the
+  request's answer was lost, the record stays until the app requests
+  again or discards it.
 - The account is private: chain sync never installs a state, it only
   undoes recorded discarded transactions. A public account's chain sync
   can also update the tracked account; not modeled.

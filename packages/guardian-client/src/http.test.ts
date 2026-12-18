@@ -1071,6 +1071,7 @@ describe('GuardianHttpClient', () => {
       proposal_exists: true,
       ignored_signatures: 1,
       updated_at: '2026-09-30T12:00:00Z',
+      attempt: 1,
     };
 
     it('requests execution with a snake_case body and maps the envelope', async () => {
@@ -1089,6 +1090,7 @@ describe('GuardianHttpClient', () => {
         proposalExists: true,
         ignoredSignatures: 1,
         updatedAt: '2026-09-30T12:00:00Z',
+        attempt: 1,
       });
       expect(mockFetch).toHaveBeenCalledWith(
         'http://localhost:3000/delta/proposal/execution',

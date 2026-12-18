@@ -27,7 +27,7 @@ packages/miden-multisig-client/src/multisig.ts assertExecutesOnPinnedBase c7fa8b
 packages/miden-multisig-client/src/multisig.ts prepareProposalExecution 244406c248b93c2e
 packages/miden-multisig-client/src/multisig.ts executeProposal 63330ec3cb16bd47
 packages/miden-multisig-client/src/multisig.ts servedSwitchProposal 1d20c761856c0524
-packages/miden-multisig-client/src/multisig.ts syncState 252041231e9081ca
+packages/miden-multisig-client/src/multisig.ts syncState 68a8b56ff8c12745
 crates/miden-multisig-client/src/client/proposals.rs get_pinned_proposal 7c8677a687112213
 crates/miden-multisig-client/src/client/proposals.rs ensure_executes_on_pinned_base dee891217ed11db3
 crates/miden-multisig-client/src/client/proposals.rs prepare_custom_execution 550a09ebdba04262

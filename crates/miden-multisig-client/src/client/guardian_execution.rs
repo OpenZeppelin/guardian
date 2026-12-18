@@ -2,14 +2,15 @@
 
 use std::time::Duration;
 
-use guardian_client::{ClientError, ProposalExecution};
+use guardian_client::{ClientError, ExecutionState, ProposalExecution};
 use guardian_shared::execution::refusal_codes;
 use miden_protocol::account::AccountId;
+use miden_protocol::transaction::TransactionId;
 
 use super::MultisigClient;
 use crate::error::{MultisigError, Result};
 use crate::export::ExportedProposal;
-use crate::local_execution::LocalExecutionReason;
+use crate::local_execution::{HeldTransaction, LocalExecutionReason};
 
 const DEFAULT_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 const DEFAULT_MAX_BACKOFF: Duration = Duration::from_secs(10);
@@ -78,6 +79,17 @@ impl Default for ExecutionWaitOptions {
 enum StatusReadFailure {
     Connection(MultisigError),
     Guardian(ClientError),
+}
+
+impl StatusReadFailure {
+    /// Whether the failed request provably started nothing: it never reached GUARDIAN, or
+    /// GUARDIAN refused it conclusively.
+    fn started_nothing(&self) -> bool {
+        match self {
+            Self::Connection(_) => true,
+            Self::Guardian(error) => is_conclusive_refusal(error),
+        }
+    }
 }
 
 /// What a failed status read asks the wait to do next.
@@ -199,6 +211,25 @@ impl ExecutionStatusSource for GuardianStatusSource<'_> {
     }
 }
 
+/// Whether GUARDIAN answered a request with a refusal that proves the request started nothing: a
+/// client error carrying a GUARDIAN code, but not a busy one, which another request holding the
+/// account may cause. A server error may come after the execution started.
+fn is_conclusive_refusal(error: &ClientError) -> bool {
+    let ClientError::Status(status) = error else {
+        return false;
+    };
+    !matches!(
+        status.code(),
+        tonic::Code::Internal
+            | tonic::Code::Unknown
+            | tonic::Code::Unavailable
+            | tonic::Code::DeadlineExceeded
+            | tonic::Code::DataLoss
+    ) && error
+        .guardian_code()
+        .is_some_and(|code| code != refusal_codes::EXECUTION_BUSY)
+}
+
 /// Polls one proposal's execution until it is terminal or the deadline passes. Every read is
 /// bounded by the time left, so a stalled read cannot outlast the deadline and an answer arriving
 /// after it is not returned. It only reads: it never asks Guardian to execute.
@@ -276,12 +307,157 @@ impl MultisigClient {
         proposal_id: &str,
     ) -> Result<ProposalExecution> {
         let account_id = self.require_account()?.id();
-        self.known_proposals.admit(account_id, proposal_id)?;
-        let mut guardian = self.create_authenticated_guardian_client().await?;
+        let transaction = self.known_proposals.admit(account_id, proposal_id)?;
+        let recorded = self.record_or_warn(proposal_id, &transaction).await;
+        let previous_attempt = match self.take_requested_attempt(proposal_id).await {
+            Ok(previous_attempt) => previous_attempt,
+            Err(error) => {
+                if let Some(id) = recorded {
+                    self.roll_back_recorded_execution(proposal_id, id).await;
+                }
+                return Err(error);
+            }
+        };
+        let failure = match self.execute_on_guardian(account_id, proposal_id).await {
+            Ok(execution) => {
+                self.keep_requested_attempt(proposal_id, execution.attempt)
+                    .await;
+                return Ok(execution);
+            }
+            Err(failure) => failure,
+        };
+        let started_nothing = failure.started_nothing();
+        let error = self
+            .settle_failed_request(proposal_id, recorded, failure)
+            .await;
+        if started_nothing {
+            self.keep_requested_attempt(proposal_id, previous_attempt)
+                .await;
+        }
+        Err(error)
+    }
+
+    /// Records the proposal's transaction as pending before GUARDIAN executes it. Recording is
+    /// not required for the execution, so a failure to record, such as an unreachable Miden node,
+    /// is logged and the request goes on with the transaction the failure left pending, if any.
+    async fn record_or_warn(
+        &mut self,
+        proposal_id: &str,
+        transaction: &HeldTransaction,
+    ) -> Option<TransactionId> {
+        match self
+            .record_pending_execution(proposal_id, transaction)
+            .await
+        {
+            Ok(recorded) => recorded,
+            Err(failure) => {
+                tracing::warn!(
+                    proposal_id,
+                    error = %failure.error,
+                    pending = ?failure.pending,
+                    "recording the pending transaction failed; requesting its execution with what it left pending"
+                );
+                failure.pending
+            }
+        }
+    }
+
+    async fn execute_on_guardian(
+        &self,
+        account_id: AccountId,
+        proposal_id: &str,
+    ) -> std::result::Result<ProposalExecution, StatusReadFailure> {
+        let mut guardian = self
+            .create_authenticated_guardian_client()
+            .await
+            .map_err(StatusReadFailure::Connection)?;
         guardian
             .execute_delta_proposal(&account_id, proposal_id)
             .await
-            .map_err(|error| execution_refusal(error, proposal_id))
+            .map_err(StatusReadFailure::Guardian)
+    }
+
+    /// The error of an execution request that failed. A request that never reached GUARDIAN,
+    /// because the client could not connect, rolls back the transaction it recorded. A refusal
+    /// GUARDIAN answered, other than a busy one, proves the request started nothing, so the
+    /// transaction it recorded is rolled back. Any other failure may have started the execution,
+    /// and a pending transaction an earlier request left may still land: the pending transaction
+    /// stays and the request fails with
+    /// [`GuardianExecutionInDoubt`](MultisigError::GuardianExecutionInDoubt).
+    async fn settle_failed_request(
+        &mut self,
+        proposal_id: &str,
+        recorded: Option<TransactionId>,
+        failure: StatusReadFailure,
+    ) -> MultisigError {
+        match failure {
+            StatusReadFailure::Connection(error) => {
+                if let Some(id) = recorded {
+                    self.roll_back_recorded_execution(proposal_id, id).await;
+                }
+                error
+            }
+            StatusReadFailure::Guardian(error) => match recorded {
+                Some(id) if is_conclusive_refusal(&error) => {
+                    self.roll_back_recorded_execution(proposal_id, id).await;
+                    execution_refusal(error, proposal_id)
+                }
+                _ => {
+                    self.in_doubt(proposal_id, recorded, execution_refusal(error, proposal_id))
+                        .await
+                }
+            },
+        }
+    }
+
+    /// The error of a request that may have started an execution: in doubt when a pending
+    /// transaction is held for the proposal, the request's own error otherwise.
+    async fn in_doubt(
+        &self,
+        proposal_id: &str,
+        recorded: Option<TransactionId>,
+        cause: MultisigError,
+    ) -> MultisigError {
+        let pending = match recorded {
+            Some(id) => Some(id),
+            None => self
+                .pending_execution_transaction_id(proposal_id)
+                .await
+                .ok()
+                .flatten(),
+        };
+        match pending {
+            Some(pending_transaction_id) => MultisigError::GuardianExecutionInDoubt {
+                proposal_id: proposal_id.to_string(),
+                pending_transaction_id,
+                cause: Box::new(cause),
+            },
+            None => cause,
+        }
+    }
+
+    async fn roll_back_recorded_execution(&mut self, proposal_id: &str, id: TransactionId) {
+        if let Err(rollback) = self.discard_recorded_execution(proposal_id, id).await {
+            tracing::warn!(
+                proposal_id,
+                error = %rollback,
+                "rolling back the pending transaction failed"
+            );
+        }
+    }
+
+    async fn roll_back_failed_execution(
+        &mut self,
+        proposal_id: &str,
+        execution: &ProposalExecution,
+    ) {
+        if let Err(rollback) = self.discard_failed_attempt(proposal_id, execution).await {
+            tracing::warn!(
+                proposal_id,
+                error = %rollback,
+                "rolling back the pending transaction failed"
+            );
+        }
     }
 
     /// Asks Guardian to execute a proposal imported from an exported document, as
@@ -297,21 +473,30 @@ impl MultisigClient {
     /// [`request_guardian_execution`](Self::request_guardian_execution), checked before any
     /// approval is relayed. Readiness counts the approvals the account can verify, as
     /// [`execute_imported_proposal`](Self::execute_imported_proposal) does: one per approver,
-    /// under the scheme the account stores for it.
+    /// under the scheme the account stores for it. A proposal whose transaction this client
+    /// recorded as pending had its approvals relayed before the recording, and the account already
+    /// reflects its changes, so a retry asks again without counting or relaying them.
     pub async fn request_imported_guardian_execution(
         &mut self,
         exported: &ExportedProposal,
     ) -> Result<ProposalExecution> {
-        let account = self.require_account()?;
-        let account_id = account.id();
+        let account_id = self.require_account()?.id();
         exported.validate(Some(account_id))?;
         let proposal = exported.to_proposal()?;
+        let proposal_id = proposal.id.clone();
+        if self
+            .holds_verified_execution(&proposal_id, &proposal.metadata.fingerprint())
+            .await
+        {
+            self.known_proposals.admit(account_id, &proposal_id)?;
+            return self.request_guardian_execution(&proposal_id).await;
+        }
+        let account = self.require_account()?;
         let approvals = super::offline::approvals_under_stored_schemes(
             &exported.signatures,
             &account.verifiable_cosigners(),
         );
         account.ensure_threshold_met(&proposal.transaction_type, approvals.len())?;
-        let proposal_id = proposal.id;
         self.known_proposals.admit(account_id, &proposal_id)?;
         self.relay_collected_approvals(&proposal_id, &exported.signatures)
             .await?;
@@ -339,8 +524,14 @@ impl MultisigClient {
     }
 
     /// Waits for a requested Guardian execution to finish and returns it once `committed` or
-    /// `failed`. Status reads that fail with a retryable or transport error are retried; any
-    /// other error is returned. Past `options.deadline` it returns
+    /// `failed`. On `failed` it rolls back the proposal's pending transaction when the failed
+    /// attempt is the one this client last requested or a later one, as
+    /// [`discard_failed_execution`](Self::discard_failed_execution) does: GUARDIAN reports a failure
+    /// only once that attempt's transaction cannot land. A failure of an earlier attempt, or one
+    /// when no attempt is known, keeps the transaction: request the execution again, which reports
+    /// its attempt, or call [`discard_pending_execution`](Self::discard_pending_execution) once the
+    /// app knows it cannot land. Status reads that fail with a retryable or transport error are
+    /// retried; any other error is returned. Past `options.deadline` it returns
     /// [`GuardianExecutionWaitTimedOut`](MultisigError::GuardianExecutionWaitTimedOut). It never
     /// requests execution, so call
     /// [`request_guardian_execution`](Self::request_guardian_execution) first.
@@ -360,7 +551,12 @@ impl MultisigClient {
             account_id,
             proposal_id,
         };
-        wait.run(&runtime, &mut source).await
+        let execution = wait.run(&runtime, &mut source).await?;
+        if execution.state == ExecutionState::Failed {
+            self.roll_back_failed_execution(proposal_id, &execution)
+                .await;
+        }
+        Ok(execution)
     }
 }
 
@@ -550,6 +746,7 @@ mod tests {
             proposal_exists: true,
             ignored_signatures: 0,
             updated_at: "2026-10-02T00:00:00Z".to_string(),
+            attempt: Some(1),
         }
     }
 

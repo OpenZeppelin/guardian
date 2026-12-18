@@ -22,12 +22,21 @@ import type {
 import { BoundBlockMismatchError, ProposalSaltMalformedError } from './multisig/authArgErrors.js';
 import {
   assertGuardianMayExecute,
+  executionRefusal,
   ExecutionWait,
   refusingExecutionWith,
   refusingWith,
   startWaitRuntime,
   type ExecutionWaitOptions,
 } from './multisig/guardianExecution.js';
+import { GuardianExecutionInDoubtError, isConclusiveRefusal } from './multisig/executionDoubt.js';
+import {
+  PendingGuardianExecutions,
+  UnkeptPendingTransactionError,
+  type CanonicalHead,
+  type ListedProposal,
+} from './multisig/pendingExecution.js';
+import { ApprovalConfig } from './multisig/approvalConfig.js';
 import type { ProcedureName } from './procedures.js';
 import type { MidenClient, OutputNoteRecord } from '@miden-sdk/miden-sdk';
 import {
@@ -519,6 +528,25 @@ function assertExecutesOnPinnedBase(proposalId: string, localCommitment: string,
   return localCommitment;
 }
 
+/** The ID and nonce of each listed proposal whose summary yields an ID. */
+function listedProposals(deltas: DeltaObject[]): ListedProposal[] {
+  return deltas.flatMap((delta) => {
+    try {
+      return [{ id: normalizeHexWord(computeCommitmentFromTxSummary(delta.deltaPayload.txSummary.data)), nonce: delta.nonce }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Waits for an execution request under way and reports whether it settled. */
+type RequestAwait = (request: Promise<unknown>) => Promise<boolean>;
+
+const awaitWholeRequest: RequestAwait = async (request) => {
+  await request.catch(() => undefined);
+  return true;
+};
+
 /**
  * Whether `error` is a GUARDIAN up to 0.18.3 refusing the per-signer `Miden`
  * auth: its `/configure` body parser knows only the single-scheme variants and
@@ -549,6 +577,8 @@ export class Multisig {
   private readonly signer: Signer;
   private readonly midenClient: MidenClient;
   private readonly proverWorkflow: ProverWorkflow;
+  private readonly pendingExecutions: PendingGuardianExecutions;
+  private readonly executionRequests = new Map<string, Promise<ProposalExecution>>();
   private readonly rpcConfig: ResolvedRpcConfig;
   private readonly _accountId: string;
   private readonly midenRpcEndpoint: string;
@@ -609,6 +639,7 @@ export class Multisig {
       this.midenClient,
       proverConfig ?? resolveProverConfig(undefined, midenClient.defaultProver),
     );
+    this.pendingExecutions = new PendingGuardianExecutions(this.midenClient, this._accountId);
     this.rpcConfig = rpcConfig ?? resolveRpcConfig(undefined);
   }
 
@@ -616,12 +647,16 @@ export class Multisig {
     return this.midenRpcEndpoint;
   }
 
-  private proposalFactory(): ProposalFactory {
+  private proposalFactory(config: ApprovalConfig = this.approvalConfig()): ProposalFactory {
     return new ProposalFactory({
       accountId: this._accountId,
-      signerCommitments: this.signerCommitments,
-      resolveRequiredSignatures: (proposalType) => this.getEffectiveThreshold(proposalType),
+      signerCommitments: config.signerCommitments,
+      resolveRequiredSignatures: (proposalType) => config.effectiveThreshold(proposalType),
     });
+  }
+
+  private approvalConfig(): ApprovalConfig {
+    return new ApprovalConfig(this.signerCommitments, this.threshold, this.procedureThresholds);
   }
 
   private async verifyGuardianEndpointCommitment(endpoint: string | undefined, expectedCommitment: string): Promise<void> {
@@ -750,28 +785,6 @@ export class Multisig {
   }
 
   /**
-   * Maps a proposal type to the procedure that determines its threshold.
-   */
-  private getProposalProcedure(proposalType: ProposalType): ProcedureName | null {
-    switch (proposalType) {
-      case 'p2id':
-        return 'send_asset';
-      case 'consume_notes':
-        return 'receive_asset';
-      case 'add_signer':
-      case 'remove_signer':
-      case 'change_threshold':
-        return 'update_signers';
-      case 'update_procedure_threshold':
-        return 'update_procedure_threshold';
-      case 'switch_guardian':
-        return 'update_guardian';
-      default:
-        return null;
-    }
-  }
-
-  /**
    * Get the effective threshold for a given proposal type.
    * Returns the procedure-specific threshold if configured, otherwise the default threshold.
    * A P2ID transfer calls both `send_asset` and `create_note`, and the chain requires the
@@ -781,23 +794,7 @@ export class Multisig {
    * @returns The threshold that applies to this proposal type
    */
   getEffectiveThreshold(proposalType: ProposalType): number {
-    if (proposalType === 'p2id') {
-      return Math.max(
-        this.getProcedureThreshold('send_asset'),
-        this.getProcedureThreshold('create_note'),
-      );
-    }
-
-    const procedure = this.getProposalProcedure(proposalType);
-    if (!procedure) {
-      return this.threshold;
-    }
-
-    return this.getProcedureThreshold(procedure);
-  }
-
-  private getProcedureThreshold(procedure: ProcedureName): number {
-    return this.procedureThresholds.get(procedure) ?? this.threshold;
+    return this.approvalConfig().effectiveThreshold(proposalType);
   }
 
   /**
@@ -1004,7 +1001,7 @@ export class Multisig {
    * (e.g. the UI) observe the current state instead of a stale snapshot.
    */
   async syncState(): Promise<SyncStateResult> {
-    const localAccount = await this.readStoreAccount();
+    let localAccount = await this.readStoreAccount();
 
     if (localAccount) {
       const head = await this.guardian.getCanonicalNonce(this._accountId);
@@ -1014,6 +1011,7 @@ export class Multisig {
         this.refreshConfigFromAccount(localAccount);
         return { source: 'local', localNonce, guardianNonce };
       }
+      localAccount = await this.settleSupersededTransaction({ nonce: guardianNonce, commitment: head.commitment });
     }
 
     const state = await this.fetchState();
@@ -1036,6 +1034,36 @@ export class Multisig {
     this.refreshConfigFromAccount(accountForConfigRefresh);
 
     return { source: 'guardian', state };
+  }
+
+  /**
+   * {@link PendingGuardianExecutions.settleSuperseded} on the store's account, queued with the
+   * other pending-transaction changes, and returns the account it leaves.
+   */
+  private async settleSupersededTransaction(head: CanonicalHead): Promise<Account | null> {
+    return this.queuePendingChange(async () => {
+      const localAccount = await this.readStoreAccount();
+      if (localAccount !== null && (await this.settleSupersededAgainstChain(localAccount, head))) {
+        return this.readStoreAccount();
+      }
+      return localAccount;
+    });
+  }
+
+  /**
+   * {@link PendingGuardianExecutions.settleSuperseded} against this client's chain reads. A failure
+   * to read the chain or to roll back is logged and the local state kept.
+   */
+  private async settleSupersededAgainstChain(localAccount: Account, head: CanonicalHead): Promise<boolean> {
+    try {
+      return await this.pendingExecutions.settleSuperseded(localAccount, head, {
+        readCommitment: () => this.getOnChainCommitment(AccountId.fromHex(this._accountId)),
+        sync: () => this.syncChain(),
+      });
+    } catch (error) {
+      console.warn('Settling a superseded pending transaction failed; keeping the local state', error);
+      return false;
+    }
   }
 
   /**
@@ -1333,13 +1361,13 @@ export class Multisig {
       );
       await this.refreshConfigFromStore();
     }
-    const factory = this.proposalFactory();
+    const factoryOf = await this.listingFactories(deltas);
     for (const delta of deltas) {
       const proposalId = normalizeHexWord(
         computeCommitmentFromTxSummary(delta.deltaPayload.txSummary.data)
       );
       const existingProposal = this.proposals.get(proposalId);
-      const proposal = factory.fromDelta(
+      const proposal = factoryOf(delta).fromDelta(
         delta,
         proposalId,
         existingProposal?.metadata,
@@ -1363,7 +1391,7 @@ export class Multisig {
         'Sync aborted: the GUARDIAN client was replaced while the sync was in flight'
       );
     }
-    const settled = this.proposalFactory();
+    const settledFactoryOf = await this.listingFactories(deltas);
     const applied: Proposal[] = [];
     for (const { delta, verified } of reported.values()) {
       const current = this.proposals.get(verified.id);
@@ -1372,7 +1400,7 @@ export class Multisig {
         continue;
       }
       applied.push({
-        ...settled.fromDelta(delta, verified.id, verified.metadata, current?.signatures ?? []),
+        ...settledFactoryOf(delta).fromDelta(delta, verified.id, verified.metadata, current?.signatures ?? []),
         verification: verified.verification,
       });
     }
@@ -1409,6 +1437,31 @@ export class Multisig {
   }
 
   /**
+   * The factory each listed proposal is built with. A proposal at the nonce of a pending
+   * transaction this client recorded was approved under the signers and thresholds the account
+   * had before it, which that transaction may change, so it is checked against those; any other
+   * proposal against the current config.
+   */
+  private async listingFactories(deltas: DeltaObject[]): Promise<(delta: DeltaObject) => ProposalFactory> {
+    const current = this.proposalFactory();
+    const configs = await this.pendingExecutions.approvalConfigsAt(listedProposals(deltas));
+    const factories = new Map([...configs].map(([nonce, config]) => [nonce, this.proposalFactory(config)]));
+    return (delta) => factories.get(delta.nonce) ?? current;
+  }
+
+  /**
+   * Whether the account has moved past `proposal`: its nonce is at or below the account's, unless
+   * the account is there because this client recorded the proposal's transaction as pending,
+   * which is still in flight.
+   */
+  private async isSuperseded(proposal: Proposal, currentNonce: bigint | undefined): Promise<boolean> {
+    if (currentNonce === undefined || BigInt(proposal.nonce) > currentNonce) {
+      return false;
+    }
+    return (await this.pendingExecutions.find(proposal.id).catch(() => undefined)) === undefined;
+  }
+
+  /**
    * {@link syncProposals} variant for the recovery flow: per-proposal
    * failures (a payload that does not parse, a metadata binding that does
    * not verify) are isolated as skip reasons instead of failing the whole
@@ -1416,7 +1469,8 @@ export class Multisig {
    * healthy ones. The strict listing stays the signing-path behavior, where
    * a malformed proposal must surface loudly. Proposals at or below the
    * account's committed nonce are dropped (already executed or superseded,
-   * matching the Rust SDK's listing), and the shared proposal cache is left
+   * matching the Rust SDK's listing), unless this client recorded their
+   * transaction as pending, and the shared proposal cache is left
    * untouched. GUARDIAN being unreachable still throws — there is nothing
    * to isolate without a listing.
    */
@@ -1425,7 +1479,7 @@ export class Multisig {
     skipped: Array<{ identifier: string; reason: string }>;
   }> {
     const deltas = await this.guardian.getDeltaProposals(this._accountId);
-    const factory = this.proposalFactory();
+    const factoryOf = await this.listingFactories(deltas);
 
     let currentNonce: bigint | undefined;
     try {
@@ -1450,7 +1504,7 @@ export class Multisig {
           computeCommitmentFromTxSummary(delta.deltaPayload.txSummary.data)
         );
         const existingProposal = this.proposals.get(proposalId);
-        const proposal = factory.fromDelta(
+        const proposal = factoryOf(delta).fromDelta(
           delta,
           proposalId,
           existingProposal?.metadata,
@@ -1459,7 +1513,7 @@ export class Multisig {
         // Stale-nonce check before the binding verification (matching the
         // Rust listing): the verification re-executes consume proposals in
         // the VM, which is wasted on proposals already executed/superseded.
-        if (currentNonce !== undefined && BigInt(proposal.nonce) <= currentNonce) {
+        if (await this.isSuperseded(proposal, currentNonce)) {
           continue;
         }
         await this.verifyProposalMetadataBinding(proposal, syncOnce);
@@ -1645,8 +1699,22 @@ export class Multisig {
    * Approvals collected off channel (an imported, offline-signed proposal) exist only in this
    * client, so the held proposal's verified approvals are relayed to GUARDIAN first, as
    * {@link executeProposal} relays them before its acknowledgement.
+   *
+   * A request for a proposal whose request is still under way shares that request's outcome, so
+   * one request's refusal never rolls back a transaction another request may be executing.
    */
   async requestGuardianExecution(proposalId: string): Promise<ProposalExecution> {
+    const key = normalizeHexWord(proposalId);
+    const underWay = this.executionRequests.get(key);
+    if (underWay !== undefined) {
+      return underWay;
+    }
+    const request = this.startGuardianExecution(proposalId).finally(() => this.executionRequests.delete(key));
+    this.executionRequests.set(key, request);
+    return request;
+  }
+
+  private async startGuardianExecution(proposalId: string): Promise<ProposalExecution> {
     const proposal = this.getLocalProposal(proposalId);
     if (proposal?.verification.status === 'unchecked') {
       await this.syncChain();
@@ -1654,30 +1722,254 @@ export class Multisig {
     }
     assertGuardianMayExecute(proposalId, proposal);
     const normalizedProposalId = normalizeHexWord(proposalId);
-    const approvals = this.approvalsUnderStoredSchemes(
-      new ProposalSignatures(
-        proposal.signatures,
-        this.signerCommitments,
-        `Invalid proposal signatures for ${proposalId}`,
-      ).entries(),
-    );
+    const approvals = (await this.holdsRecordedExecution(proposal))
+      ? []
+      : this.approvalsUnderStoredSchemes(
+          new ProposalSignatures(
+            proposal.signatures,
+            this.signerCommitments,
+            `Invalid proposal signatures for ${proposalId}`,
+          ).entries(),
+        );
     return refusingExecutionWith(proposalId, this.relayThenRequestExecution(
       proposalId,
       normalizedProposalId,
       approvals,
+      proposal,
     ));
+  }
+
+  /**
+   * Whether this client recorded the proposal's transaction as pending. Its approvals were relayed
+   * before the recording, and the account already reflects its changes, so a retry relays nothing.
+   */
+  private async holdsRecordedExecution(proposal: Proposal): Promise<boolean> {
+    return this.pendingExecutions.holdsVerified(proposal.id, proposal.metadata).catch(() => false);
   }
 
   private async relayThenRequestExecution(
     proposalId: string,
     normalizedProposalId: string,
     approvals: ProposalSignatureEntry[],
+    proposal: Proposal,
   ): Promise<ProposalExecution> {
+    let stored: DeltaObject | undefined;
     if (approvals.length > 0) {
-      const stored = await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId);
+      stored = await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId);
       await this.relayCollectedApprovals(normalizedProposalId, approvals, stored);
     }
-    return this.guardian.executeDeltaProposal(this._accountId, proposalId);
+    const readPinnedBase = async () =>
+      (stored ?? (await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId))).prevCommitment;
+    const recordedTransactionId = await this.recordPendingExecution(proposalId, proposal, readPinnedBase);
+    const previousAttempt = await this.takeAttemptBeforeRequest(proposalId, recordedTransactionId);
+    let execution: ProposalExecution;
+    try {
+      execution = await this.guardian.executeDeltaProposal(this._accountId, proposalId);
+    } catch (error) {
+      const failure = await this.failedRequestError(proposalId, recordedTransactionId, error);
+      if (isConclusiveRefusal(error)) {
+        await this.pendingExecutions.keepAttempt(proposalId, previousAttempt).catch((keeping: unknown) =>
+          console.warn(`Keeping the requested attempt of ${proposalId} failed`, keeping),
+        );
+      }
+      throw failure;
+    }
+    await this.pendingExecutions.keepAttempt(proposalId, execution.attempt).catch((error: unknown) =>
+      console.warn(`Keeping the requested attempt of ${proposalId} failed`, error),
+    );
+    return execution;
+  }
+
+  /**
+   * Forgets the attempt kept for `proposalId` before a request is sent and returns it. When it
+   * cannot be forgotten no request is sent, so the transaction this request recorded is rolled back.
+   */
+  private async takeAttemptBeforeRequest(
+    proposalId: string,
+    recordedTransactionId: string | null,
+  ): Promise<number | null> {
+    try {
+      return await this.pendingExecutions.takeAttempt(proposalId);
+    } catch (error) {
+      if (recordedTransactionId !== null) {
+        await this.rollBackRecordedExecution(proposalId, recordedTransactionId);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The error of an execution request that failed. A refusal GUARDIAN answered, other than a busy
+   * one, proves the request started nothing, so the transaction it recorded is rolled back and the
+   * refusal is thrown. Any other failure may have started the execution, and a pending transaction
+   * an earlier request left may still land: the pending transaction stays and the request throws
+   * {@link GuardianExecutionInDoubtError}.
+   */
+  private async failedRequestError(
+    proposalId: string,
+    recordedTransactionId: string | null,
+    requestError: unknown,
+  ): Promise<unknown> {
+    if (isConclusiveRefusal(requestError) && recordedTransactionId !== null) {
+      await this.rollBackRecordedExecution(proposalId, recordedTransactionId);
+      return requestError;
+    }
+    return this.inDoubt(proposalId, recordedTransactionId, requestError);
+  }
+
+  private async inDoubt(
+    proposalId: string,
+    recordedTransactionId: string | null,
+    requestError: unknown,
+  ): Promise<unknown> {
+    const pendingTransactionId =
+      recordedTransactionId ?? (await this.pendingExecutionTransactionId(proposalId).catch(() => null));
+    return pendingTransactionId === null
+      ? requestError
+      : new GuardianExecutionInDoubtError({
+          proposalId,
+          pendingTransactionId,
+          cause: executionRefusal(proposalId, requestError),
+        });
+  }
+
+  private async rollBackFailedExecution(
+    proposalId: string,
+    execution: ProposalExecution,
+    awaitRequest: RequestAwait,
+  ): Promise<void> {
+    await this.discardFailedAttempt(proposalId, execution, awaitRequest).catch((rollback) =>
+      console.warn(`Rolling back the pending transaction of ${proposalId} failed`, rollback),
+    );
+  }
+
+  private async rollBackRecordedExecution(proposalId: string, transactionId: string): Promise<void> {
+    await this.queuePendingChange(async () => {
+      try {
+        return await this.pendingExecutions.discardRecorded(proposalId, transactionId);
+      } finally {
+        await this.refreshConfigAfterPendingChange();
+      }
+    }).catch((rollback) => console.warn(`Rolling back the pending transaction of ${proposalId} failed`, rollback));
+  }
+
+  /** {@link PendingGuardianExecutions.queue} for this client's account. */
+  private queuePendingChange<T>(change: () => Promise<T>): Promise<T> {
+    return this.pendingExecutions.queue(change);
+  }
+
+  /** Re-reads the account and signer config after a pending transaction changed the store. */
+  private async refreshConfigAfterPendingChange(): Promise<void> {
+    await this.refreshConfigFromStore().catch((error) =>
+      console.warn('Reloading the account after a pending transaction change failed', error),
+    );
+  }
+
+  /**
+   * Records the proposal's transaction as pending in the Miden store before GUARDIAN executes
+   * it, so its account and note changes are local and a sync commits it. Returns its ID, or
+   * `null` when it records nothing. Recording is not required for the execution, so a failure
+   * to record, such as an unreachable Miden node, is logged and the request goes on without it.
+   * Recordings and discards run one at a time, so concurrent requests each see the account the
+   * one before left and the same transaction is never recorded twice.
+   */
+  private async recordPendingExecution(
+    proposalId: string,
+    proposal: Proposal,
+    readPinnedBase: () => Promise<string>,
+  ): Promise<string | null> {
+    const recording = this.queuePendingChange(async () => {
+      const account = await this.readStoreAccount();
+      if (account === null) {
+        return null;
+      }
+      const recorded = await this.pendingExecutions
+        .record(proposalId, proposal, account, readPinnedBase)
+        .catch(async (error: unknown) => {
+          if (error instanceof UnkeptPendingTransactionError) {
+            await this.refreshConfigAfterPendingChange();
+          }
+          throw error;
+        });
+      if (recorded !== null) {
+        await this.refreshConfigAfterPendingChange();
+      }
+      return recorded;
+    });
+    try {
+      return await recording;
+    } catch (error) {
+      const pending = error instanceof UnkeptPendingTransactionError ? error.transactionId : null;
+      console.warn(
+        `Recording the pending transaction of ${proposalId} failed; requesting its execution with what it left pending`,
+        { error, pending },
+      );
+      return pending;
+    }
+  }
+
+  /**
+   * The ID of the pending transaction this client recorded in its Miden store for a proposal
+   * when it asked GUARDIAN to execute it, or `null` when the store holds none: nothing was
+   * recorded, or it has since been committed or discarded. Track the transaction with it as
+   * with one this client submitted, for example with `midenClient.transactions.waitFor`.
+   */
+  async pendingExecutionTransactionId(proposalId: string): Promise<string | null> {
+    const record = await this.pendingExecutions.find(proposalId);
+    return record === undefined ? null : normalizeHexWord(record.id().toHex());
+  }
+
+  /**
+   * Rolls back the pending transaction this client recorded for a proposal when it asked GUARDIAN
+   * to execute it, restoring the account and releasing its notes, and returns whether the store
+   * held one, whatever GUARDIAN reports: call it once the app knows the transaction cannot land.
+   * On a `failed` execution, call {@link discardFailedExecution} instead, which rolls back only for
+   * the attempt this client requested. A failure to roll back is thrown.
+   */
+  async discardPendingExecution(proposalId: string): Promise<boolean> {
+    return this.queuePendingChange(async () => {
+      try {
+        return await this.pendingExecutions.discard(proposalId);
+      } finally {
+        await this.refreshConfigAfterPendingChange();
+      }
+    });
+  }
+
+  /**
+   * Rolls back the pending transaction recorded for a proposal once GUARDIAN reports `failed` for
+   * the attempt this client last requested or a later one, and returns whether it did, as
+   * {@link waitForGuardianExecution} does. Pass the execution {@link executionStatus} returned. Any
+   * other execution leaves the transaction: a failure of an earlier attempt, or one when no attempt
+   * is known (the request's answer never arrived, or GUARDIAN does not report attempts), says
+   * nothing about the attempt the transaction may still land with. A failure to roll back is
+   * thrown.
+   */
+  async discardFailedExecution(execution: ProposalExecution): Promise<boolean> {
+    return this.discardFailedAttempt(execution.proposalId, execution);
+  }
+
+  /**
+   * {@link PendingGuardianExecutions.discardFailed} once the request for the proposal still under
+   * way, if any, settled: it may start the attempt the transaction lands with. `awaitRequest`
+   * reports whether it settled; while it has not, the transaction is kept.
+   */
+  private async discardFailedAttempt(
+    proposalId: string,
+    execution: ProposalExecution,
+    awaitRequest: RequestAwait = awaitWholeRequest,
+  ): Promise<boolean> {
+    const request = this.executionRequests.get(normalizeHexWord(proposalId));
+    if (request !== undefined && !(await awaitRequest(request))) {
+      return false;
+    }
+    return this.queuePendingChange(async () => {
+      try {
+        return await this.pendingExecutions.discardFailed(proposalId, execution);
+      } finally {
+        await this.refreshConfigAfterPendingChange();
+      }
+    });
   }
 
   /** The latest Guardian execution of a proposal. */
@@ -1692,15 +1984,28 @@ export class Multisig {
 
   /**
    * Wait for a requested Guardian execution to finish and resolve with it once `committed` or
-   * `failed`. Status reads that fail with a retryable or transport error are retried; any other
-   * error is thrown. Past `options.deadlineMs` it throws `GuardianExecutionWaitTimeoutError`.
+   * `failed`. On `failed` it rolls back the proposal's pending transaction when the failed attempt
+   * is the one this client last requested or a later one, as {@link discardFailedExecution} does:
+   * GUARDIAN reports a failure only once that attempt's transaction cannot land. A failure of an
+   * earlier attempt, or one when no attempt is known, keeps the transaction: request the execution
+   * again, which reports its attempt, or call {@link discardPendingExecution} once the app knows it
+   * cannot land. A request for the proposal this client still has under way may start a later
+   * attempt, so a rollback waits for it, and the transaction is kept when it is still under way at
+   * the deadline. Status reads that fail with a retryable or transport error are retried; any
+   * other error is thrown. Past `options.deadlineMs` it throws `GuardianExecutionWaitTimeoutError`.
    * It never requests execution, so call {@link requestGuardianExecution} first.
    */
   async waitForGuardianExecution(proposalId: string, options: ExecutionWaitOptions = {}): Promise<ProposalExecution> {
-    return new ExecutionWait(proposalId, options).run(
-      () => this.guardian.getDeltaProposalExecution(this._accountId, proposalId),
-      startWaitRuntime(),
-    );
+    const wait = new ExecutionWait(proposalId, options);
+    const runtime = startWaitRuntime();
+    const execution = await wait.run(() => this.guardian.getDeltaProposalExecution(this._accountId, proposalId), runtime);
+    if (execution.state === 'failed') {
+      await this.rollBackFailedExecution(proposalId, execution, async (request) => {
+        const settled = await runtime.within(wait.remainingMs(runtime), request.catch(() => undefined));
+        return settled.kind === 'settled';
+      });
+    }
+    return execution;
   }
 
   /**
@@ -3847,6 +4152,10 @@ export class Multisig {
       // Re-execution would mutate the WASM account twice. The proposal ID,
       // the salt above and the guardian endpoint commitment provide the
       // binding checks for this type.
+      return txSummaryCommitment;
+    }
+
+    if (await this.holdsRecordedExecution(proposal)) {
       return txSummaryCommitment;
     }
 

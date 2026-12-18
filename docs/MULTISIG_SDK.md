@@ -27,14 +27,14 @@ The multisig sdk has as peer dependency on the miden-sdk, you will need to insta
 
 **TypeScript (npm)**
 ```bash
-npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.0
+npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.2
 ```
 
 **Rust (Cargo.toml)**
 ```toml
 [dependencies]
 miden-multisig-client = "=0.21.0"
-miden-client = "=0.19.0"
+miden-client = "=0.19.2"
 ```
 
 ### 5-Minute Example
@@ -585,12 +585,19 @@ const execution = await multisig.waitForGuardianExecution(proposal.id);
 if (execution.state === 'failed') {
   throw new Error(`${execution.error?.code}: ${execution.error?.message}`);
 }
+await midenClient.syncChain();
 await multisig.syncState();
 ```
 
-Guardian commits the transaction and pushes its delta, so the local account is behind until the
-client syncs: sync once the execution is `committed`, as the snippets do, before reading the
-account or proposing again.
+Guardian commits the transaction and pushes its delta: sync once the execution is `committed`, as
+the snippets do, before reading the account or proposing again. The TypeScript snippet syncs the
+chain first, which commits the recorded transaction: `syncState` skips the chain when the account
+already matches Guardian, as it does after a recorded execution. Before the request, the client
+records the proposal's transaction as pending in its Miden store, so the account and its notes
+show it before it lands, and rolls it back once the attempt it requested fails. Each SDK's
+README describes the recording, the failure handling, `pending_execution_transaction_id` /
+`pendingExecutionTransactionId`, `discard_failed_execution` / `discardFailedExecution` and
+`discard_pending_execution` / `discardPendingExecution`.
 
 Guardian executes a proposal only once its stored copy carries a threshold of approvals, so
 approvals collected off channel are relayed to it before the request, as local execution relays

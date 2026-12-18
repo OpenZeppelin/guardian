@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createMultisigAccount } from '../src/account/builder.js';
 import { Multisig } from '../src/multisig.js';
+import { PendingGuardianExecutions } from '../src/multisig/pendingExecution.js';
 import type { ProposalExecutionMode } from '../src/transaction/expiration.js';
 import { buildConsumeNotesTransactionRequestFromNotes } from '../src/transaction/consumeNotes.js';
 import {
@@ -26,7 +27,7 @@ import {
   summaryApprovalExpirationBlockNum,
   summaryBoundBlockNum,
 } from '../src/transaction/summary.js';
-import { base64ToUint8Array, bytesToHex } from '../src/utils/encoding.js';
+import { base64ToUint8Array, bytesToHex, uint8ArrayToBase64 } from '../src/utils/encoding.js';
 import {
   buildSignatureAdviceEntry,
   signatureHexToBytes,
@@ -206,5 +207,53 @@ describe('Guardian-executable P2ID proposal', () => {
     expect(proposed.summary.expirationDelta()).toBe(0);
     expect(summaryApprovalExpirationBlockNum(proposed.summary)).toBeUndefined();
     expect(proposed.request).toBeUndefined();
+  });
+});
+
+describe('A pending Guardian execution of a P2ID proposal', () => {
+  async function storeAccount() {
+    const account = await client.accounts.get(accountId);
+    if (!account) {
+      throw new Error('the multisig is not in the store');
+    }
+    return account;
+  }
+
+  async function pendingTransactions() {
+    return client.transactions.list({ account: accountId, status: 'pending' });
+  }
+
+  it('is recorded from the signed summary and found again by its proposal, from a new client too, to roll it back', async () => {
+    const proposed = await proposeP2id('guardian_executable');
+    const before = await storeAccount();
+    const proposalId = '0x' + '5'.repeat(64);
+    const proposal = {
+      nonce: Number(before.nonce().asInt()) + 1,
+      txSummary: uint8ArrayToBase64(proposed.summary.serialize()),
+      metadata: {
+        proposalType: 'p2id' as const,
+        description: '',
+        recipientId: RECIPIENT_ID,
+        faucetId,
+        amount: '10',
+        saltHex: '0x' + '0'.repeat(64),
+      },
+    };
+    const pending = new PendingGuardianExecutions(client, accountId);
+
+    const pinnedBase = async () => before.to_commitment().toHex();
+
+    const recorded = await pending.record(proposalId, proposal, before, pinnedBase);
+    const [stored] = await pendingTransactions();
+    expect(recorded).toBe(stored.id().toHex().toLowerCase());
+    expect((await pending.find(proposalId))?.id().toHex()).toBe(stored.id().toHex());
+    expect(await pending.find('0x' + '6'.repeat(64))).toBeUndefined();
+    expect(Number((await storeAccount()).nonce().asInt())).toBe(proposal.nonce);
+    expect(await pendingTransactions()).toHaveLength(1);
+
+    await expect(new PendingGuardianExecutions(client, accountId).discard(proposalId)).resolves.toBe(true);
+    expect((await storeAccount()).to_commitment().toHex()).toBe(before.to_commitment().toHex());
+    expect(await pendingTransactions()).toHaveLength(0);
+    await expect(pending.find(proposalId)).resolves.toBeUndefined();
   });
 });

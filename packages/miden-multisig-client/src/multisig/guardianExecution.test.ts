@@ -59,6 +59,7 @@ function execution(state: ExecutionState): ProposalExecution {
     proposalExists: true,
     ignoredSignatures: 0,
     updatedAt: '2026-10-02T00:00:00Z',
+    attempt: 1,
   };
 }
 

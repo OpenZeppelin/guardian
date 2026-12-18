@@ -158,11 +158,16 @@ export async function refusingExecutionWith<T>(proposalId: string, pending: Prom
   try {
     return await pending;
   } catch (error) {
-    const reason = localExecutionRefusal(error);
-    throw reason === null
-      ? GuardianExecutionRefusedError.fromGuardian(error)
-      : new LocalExecutionRequiredError({ proposalId, reason });
+    throw executionRefusal(proposalId, error);
   }
+}
+
+/** The error an execution request of `proposalId` that failed with `error` reports. */
+export function executionRefusal(proposalId: string, error: unknown): unknown {
+  const reason = localExecutionRefusal(error);
+  return reason === null
+    ? GuardianExecutionRefusedError.fromGuardian(error)
+    : new LocalExecutionRequiredError({ proposalId, reason });
 }
 
 function localExecutionRefusal(error: unknown): LocalExecutionReason | null {
@@ -352,7 +357,8 @@ export class ExecutionWait {
     }
   }
 
-  private remainingMs(runtime: WaitRuntime): number {
+  /** The time left before the deadline, on `runtime`'s clock. */
+  remainingMs(runtime: WaitRuntime): number {
     return Math.max(0, this.options.deadlineMs - runtime.elapsedMs());
   }
 

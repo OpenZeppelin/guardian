@@ -1013,6 +1013,19 @@ enum RepeatAnswer {
     Refused { code: Option<String>, error: String },
 }
 
+/// The code GUARDIAN refused a request with, also when the refusal left the request in doubt.
+fn refusal_code(error: &miden_multisig_client::MultisigError) -> Option<String> {
+    match error {
+        miden_multisig_client::MultisigError::GuardianExecutionRefused { code, .. } => {
+            Some(code.clone())
+        }
+        miden_multisig_client::MultisigError::GuardianExecutionInDoubt { cause, .. } => {
+            refusal_code(cause)
+        }
+        _ => None,
+    }
+}
+
 impl RepeatAnswer {
     fn from_sdk(
         answer: Result<guardian_client::ProposalExecution, miden_multisig_client::MultisigError>,
@@ -1020,12 +1033,7 @@ impl RepeatAnswer {
         match answer {
             Ok(execution) => Self::Execution(execution),
             Err(error) => Self::Refused {
-                code: match &error {
-                    miden_multisig_client::MultisigError::GuardianExecutionRefused {
-                        code, ..
-                    } => Some(code.clone()),
-                    _ => None,
-                },
+                code: refusal_code(&error),
                 error: error.to_string(),
             },
         }
@@ -3138,11 +3146,13 @@ pub async fn send_private_p2id(runner: &Runner) -> ActionOutcome {
 
 /// Delivers the executed private P2ID note the way a recipient receives it.
 ///
-/// The account cannot learn the note by syncing, so it is first shown not to
-/// be consumable. A cosigner other than the proposer then exports it from its
-/// own copy of the proposal, listed before GUARDIAN executed it, and the
-/// account imports the file and waits for that note to become consumable,
-/// which `note-consume` then spends.
+/// The cosigner that requested the execution recorded its transaction, private
+/// note included, so the delivery is checked on a cosigner that neither proposed
+/// nor requested it. That cosigner cannot learn the note by syncing, so it is
+/// first shown not to be consumable there. Another cosigner then exports it
+/// from its own copy of the proposal, listed before GUARDIAN executed it, and
+/// the receiving cosigner imports the file and waits for that note to become
+/// consumable. `note-consume` then spends it through the requester.
 pub async fn deliver_private_note(runner: &Runner) -> ActionOutcome {
     let mut guard = runner.session.lock().await;
     let Some(session) = guard.as_mut() else {
@@ -3163,12 +3173,28 @@ pub async fn deliver_private_note(runner: &Runner) -> ActionOutcome {
     let consumable = |notes: &[miden_multisig_client::ConsumableNote]| {
         notes.iter().any(|note| note.id == note_id)
     };
-    if let Err(error) = session.clients[0].sync().await {
+    let Some(receiver) = session
+        .clients
+        .len()
+        .checked_sub(1)
+        .filter(|last| *last >= 2)
+    else {
+        return ActionOutcome::failed_setup(
+            "delivery needs a cosigner other than the requester and the exporter to receive the note",
+        );
+    };
+    let account_id = session.account_id;
+    if let Err(error) = session.clients[receiver].pull_account(account_id).await {
+        return ActionOutcome::failed_product(format!(
+            "the receiving cosigner could not load the account: {error}"
+        ));
+    }
+    if let Err(error) = session.clients[receiver].sync().await {
         return ActionOutcome::failed_product(format!(
             "syncing after the execution failed: {error}"
         ));
     }
-    match session.clients[0].list_consumable_notes().await {
+    match session.clients[receiver].list_consumable_notes().await {
         Ok(notes) if consumable(&notes) => {
             return ActionOutcome::failed_product(format!(
                 "private note {} was consumable before its file was imported, so the import \
@@ -3195,7 +3221,10 @@ pub async fn deliver_private_note(runner: &Runner) -> ActionOutcome {
             ));
         }
     };
-    match session.clients[0].import_note_from_bytes(&bytes).await {
+    match session.clients[receiver]
+        .import_note_from_bytes(&bytes)
+        .await
+    {
         Ok(imported)
             if imported.trim_start_matches("0x") == note_id.to_hex().trim_start_matches("0x") => {}
         Ok(imported) => {
@@ -3215,10 +3244,10 @@ pub async fn deliver_private_note(runner: &Runner) -> ActionOutcome {
     let mut wait = std::time::Duration::from_secs(1);
     let mut last_error = None;
     while started.elapsed() < NOTE_ARRIVAL_DEADLINE {
-        if let Err(error) = session.clients[0].sync().await {
+        if let Err(error) = session.clients[receiver].sync().await {
             last_error = Some(error.to_string());
         } else {
-            match session.clients[0].list_consumable_notes().await {
+            match session.clients[receiver].list_consumable_notes().await {
                 Ok(notes) if consumable(&notes) => return ActionOutcome::Passed,
                 Ok(_) => {}
                 Err(error) => last_error = Some(error.to_string()),
@@ -3861,5 +3890,35 @@ pub async fn abandon_stranded_head_and_recover(runner: &Runner) -> ActionOutcome
         Completion::Pending(reason) => ActionOutcome::EnvironmentBlocked {
             reason: format!("the fresh transfer was {reason}"),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use miden_multisig_client::MultisigError;
+    use miden_protocol::Word;
+    use miden_protocol::transaction::TransactionId;
+
+    use super::refusal_code;
+
+    #[test]
+    fn a_refusal_that_left_the_request_in_doubt_keeps_its_code() {
+        let refused = MultisigError::GuardianExecutionRefused {
+            code: "GUARDIAN_EXECUTION_BUSY".to_string(),
+            message: String::new(),
+            retryable: true,
+            retry_after: None,
+            blocking_proposal_id: None,
+        };
+        let in_doubt = MultisigError::GuardianExecutionInDoubt {
+            proposal_id: "0x01".to_string(),
+            pending_transaction_id: TransactionId::from_raw(Word::default()),
+            cause: Box::new(refused),
+        };
+
+        assert_eq!(
+            refusal_code(&in_doubt).as_deref(),
+            Some("GUARDIAN_EXECUTION_BUSY")
+        );
     }
 }

@@ -17,7 +17,7 @@ Miden multisig accounts store their authentication logic on-chain, but **their s
 ## Installation
 
 ```bash
-npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.0
+npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.2
 ```
 
 A browser store written by `@miden-sdk/miden-sdk` 0.17.8 (this package through
@@ -758,7 +758,7 @@ others; only the check itself writes `verified`, and a freshly parsed,
 imported or created proposal is `unchecked`. `retryable: true` means the
 re-execution hit a transient node error and the proposal may verify on
 the next sync; `retryable: false` means it cannot be reproduced (tampered
-metadata, for example) and has to be re-proposed. Verification is deliberately not part of `status`: a fully
+metadata, for example) and has to be re-proposed. A proposal whose GUARDIAN execution this client recorded counts as verified while its transaction is pending and its metadata is the one it was verified with when recorded; other metadata is rebuilt and fails. Verification is deliberately not part of `status`: a fully
 signed proposal can be dead, so `'ready'` keeps meaning "threshold met"
 and `isProposalActionable(proposal)` answers "verified and ready".
 `signProposal` and `executeProposal` re-verify the one proposal they act
@@ -836,6 +836,43 @@ if (execution.state === 'failed') {
   console.error(execution.error?.code, execution.error?.message);
 }
 ```
+
+Before the request, `requestGuardianExecution` records the proposal's transaction as pending in
+the Miden store (`transactions.insertPending` in `@miden-sdk/miden-sdk`), when the store holds the
+account at the proposal's base state. The account and its notes, private output notes included,
+then already show it, and a sync commits it once it lands. Its ID is kept in the store's settings
+under the proposal, and `pendingExecutionTransactionId(proposalId)` returns it, or `null`. The
+signers and thresholds the account had before it are kept too: while it is pending, the proposal
+listings check the proposals at its nonce against them, since a signer change it makes would
+otherwise refuse approvals from a removed signer. A failure to record, such as an unreachable
+Miden node, is logged and the request goes on without it.
+
+When the request fails, a client-error (4xx) refusal Guardian answered, other than a busy one, rolls
+back the transaction this request recorded and is thrown. Any other failure (a lost answer, a server
+error, a busy refusal) may have started the execution, and a pending transaction an earlier request
+left may still land: the pending transaction stays and the request throws
+`GuardianExecutionInDoubtError` with `proposalId`, `pendingTransactionId` and the request's error as
+`cause`. Guardian reporting no execution of the proposal does not settle it, since a request still
+on its way can start one later. A request for a proposal whose request is still under way shares
+that request's outcome. Guardian numbers the attempts of a proposal's execution, and the request
+keeps the attempt it was answered with; a retry Guardian refused, which started nothing, keeps the
+previous one. A request that cannot read or clear the attempt an earlier request kept throws
+without contacting Guardian. `waitForGuardianExecution` rolls the pending transaction back when it finds that
+attempt, or a later one, `failed`. An earlier attempt's failure, or one when no attempt is known
+(the request's answer never arrived, or the server does not report attempts), keeps it: request the
+execution again, which reports its attempt, or discard it once the app knows it cannot land. A
+request for the proposal still under way may start a later attempt, so the rollback waits for it,
+and keeps the transaction when it is still under way at the wait's deadline. An app that polls `executionStatus` itself passes a `failed`
+execution to `discardFailedExecution(execution)`, which applies the same rule, and calls
+`discardPendingExecution(proposalId)` once it otherwise knows the transaction cannot land. Both
+resolve with whether they rolled a pending transaction back and throw if the rollback fails, while
+a rollback the request or the wait makes is only logged.
+
+The pending transaction stays until it commits, is rolled back, or the proposal's approval window
+expires. `syncState` and `MultisigClient.load` settle a leftover one once the chain holds
+Guardian's canonical state at another commitment and a nonce at or above its own: at its nonce
+another transaction landed instead, so it is rolled back; past it, the chain is synced first,
+which commits it if it landed, and it is rolled back only if still pending.
 
 `executionStatus(proposalId)` reads the latest execution once and `currentExecution()` the
 account's in-flight one. `waitForGuardianExecution(proposalId, options)` only reads: it polls
