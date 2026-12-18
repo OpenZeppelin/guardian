@@ -136,8 +136,6 @@ export class MidenWalletSigner implements Signer {
   private lastSignedMessage: Uint8Array | null = null;
   private lastSignature: Uint8Array | null = null;
   private readonly guardianEndpoint: string | undefined;
-  /** The ECDSA public key a dedicated request's answer carried. */
-  private walletPublicKey: string | null = null;
   /**
    * Approve a proposal from its transaction summary. Defined only for a wallet
    * that offers {@link WalletSigningContext.requestProposalApproval}, so the
@@ -209,10 +207,6 @@ export class MidenWalletSigner implements Signer {
       return this.verifyAndCache(validateEcdsaPublicKeyHex(this.localAuthSigner.publicKey), false);
     }
 
-    if (this.walletPublicKey !== null) {
-      return this.verifyAndCache(this.walletPublicKey, false);
-    }
-
     if (this.lastSignature === null || this.lastSignedMessage === null) {
       throw new Error(
         'MidenWalletSigner: ECDSA public key is not available yet — produce a signature first, ' +
@@ -232,9 +226,9 @@ export class MidenWalletSigner implements Signer {
    * {@link commitment} and cache it on success.
    *
    * A mismatching commitment is always rejected. `requireCommitment` distinguishes
-   * the recovery path — where a signature already exists, so the SDK must be
-   * initialized and an uncomputable commitment is an error — from the
-   * explicit/delegate paths, where a caller may read `publicKey` before the SDK is
+   * the paths where a signature already exists — recovery and a key a wallet's
+   * dedicated answer carried, where the SDK must be initialized and an
+   * uncomputable commitment is an error — from the explicit/delegate paths, where a caller may read `publicKey` before the SDK is
    * initialized. In that cold-SDK case the commitment cannot be computed yet, so
    * the candidate is returned WITHOUT being cached and verification is re-attempted
    * on the next read (once the SDK is up, as it always is in the guardian flow).
@@ -244,7 +238,7 @@ export class MidenWalletSigner implements Signer {
     if (candidateCommitment === null) {
       if (requireCommitment) {
         throw new Error(
-          'MidenWalletSigner: could not compute a commitment for the recovered ECDSA public key ' +
+          'MidenWalletSigner: could not compute a commitment for the ECDSA public key ' +
             '(is the Miden SDK initialized?).',
         );
       }
@@ -394,7 +388,7 @@ export class MidenWalletSigner implements Signer {
    */
   private acceptEcdsaKey(cosignature: WalletCosignature, signature: string, signedCommitment: string): void {
     if (cosignature.publicKey === undefined) {
-      if (this.explicitPublicKey === null && this.localAuthSigner === null && this.walletPublicKey === null) {
+      if (this.explicitPublicKey === null && this.localAuthSigner === null && this.resolvedPublicKey === null) {
         // Word.serialize(): the bytes the wallet signs, and the hex of the commitment.
         this.lastSignedMessage = hexToBytes(signedCommitment);
         this.lastSignature = hexToBytes(signature);
@@ -408,9 +402,14 @@ export class MidenWalletSigner implements Signer {
       }
       return;
     }
-    // Checked against the commitment like an explicit key; kept only once it passed.
-    this.verifyAndCache(candidate, false);
-    this.walletPublicKey = candidate;
+    if (this.resolvedPublicKey !== null && candidate.toLowerCase() !== this.resolvedPublicKey.toLowerCase()) {
+      throw new Error(
+        'MidenWalletSigner: the wallet signed with another ECDSA key than the one it signed with before.',
+      );
+    }
+    // Kept only once it matches the commitment; a commitment the SDK cannot
+    // compute yet fails the request instead of keeping an unchecked key.
+    this.verifyAndCache(candidate, true);
   }
 
   private async signWord(word: { toFelts: () => Array<{ asInt: () => bigint }> }): Promise<string> {

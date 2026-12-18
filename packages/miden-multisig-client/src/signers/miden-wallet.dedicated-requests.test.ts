@@ -10,7 +10,22 @@ import type { Signer } from '../types.js';
 import { buildGuardianSignatureFromSigner } from '../multisig/signing.js';
 import { EcdsaFormat } from '../utils/ecdsa.js';
 
+// The mocked SDK gives the generator point's key the signer commitment C and
+// every other key another one; `cold` makes it fail as an uninitialized SDK does.
+const sdk = vi.hoisted(() => ({
+  cold: false,
+  G: '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',
+  C: '0x' + '12'.repeat(32),
+}));
+
 vi.mock('@miden-sdk/miden-sdk', () => ({
+  PublicKey: {
+    deserialize: vi.fn((bytes: Uint8Array) => {
+      if (sdk.cold) throw new Error('the Miden SDK is not initialized');
+      const key = Buffer.from(bytes.slice(1)).toString('hex');
+      return { toCommitment: () => ({ toHex: () => (key === sdk.G ? sdk.C : '0x' + 'ee'.repeat(32)) }) };
+    }),
+  },
   Word: {
     fromHex: vi.fn((hex: string) => ({
       toHex: () => hex,
@@ -51,7 +66,7 @@ vi.mock('@miden-sdk/miden-sdk', () => ({
 // The mocked SDK hashes everything to this word, so it is the digest of every request.
 const DIGEST = '0x' + 'bb'.repeat(32);
 const ACCOUNT = '0x' + 'aa'.repeat(15);
-const C = '0x' + '12'.repeat(32);
+const C = sdk.C;
 // A raw Falcon signature is 1524 bytes, an ECDSA one 64 or 65 (r||s||v).
 const SIG = '0x' + 'ab'.repeat(1524);
 const ECDSA_SIG = '0x' + '11'.repeat(64) + '01';
@@ -81,7 +96,10 @@ function wallet(reply: Partial<WalletCosignature> = {}) {
 }
 
 describe('MidenWalletSigner with a wallet that offers dedicated requests', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sdk.cold = false;
+  });
 
   it('authenticates an account request by naming it, not by sending a raw word', async () => {
     const w = wallet();
@@ -313,7 +331,10 @@ describe('buildGuardianSignatureFromSigner', () => {
 });
 
 describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sdk.cold = false;
+  });
   const G = '0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
 
   it('sends commitments as 0x-prefixed lowercase 32-byte hex and account ids as 0x-prefixed lowercase hex', async () => {
@@ -353,7 +374,7 @@ describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
 
   it('recovers the ECDSA key from the signature when the wallet returns none', async () => {
     const message = new Uint8Array(32).fill(7);
-    const recovered = '0x02' + '9'.repeat(64);
+    const recovered = G;
     const recover = vi.spyOn(EcdsaFormat, 'recoverCompressedPublicKeyHex').mockReturnValue(recovered);
     const signed = '0x' + Buffer.from(message).toString('hex');
     const signer = new MidenWalletSigner(
@@ -367,19 +388,43 @@ describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
       { toHex: () => signed, toFelts: () => [] },
       { kind: 'sessionRevokeAll', timestampMs: 1 },
     );
-    expect(() => signer.publicKey).not.toThrow('not available yet');
+    expect(signer.publicKey).toBe(G);
     expect(recover).toHaveBeenCalledWith(message, new Uint8Array([...new Uint8Array(64).fill(0x11), 0x01]));
     recover.mockRestore();
   });
 
   it('keeps no ECDSA key from the wallet when it does not match the commitment', async () => {
-    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: G }), C, 'ecdsa');
-    const internals = signer as unknown as { verifyAndCache: (k: string, r: boolean) => string; walletPublicKey: string | null };
-    const original = internals.verifyAndCache.bind(signer);
-    internals.verifyAndCache = () => { throw new Error('MidenWalletSigner: the ECDSA public key does not match the signer commitment.'); };
+    const other = '0x02' + 'c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5';
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: other }), C, 'ecdsa');
     await expect(signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD)).rejects.toThrow('does not match the signer commitment');
-    expect(internals.walletPublicKey).toBeNull();
-    internals.verifyAndCache = original;
+    expect(() => signer.publicKey).toThrow('not available yet');
+  });
+
+  it('refuses a wallet ECDSA key it cannot check against the commitment yet, and keeps none', async () => {
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: G }), C, 'ecdsa');
+    sdk.cold = true;
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD)).rejects.toThrow(
+      'MidenWalletSigner: could not compute a commitment for the ECDSA public key',
+    );
+    sdk.cold = false;
+    expect(() => signer.publicKey).toThrow('not available yet');
+  });
+
+  it('rejects an answer whose ECDSA key differs from the key an earlier answer carried', async () => {
+    const other = '0x02' + 'c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5';
+    const w = wallet({ scheme: 'ecdsa', publicKey: G });
+    const signer = new MidenWalletSigner(w, C, 'ecdsa');
+    await signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD);
+    w.requestGuardianAuth.mockImplementationOnce(async (request) => ({
+      signature: ECDSA_SIG,
+      scheme: 'ecdsa',
+      publicKey: other,
+      signedCommitment: request.digest,
+    }));
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000_001, PAYLOAD)).rejects.toThrow(
+      'MidenWalletSigner: the wallet signed with another ECDSA key than the one it signed with before.',
+    );
+    expect(signer.publicKey).toBe(G);
   });
 
   it('rejects a wallet key that differs from the key the signer was given', async () => {
