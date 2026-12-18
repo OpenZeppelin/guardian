@@ -283,7 +283,7 @@ aws ecr delete-repository --repository-name "$ECR_REPO_NAME" --force --region "$
 | `rds_backup_retention_days` | `7` | Automated backup retention in days; enables point-in-time recovery |
 | `rds_deletion_protection` | `false` in dev, `true` in prod | Whether the RDS instance is protected from deletion |
 | `rds_skip_final_snapshot` | `true` in dev, `false` in prod | Whether destroying the RDS instance skips the final snapshot |
-| `rds_multi_az` | `false` | Whether RDS runs as a Multi-AZ deployment with a standby replica |
+| `rds_multi_az` | `null` (on in the prod stage, off otherwise) | Optional override for whether RDS runs as a Multi-AZ deployment with a standby replica |
 | `rds_proxy_enabled` | `false` in dev, `true` in prod | Whether RDS Proxy is enabled |
 | `domain_name` | `openzeppelin.com` | Root domain for HTTPS endpoint |
 | `subdomain` | `guardian` | Subdomain for HTTPS endpoint |

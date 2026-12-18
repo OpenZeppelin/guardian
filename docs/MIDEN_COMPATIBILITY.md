@@ -20,6 +20,7 @@ elsewhere and link here:
 
 | Guardian | Miden protocol | `miden-protocol` / `miden-standards` | `miden-client` (Rust) | `@miden-sdk/miden-sdk` (npm) |
 |---|---|---|---|---|
+| 0.22.0 | 0.19 | `=0.19.0` | `=0.19.2` | `0.19.2` (exact) |
 | 0.21.0 | 0.19 | `=0.19.0` | `=0.19.0` | `0.19.0` (exact) |
 | 0.20.0 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
 | 0.19.1 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
@@ -40,6 +41,10 @@ same crates again: `@miden-sdk/miden-sdk` 0.19.0 embeds `miden-client`, `miden-p
 and `miden-standards` 0.19.0 and VM 0.36.3. Accounts, server data and client stores carry
 over, and no data reset runs; see
 [Miden 0.19 on both SDKs](#miden-019-on-both-sdks-0210).
+
+0.22.0 keeps `miden-protocol` and `miden-standards` at 0.19.0 and moves `miden-client`
+and `@miden-sdk/miden-sdk` to the 0.19.2 patch, whose pending transaction calls the SDKs use
+to record a Guardian execution before it lands.
 
 0.19.1 and 0.20.0 keep the 0.19.0 pins.
 
@@ -147,6 +152,24 @@ be reproduced: `TransactionRequest` serialization changed and the auth arg commi
 Execute or cancel every pending proposal on the rc version, have GUARDIAN drop any that
 cannot be executed, then recreate the account on 0.17.0. Recreating the account does not
 clear proposals served for the old one.
+
+**Upgrading from 0.21.0 to 0.22.0: Guardian executions recorded as pending.** The
+account contracts, the `auth_tx` procedure root and the protocol line `0.19` are unchanged,
+so accounts, server data and client stores carry over. The server adds no Postgres
+migration and no configuration. What to plan for:
+
+- **Deploy the server before the SDKs if GUARDIAN executes proposals.** The 0.22.0 SDKs
+  record a proposal's transaction as pending before they request its execution, and roll
+  it back when the attempt they requested fails. They learn the attempt from the
+  `attempt` field a 0.22.0 server adds to the execution envelope. Against a 0.21.0 server
+  no attempt is known, so a failed execution keeps its pending transaction until the app
+  calls `discard_pending_execution` / `discardPendingExecution`.
+- **TypeScript apps sync the chain after a Guardian execution commits.** The recorded
+  transaction already moved the local account, so `syncState()` finds it matching
+  GUARDIAN and skips the chain; call `midenClient.syncChain()` first to commit the
+  transaction, as [`MULTISIG_SDK.md`](./MULTISIG_SDK.md) shows.
+- **Rust and TypeScript callers move to `miden-client` and `@miden-sdk/miden-sdk` 0.19.2**
+  (exact pins).
 
 **Upgrading from 0.20.0 to 0.21.0: Miden 0.19 on the server and both SDKs.** The
 account contracts and the `auth_tx` procedure root are unchanged, so accounts, server
@@ -1234,8 +1257,8 @@ Last checked 2026-11-18.
   and recovery are in
   [`TROUBLESHOOTING.md`](./TROUBLESHOOTING.md#account-data-wasnt-found-or-incomplete-storage-map-in-a-browser).
   When the web SDK fixes it: remove that guidance (`git grep useWorker`).
-- **Pins.** The Rust workspace pins protocol and client crates 0.19.0, and the
-  TypeScript SDK pins web SDK 0.19.0, which embeds the same crates and VM 0.36.3
+- **Pins.** The Rust workspace pins the protocol crates 0.19.0 and the client
+  crates 0.19.2, and the TypeScript SDK pins web SDK 0.19.2, which embeds the same crates and VM 0.36.3
   (see the matrix). The Rust VM crates stay on 0.36.3 for that reason: move them
   when a web SDK embeds a later VM, and rerun the parity gates.
 

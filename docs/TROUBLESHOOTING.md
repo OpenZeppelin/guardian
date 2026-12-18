@@ -18,7 +18,7 @@ so a version mismatch surfaces as a gRPC rejection when connecting or
 syncing, not as silent corruption. Point the client at a node running the
 line this build pins. Node 0.18 is the exception: it serves 0.17, 0.18 and
 0.19 clients, so the Guardian 0.19.0 and 0.20.0 server and Rust SDK (Miden
-0.18), their TypeScript SDK (web SDK 0.17.8) and the Guardian 0.21.0 server
+0.18), their TypeScript SDK (web SDK 0.17.8) and the Guardian 0.21.0 and later server
 and SDKs (Miden 0.19) all point at a node on 0.18. The
 [compatibility matrix](./MIDEN_COMPATIBILITY.md#support-matrix) lists that
 line and the public networks running it; a local `miden-node` from that

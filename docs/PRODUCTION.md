@@ -173,7 +173,7 @@ Before treating a deployment as production-ready:
   encryption" below.
 - Review database durability. AWS: the prod stage defaults to 7-day backup
   retention (point-in-time recovery), deletion protection on, and a final
-  snapshot on destroy; Multi-AZ is opt-in via `rds_multi_az`. Self-managed:
+  snapshot on destroy, and Multi-AZ (override with `rds_multi_az`). Self-managed:
   your database's backups and point-in-time recovery, with the encryption key
   kept alongside them. See "Durability and recovery" below.
 - Set `GUARDIAN_CORS_ALLOWED_ORIGINS` to the exact browser origins that need
@@ -277,9 +277,9 @@ database's guarantees:
 - **Operator-error protection.** In the prod stage, deletion protection is
   on and destroying the stack takes a final snapshot
   (`<stack>-postgres-final`) by default.
-- **Standby failover.** Multi-AZ is **off by default** in every stage. Set
-  `rds_multi_az = true` if the deployment needs automatic failover to a
-  standby replica; this is an availability trade-off (roughly double the
+- **Standby failover.** Multi-AZ is **on by default** in the prod stage and
+  off in every other stage. Set `rds_multi_az` to override it; automatic
+  failover to a standby replica is an availability trade-off (roughly double the
   instance cost), not a backup mechanism.
 - **Guardian execution across a planned stop.** On SIGTERM (what ECS and
   Docker send) the server refuses new executions with
@@ -643,7 +643,7 @@ plus:
 
 ## Upgrading within the Miden 0.17 line
 
-Releases after 0.18.0 on the Miden 0.17 line (0.18.x patches, 0.19.x, 0.20.0 and 0.21.0) keep stored data, the `auth_tx` procedure
+Releases after 0.18.0 on the Miden 0.17 line (0.18.x patches, 0.19.x, 0.20.0, 0.21.0 and 0.22.0) keep stored data, the `auth_tx` procedure
 root, and existing accounts; no reset runs. From 0.19.0 the server itself
 builds on Miden 0.18, and from 0.21.0 on Miden 0.19; both need a node on 0.18.
 Accounts keep the same contract code, which is why those releases are listed here. Each one still has operator-visible
@@ -772,6 +772,19 @@ behavior:
   migrated one way on first open, so a TypeScript client cannot go back to an
   earlier SDK with the same store. Builds from source need Rust 1.100.1 (see
   [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#miden-019-on-both-sdks-0210)).
+- **0.22.0** adds the execution `attempt` to the server's execution envelope (HTTP and
+  gRPC). It adds no Postgres migration and no configuration; stored data, accounts and
+  client stores carry over, and the node stays on the 0.18 line. Deploy the server first
+  if GUARDIAN executes proposals: the 0.22.0 SDKs record a proposal's transaction as
+  pending before requesting its execution and roll it back only when they know the
+  failed attempt, which a 0.21.0 server does not report (see
+  [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#support-matrix)). Rolling the
+  server back to 0.21.0 needs no data step. In the bundled Terraform, `rds_multi_az`
+  now defaults to on in the prod stage: the next `terraform apply` on a prod
+  stack that did not set it converts the RDS instance to Multi-AZ, which adds a
+  standby (and its cost) without downtime, though I/O can slow during the conversion. Set `rds_multi_az = false` to keep a
+  single-AZ instance. The same apply turns on ECS managed tags on the server
+  service and propagates the service's tags to its tasks, in every stage.
 
 ## Upgrading to Miden 0.16
 

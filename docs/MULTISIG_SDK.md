@@ -27,13 +27,13 @@ The multisig sdk has as peer dependency on the miden-sdk, you will need to insta
 
 **TypeScript (npm)**
 ```bash
-npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.2
+npm install @openzeppelin/miden-multisig-client@0.22.0 @miden-sdk/miden-sdk@0.19.2
 ```
 
 **Rust (Cargo.toml)**
 ```toml
 [dependencies]
-miden-multisig-client = "=0.21.0"
+miden-multisig-client = "=0.22.0"
 miden-client = "=0.19.2"
 ```
 
@@ -2713,7 +2713,7 @@ Update the version in these files:
 
 | File | Field | Inherits |
 |------|-------|----------|
-| `Cargo.toml` (workspace root) | `[workspace.package] version` | `shared`, `client`, `contracts`, `miden-multisig-client` |
+| `Cargo.toml` (workspace root) | `[workspace.package] version` | `shared`, `client`, `contracts`, `miden-multisig-client`, `guardian-module-sdk`, `server`, `miden-rpc-client` |
 | `crates/contracts/Cargo.toml` | `guardian-shared` dep version | - |
 | `crates/client/Cargo.toml` | `guardian-shared` dep version | - |
 | `crates/miden-multisig-client/Cargo.toml` | `guardian-client`, `guardian-shared`, `miden-confidential-contracts` dep versions | - |
@@ -2723,7 +2723,7 @@ Update the version in these files:
 | `packages/miden-multisig-client/package.json` | `version` + `@openzeppelin/guardian-client` dep version | - |
 | `packages/package-lock.json` | workspace lockfile | refresh with `npm install` in `packages/` |
 
-The `server`, `miden-rpc-client`, `miden-keystore`, and example crates have their own independent versions and are not published.
+`server` and `miden-rpc-client` take the workspace version but are not published. `miden-keystore` and the example crates have their own versions and are not published either.
 
 After bumping TypeScript versions, refresh the workspace lockfile:
 
@@ -2738,7 +2738,7 @@ The lockfile records a workspace link for `@openzeppelin/guardian-client`, not a
 
 Rust crates are published by the
 [`Publish Rust Crates`](../.github/workflows/publish-crates.yml) workflow.
-Publishing a GitHub Release automatically selects all four crates, validates
+Publishing a GitHub Release automatically selects all five crates, validates
 that the tag is `v` followed by their coordinated version, requests one
 `release` environment approval, and uses crates.io trusted publishing. Cargo
 receives all selected packages in one command and handles dependency-safe

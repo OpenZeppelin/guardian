@@ -17,11 +17,11 @@ Miden multisig accounts store their authentication logic on-chain, but **their s
 ## Installation
 
 ```bash
-npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.2
+npm install @openzeppelin/miden-multisig-client@0.22.0 @miden-sdk/miden-sdk@0.19.2
 ```
 
 A browser store written by `@miden-sdk/miden-sdk` 0.17.8 (this package through
-0.20.0) is migrated in place the first time 0.19.0 opens it, and accounts and
+0.20.0) is migrated in place the first time 0.19.0 or later opens it, and accounts and
 notes are kept. The migration is one way: an earlier SDK refuses the store
 afterwards, and a new store does not hold the private notes the account has not
 consumed yet, so consume them before going back. A store created under Miden 0.16 does not open: pass a fresh
@@ -41,7 +41,7 @@ matches your Miden node:
 
 | This package | Miden protocol |
 |---|---|
-| 0.21.x | 0.19.x |
+| 0.21.x, 0.22.x | 0.19.x |
 | 0.19.x, 0.20.x | 0.17.x |
 | 0.18.x | 0.17.x |
 | 0.17.x | 0.16.x |
