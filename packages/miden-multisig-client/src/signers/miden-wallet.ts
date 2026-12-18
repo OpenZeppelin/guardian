@@ -51,7 +51,11 @@ export interface WalletSigningContext {
 /** What every dedicated Guardian authentication request carries. */
 interface WalletGuardianAuthBase {
   version: 1;
-  /** The Guardian this signer talks to, when the app gave a non-empty one. */
+  /**
+   * The Guardian this signer talks to, when it knows a non-empty one: the
+   * app's `guardianEndpoint` option, or after a Guardian switch the endpoint
+   * the multisig moved to.
+   */
   guardianEndpoint?: string;
   /** Hex commitment of the key the wallet is asked to sign with. */
   signerCommitment: string;
@@ -99,7 +103,7 @@ export interface WalletProposalApprovalRequest {
   commitment: string;
   /** Hex id of the multisig account the proposal belongs to. */
   multisigAccountId: string;
-  /** The Guardian this signer talks to, when the app told the signer. */
+  /** The Guardian this signer talks to, as in {@link WalletGuardianAuthRequest}. */
   guardianEndpoint?: string;
   /** Hex commitment of the key the wallet is asked to sign with. */
   signerCommitment: string;
@@ -122,7 +126,10 @@ export interface WalletCosignature {
 
 /** Settings of a {@link MidenWalletSigner} beyond its key. */
 export interface MidenWalletSignerOptions {
-  /** The Guardian this signer talks to; passed to the wallet so it can show it. */
+  /**
+   * The Guardian this signer talks to; passed to the wallet so it can show it.
+   * `Multisig.setGuardianClient` replaces it with the new client's endpoint.
+   */
   guardianEndpoint?: string;
 }
 
@@ -137,7 +144,7 @@ export class MidenWalletSigner implements Signer {
   private lastSignature: Uint8Array | null = null;
   /** Whether {@link lastSignature} came from a dedicated request's answer. */
   private lastSignatureFromDedicatedAnswer = false;
-  private readonly guardianEndpoint: string | undefined;
+  private guardianEndpoint: string | undefined;
   /**
    * Approve a proposal from its transaction summary. Defined only for a wallet
    * that offers {@link WalletSigningContext.requestProposalApproval}, so the
@@ -157,8 +164,7 @@ export class MidenWalletSigner implements Signer {
     this.commitment = commitment;
     this.scheme = scheme;
     this.localAuthSigner = localAuthSigner ?? null;
-    // An empty endpoint is not one: it is left out of the requests.
-    this.guardianEndpoint = options.guardianEndpoint?.trim() || undefined;
+    this.setGuardianEndpoint(options.guardianEndpoint);
     const requestProposalApproval = wallet.requestProposalApproval?.bind(wallet);
     if (requestProposalApproval) {
       this.signProposal = async (proposal) =>
@@ -182,6 +188,16 @@ export class MidenWalletSigner implements Signer {
       this.explicitPublicKey = null;
       this.resolvedPublicKey = publicKey ?? localAuthSigner?.publicKey ?? commitment;
     }
+  }
+
+  /**
+   * Name another Guardian in the requests this signer sends the wallet from
+   * now on. `Multisig.setGuardianClient` calls it, so after a Guardian switch
+   * the wallet shows the Guardian the requests go to. An empty or blank
+   * endpoint is not one: it is then left out of the requests.
+   */
+  setGuardianEndpoint(guardianEndpoint: string | undefined): void {
+    this.guardianEndpoint = guardianEndpoint?.trim() || undefined;
   }
 
   /**

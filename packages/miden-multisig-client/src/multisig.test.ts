@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { isProposalActionable, type Proposal, type ProposalType } from './types/proposal.js';
 import type { ProcedureName } from './procedures.js';
 import { Multisig } from './multisig.js';
+import { MidenWalletSigner } from './signers/miden-wallet.js';
 import {
   GuardianExecutionRefusedError,
   LocalExecutionRequiredError,
@@ -6170,6 +6171,37 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
         multisig.createP2idProposal('0xrecipient', '0xfaucet', 100n),
       ).rejects.toThrow(/too large to label a proposal with as a number; pass options\.nonce/);
       expect(proposalPushes()).toEqual([]);
+    });
+  });
+
+  describe('setGuardianClient', () => {
+    it('makes a wallet signer name the new GUARDIAN in its next request', async () => {
+      const wallet = {
+        signBytes: vi.fn(),
+        requestProposalApproval: vi.fn(async (request: { commitment: string }) => ({
+          signature: '0x' + 'ab'.repeat(1524),
+          scheme: 'falcon' as const,
+          signedCommitment: request.commitment,
+        })),
+      };
+      const signer = new MidenWalletSigner(wallet, '0x' + '1'.repeat(64), 'falcon', undefined, undefined, {
+        guardianEndpoint: 'http://localhost:3000',
+      });
+      const multisig = createTestMultisig(
+        {
+          threshold: 1,
+          signerCommitments: ['0x' + '1'.repeat(64)],
+          guardianCommitment: '0x' + 'c'.repeat(64),
+        },
+        signer,
+      );
+
+      multisig.setGuardianClient(new GuardianHttpClient('http://other-guardian:3000'));
+      await signer.signProposal!({ commitment: '0x' + 'c'.repeat(64), txSummary: 'AQID', accountId: multisig.accountId });
+
+      expect(wallet.requestProposalApproval).toHaveBeenCalledWith(
+        expect.objectContaining({ guardianEndpoint: 'http://other-guardian:3000' }),
+      );
     });
   });
 

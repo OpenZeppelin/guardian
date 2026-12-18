@@ -119,6 +119,7 @@ import {
 } from './utils/signature.js';
 import { computeCommitmentFromTxSummary, accountIdToHex } from './multisig/helpers.js';
 import { buildGuardianSignatureFromSigner } from './multisig/signing.js';
+import { MidenWalletSigner } from './signers/miden-wallet.js';
 import { AccountInspector, assertCompleteDetectedConfig } from './inspector.js';
 import { ProposalFactory } from './proposal/factory.js';
 import { ProposalMetadataCodec } from './proposal/metadata.js';
@@ -936,6 +937,9 @@ export class Multisig {
    * so proposals orphaned by the repoint expire through the two-miss rule
    * instead of lingering.
    *
+   * A {@link MidenWalletSigner} is told the new client's endpoint, so the
+   * requests it sends the wallet name the GUARDIAN they are for.
+   *
    * @param guardianClient - The new GUARDIAN HTTP client
    */
   /**
@@ -961,6 +965,10 @@ export class Multisig {
   setGuardianClient(guardianClient: GuardianHttpClient): void {
     this.guardian = guardianClient;
     this.guardian.setSigner(this.signer);
+    // A wallet signer names its GUARDIAN in what it shows; keep that the one requests go to.
+    if (this.signer instanceof MidenWalletSigner) {
+      this.signer.setGuardianEndpoint(guardianClient.endpoint);
+    }
     this.syncGeneration += 1;
     this.syncProposalsInFlight = undefined;
     this.lastReportedProposalIds = new Set();

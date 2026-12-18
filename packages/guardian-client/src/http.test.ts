@@ -43,6 +43,12 @@ describe('GuardianHttpClient', () => {
     });
   });
 
+  describe('endpoint', () => {
+    it('is the base URL the client was created with', () => {
+      expect(new GuardianHttpClient('https://guardian.example').endpoint).toBe('https://guardian.example');
+    });
+  });
+
   describe('getPubkey', () => {
     it('should return server public key', async () => {
       const expectedPubkey = '0x' + 'abc123'.repeat(10);

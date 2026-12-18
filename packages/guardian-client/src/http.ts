@@ -396,6 +396,11 @@ export class GuardianHttpClient {
     this.baseUrl = baseUrl;
   }
 
+  /** The base URL of the GUARDIAN this client talks to, as it was given. */
+  get endpoint(): string {
+    return this.baseUrl;
+  }
+
   /**
    * Monotonic timestamp for auth headers. Strictly increasing across calls
    * within a single client instance so concurrent or rapid-fire requests
