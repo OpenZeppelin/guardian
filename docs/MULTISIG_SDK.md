@@ -585,11 +585,14 @@ const execution = await multisig.waitForGuardianExecution(proposal.id);
 if (execution.state === 'failed') {
   throw new Error(`${execution.error?.code}: ${execution.error?.message}`);
 }
+await midenClient.syncChain();
 await multisig.syncState();
 ```
 
 Guardian commits the transaction and pushes its delta: sync once the execution is `committed`, as
-the snippets do, before reading the account or proposing again. Before the request, the client
+the snippets do, before reading the account or proposing again. The TypeScript snippet syncs the
+chain first, which commits the recorded transaction: `syncState` skips the chain when the account
+already matches Guardian, as it does after a recorded execution. Before the request, the client
 records the proposal's transaction as pending in its Miden store, so the account and its notes
 show it before it lands, and rolls it back once the attempt it requested fails. Each SDK's
 README describes the recording, the failure handling, `pending_execution_transaction_id` /
