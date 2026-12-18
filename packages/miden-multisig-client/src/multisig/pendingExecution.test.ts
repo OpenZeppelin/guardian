@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { TransactionSummary, type Account, type MidenClient, type TransactionRecord } from '@miden-sdk/miden-sdk';
 
 import { PendingGuardianExecutions, UnkeptPendingTransactionError, metadataFingerprint } from './pendingExecution.js';
+import { ApprovalConfig } from './approvalConfig.js';
 import type { ProposalExecution } from '@openzeppelin/guardian-client';
 import type { ProposalMetadata } from '../types/proposal.js';
 import { hexToBytes } from '../utils/encoding.js';
@@ -13,7 +14,14 @@ vi.mock('@miden-sdk/miden-sdk', () => ({
 const BASE_SIGNERS = ['0x' + 'aa'.repeat(32), '0x' + 'dd'.repeat(32)];
 
 vi.mock('../inspector.js', () => ({
-  AccountInspector: { fromAccount: vi.fn(() => ({ signerCommitments: BASE_SIGNERS })) },
+  AccountInspector: {
+    fromAccount: vi.fn(() => ({
+      signerCommitments: BASE_SIGNERS,
+      threshold: 2,
+      procedureThresholds: new Map([['send_asset', 1]]),
+    })),
+  },
+  assertCompleteDetectedConfig: vi.fn(),
 }));
 
 const ACCOUNT_ID = '0xAccount';
@@ -65,10 +73,9 @@ const metadata: ProposalMetadata = {
 };
 const proposal = { nonce: 5, txSummary: 'AQID', metadata };
 const METADATA_KEY = `${KEY}/metadata`;
-const SIGNERS_KEY = `${KEY}/signers`;
-const signersBytes = (nonce: number, signers: string[]) => [
-  ...new TextEncoder().encode(JSON.stringify({ nonce, signers })),
-];
+const CONFIG_KEY = `${KEY}/approval-config`;
+const BASE_CONFIG = new ApprovalConfig(BASE_SIGNERS, 2, new Map([['send_asset', 1]]));
+const configBytes = (config: ApprovalConfig) => [...new TextEncoder().encode(config.toJson())];
 const fingerprintBytes = (value: ProposalMetadata) => [...new TextEncoder().encode(metadataFingerprint(value))];
 
 const executions = (client: MidenClient) => new PendingGuardianExecutions(client, ACCOUNT_ID);
@@ -88,27 +95,47 @@ describe('PendingGuardianExecutions', () => {
     expect([...values]).toEqual([
       [KEY, [...hexToBytes(ORDER_TX)]],
       [METADATA_KEY, fingerprintBytes(metadata)],
-      [SIGNERS_KEY, signersBytes(5, BASE_SIGNERS)],
+      [CONFIG_KEY, configBytes(BASE_CONFIG)],
     ]);
   });
 
-  it('gives the signers before a recorded transaction for the proposals at its nonce while it is pending', async () => {
+  it('gives the config before a recorded transaction for the proposals at its nonce while it is pending', async () => {
     const { client, values } = midenClient({ pending: [transaction(ORDER_TX)], stored: ORDER_TX });
-    values.set(SIGNERS_KEY, signersBytes(5, BASE_SIGNERS));
+    values.set(CONFIG_KEY, configBytes(BASE_CONFIG));
 
-    await expect(executions(client).approvalSignersAt([{ id: PROPOSAL_ID, nonce: 5 }])).resolves.toEqual(
-      new Map([[5, BASE_SIGNERS]]),
-    );
-    await expect(executions(client).approvalSignersAt([{ id: PROPOSAL_ID, nonce: 4 }])).resolves.toEqual(new Map());
+    const configs = await executions(client).approvalConfigsAt([{ id: PROPOSAL_ID, nonce: 5 }]);
+
+    expect([...configs.keys()]).toEqual([5]);
+    expect(configs.get(5)?.signerCommitments).toEqual(BASE_SIGNERS);
+    expect(configs.get(5)?.effectiveThreshold('p2id')).toBe(2);
+    expect(configs.get(5)?.effectiveThreshold('add_signer')).toBe(2);
   });
 
-  it('gives no signers once the recorded transaction is no longer pending, and forgets them', async () => {
+  it('gives no config once the recorded transaction is no longer pending, and forgets it', async () => {
     const { client, values } = midenClient({ stored: ORDER_TX });
-    values.set(SIGNERS_KEY, signersBytes(5, BASE_SIGNERS));
+    values.set(CONFIG_KEY, configBytes(BASE_CONFIG));
 
-    await expect(executions(client).approvalSignersAt([{ id: PROPOSAL_ID, nonce: 5 }])).resolves.toEqual(new Map());
+    await expect(executions(client).approvalConfigsAt([{ id: PROPOSAL_ID, nonce: 5 }])).resolves.toEqual(new Map());
 
-    expect(values.has(SIGNERS_KEY)).toBe(false);
+    expect(values.has(CONFIG_KEY)).toBe(false);
+  });
+
+  it('leaves out only a config entry it cannot read', async () => {
+    const otherId = '0x' + '34'.repeat(32);
+    const { client, values } = midenClient({ pending: [transaction(ORDER_TX)], stored: ORDER_TX });
+    values.set(CONFIG_KEY, configBytes(BASE_CONFIG));
+    values.set(`guardian-pending-execution/0xaccount/${otherId}`, [...hexToBytes(ORDER_TX)]);
+    values.set(`guardian-pending-execution/0xaccount/${otherId}/approval-config`, [...new TextEncoder().encode('{')]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const configs = await executions(client).approvalConfigsAt([
+      { id: otherId, nonce: 6 },
+      { id: PROPOSAL_ID, nonce: 5 },
+    ]);
+
+    expect([...configs.keys()]).toEqual([5]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 
   it('rolls back a recorded transaction whose ID it cannot keep', async () => {
@@ -426,6 +453,15 @@ describe('PendingGuardianExecutions', () => {
       await executions(client).keepAttempt(PROPOSAL_ID, 1);
       await executions(client).discard(PROPOSAL_ID);
       expect(values.size).toBe(0);
+    });
+
+    it('takes no attempt without touching the store when none is kept', async () => {
+      const { client, settings } = recorded();
+      settings.remove.mockRejectedValue(new Error('settings are unavailable'));
+
+      await expect(executions(client).takeAttempt(PROPOSAL_ID)).resolves.toBeNull();
+
+      expect(settings.remove).not.toHaveBeenCalled();
     });
 
     it('throws when the attempt cannot be forgotten', async () => {

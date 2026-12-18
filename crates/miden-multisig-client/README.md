@@ -512,7 +512,8 @@ land: the pending transaction stays and the request fails with
 reporting no execution of the proposal does not settle it, since a request still on its way can
 start one later. Guardian numbers the attempts of a proposal's execution, and the request keeps the
 attempt it was answered with; a retry that provably started nothing (it never reached Guardian, or
-was refused) keeps the previous one. `wait_for_guardian_execution` rolls the pending transaction
+was refused) keeps the previous one. A request that cannot read or clear the attempt an earlier
+request kept fails without contacting Guardian. `wait_for_guardian_execution` rolls the pending transaction
 back when it finds that attempt, or a later one, `failed`. An earlier attempt's failure, or one when
 no attempt is known (the request's answer never arrived, or the server does not report attempts),
 keeps it: request the execution again, which reports its attempt, or discard it once the app knows

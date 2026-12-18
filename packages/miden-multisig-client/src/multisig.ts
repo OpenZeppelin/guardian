@@ -36,6 +36,7 @@ import {
   type CanonicalHead,
   type ListedProposal,
 } from './multisig/pendingExecution.js';
+import { ApprovalConfig } from './multisig/approvalConfig.js';
 import type { ProcedureName } from './procedures.js';
 import type { MidenClient, OutputNoteRecord } from '@miden-sdk/miden-sdk';
 import {
@@ -527,6 +528,17 @@ function assertExecutesOnPinnedBase(proposalId: string, localCommitment: string,
   return localCommitment;
 }
 
+/** The ID and nonce of each listed proposal whose summary yields an ID. */
+function listedProposals(deltas: DeltaObject[]): ListedProposal[] {
+  return deltas.flatMap((delta) => {
+    try {
+      return [{ id: normalizeHexWord(computeCommitmentFromTxSummary(delta.deltaPayload.txSummary.data)), nonce: delta.nonce }];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** Waits for an execution request under way and reports whether it settled. */
 type RequestAwait = (request: Promise<unknown>) => Promise<boolean>;
 
@@ -635,12 +647,16 @@ export class Multisig {
     return this.midenRpcEndpoint;
   }
 
-  private proposalFactory(signerCommitments: string[] = this.signerCommitments): ProposalFactory {
+  private proposalFactory(config: ApprovalConfig = this.approvalConfig()): ProposalFactory {
     return new ProposalFactory({
       accountId: this._accountId,
-      signerCommitments,
-      resolveRequiredSignatures: (proposalType) => this.getEffectiveThreshold(proposalType),
+      signerCommitments: config.signerCommitments,
+      resolveRequiredSignatures: (proposalType) => config.effectiveThreshold(proposalType),
     });
+  }
+
+  private approvalConfig(): ApprovalConfig {
+    return new ApprovalConfig(this.signerCommitments, this.threshold, this.procedureThresholds);
   }
 
   private async verifyGuardianEndpointCommitment(endpoint: string | undefined, expectedCommitment: string): Promise<void> {
@@ -769,28 +785,6 @@ export class Multisig {
   }
 
   /**
-   * Maps a proposal type to the procedure that determines its threshold.
-   */
-  private getProposalProcedure(proposalType: ProposalType): ProcedureName | null {
-    switch (proposalType) {
-      case 'p2id':
-        return 'send_asset';
-      case 'consume_notes':
-        return 'receive_asset';
-      case 'add_signer':
-      case 'remove_signer':
-      case 'change_threshold':
-        return 'update_signers';
-      case 'update_procedure_threshold':
-        return 'update_procedure_threshold';
-      case 'switch_guardian':
-        return 'update_guardian';
-      default:
-        return null;
-    }
-  }
-
-  /**
    * Get the effective threshold for a given proposal type.
    * Returns the procedure-specific threshold if configured, otherwise the default threshold.
    * A P2ID transfer calls both `send_asset` and `create_note`, and the chain requires the
@@ -800,23 +794,7 @@ export class Multisig {
    * @returns The threshold that applies to this proposal type
    */
   getEffectiveThreshold(proposalType: ProposalType): number {
-    if (proposalType === 'p2id') {
-      return Math.max(
-        this.getProcedureThreshold('send_asset'),
-        this.getProcedureThreshold('create_note'),
-      );
-    }
-
-    const procedure = this.getProposalProcedure(proposalType);
-    if (!procedure) {
-      return this.threshold;
-    }
-
-    return this.getProcedureThreshold(procedure);
-  }
-
-  private getProcedureThreshold(procedure: ProcedureName): number {
-    return this.procedureThresholds.get(procedure) ?? this.threshold;
+    return this.approvalConfig().effectiveThreshold(proposalType);
   }
 
   /**
@@ -1460,37 +1438,15 @@ export class Multisig {
 
   /**
    * The factory each listed proposal is built with. A proposal at the nonce of a pending
-   * transaction this client recorded was approved under the signers the account had before it,
-   * which that transaction may change, so its approvals are checked against those; any other
-   * proposal's against the current signers.
+   * transaction this client recorded was approved under the signers and thresholds the account
+   * had before it, which that transaction may change, so it is checked against those; any other
+   * proposal against the current config.
    */
   private async listingFactories(deltas: DeltaObject[]): Promise<(delta: DeltaObject) => ProposalFactory> {
     const current = this.proposalFactory();
-    const signersAt = await this.pendingExecutions
-      .approvalSignersAt(this.proposalsAtOrBelowLocalNonce(deltas))
-      .catch(() => new Map<number, string[]>());
-    const factories = new Map([...signersAt].map(([nonce, signers]) => [nonce, this.proposalFactory(signers)]));
+    const configs = await this.pendingExecutions.approvalConfigsAt(listedProposals(deltas));
+    const factories = new Map([...configs].map(([nonce, config]) => [nonce, this.proposalFactory(config)]));
     return (delta) => factories.get(delta.nonce) ?? current;
-  }
-
-  /** The listed proposals at or below the local nonce, the ones a recorded transaction can hold. */
-  private proposalsAtOrBelowLocalNonce(deltas: DeltaObject[]): ListedProposal[] {
-    let localNonce: bigint;
-    try {
-      localNonce = this.account.nonce().asInt();
-    } catch {
-      return [];
-    }
-    return deltas.flatMap((delta) => {
-      if (BigInt(delta.nonce) > localNonce) {
-        return [];
-      }
-      try {
-        return [{ id: normalizeHexWord(computeCommitmentFromTxSummary(delta.deltaPayload.txSummary.data)), nonce: delta.nonce }];
-      } catch {
-        return [];
-      }
-    });
   }
 
   /**

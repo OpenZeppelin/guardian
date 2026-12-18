@@ -5,7 +5,7 @@ import {
   type TransactionRecord,
 } from '@miden-sdk/miden-sdk';
 import type { ProposalExecution } from '@openzeppelin/guardian-client';
-import { AccountInspector } from '../inspector.js';
+import { ApprovalConfig } from './approvalConfig.js';
 import type { Proposal, ProposalMetadata } from '../types/proposal.js';
 import { base64ToUint8Array, bytesToHex, hexToBytes, normalizeHexWord } from '../utils/encoding.js';
 
@@ -15,11 +15,6 @@ type PendingProposal = Pick<Proposal, 'nonce' | 'txSummary' | 'metadata'>;
 export interface ListedProposal {
   id: string;
   nonce: number;
-}
-
-interface ApprovalSigners {
-  nonce: number;
-  signers: string[];
 }
 
 const pendingChangeQueues = new WeakMap<MidenClient, Map<string, Promise<unknown>>>();
@@ -115,42 +110,50 @@ export class PendingGuardianExecutions {
       throw error;
     }
     await this.keepVerifiedMetadata(proposalId, proposal.metadata);
-    await this.keepApprovalSigners(proposalId, proposal.nonce, account);
+    await this.keepApprovalConfig(proposalId, account);
     return transactionId;
   }
 
   /**
-   * Keeps the signers `account` had before the recorded transaction, the signers the proposals at
-   * its nonce were approved under, which the transaction may change. Without them a listing checks
-   * those proposals' approvals against the changed signers, so a failure is logged.
+   * Keeps the signers and thresholds `account` had before the recorded transaction, the config
+   * the proposals at its nonce were approved under, which the transaction may change. Without it a
+   * listing checks those proposals against the changed config, so a failure is logged.
    */
-  private async keepApprovalSigners(proposalId: string, nonce: number, account: Account): Promise<void> {
+  private async keepApprovalConfig(proposalId: string, account: Account): Promise<void> {
     try {
-      const { signerCommitments } = AccountInspector.fromAccount(account);
-      const kept: ApprovalSigners = { nonce, signers: signerCommitments };
-      await this.midenClient.settings.set(this.signersKeyOf(proposalId), new TextEncoder().encode(JSON.stringify(kept)));
+      const json = ApprovalConfig.fromAccount(account).toJson();
+      await this.midenClient.settings.set(this.approvalConfigKeyOf(proposalId), new TextEncoder().encode(json));
     } catch (error) {
-      console.warn(`Keeping the approval signers of ${proposalId} failed`, error);
+      console.warn(`Keeping the approval config of ${proposalId} failed`, error);
     }
   }
 
   /**
-   * The signers the account had before each pending transaction recorded for one of `proposals`,
-   * by the nonce it executes at: the signers every proposal at that nonce was approved under.
+   * The config the account had before each pending transaction recorded for one of `proposals`,
+   * by the nonce the proposal executes at: the config every proposal at that nonce was approved
+   * under. An entry that cannot be read is logged and left out.
    */
-  async approvalSignersAt(proposals: ListedProposal[]): Promise<Map<number, string[]>> {
-    const signersAt = new Map<number, string[]>();
+  async approvalConfigsAt(proposals: ListedProposal[]): Promise<Map<number, ApprovalConfig>> {
+    const configs = new Map<number, ApprovalConfig>();
     for (const proposal of proposals) {
-      const kept = await this.midenClient.settings.get<ArrayLike<number>>(this.signersKeyOf(proposal.id));
-      if (kept === null || (await this.find(proposal.id)) === undefined) {
-        continue;
-      }
-      const approval = JSON.parse(new TextDecoder().decode(Uint8Array.from(kept))) as ApprovalSigners;
-      if (approval.nonce === proposal.nonce) {
-        signersAt.set(approval.nonce, approval.signers);
+      try {
+        const config = await this.keptApprovalConfig(proposal.id);
+        if (config !== null) {
+          configs.set(proposal.nonce, config);
+        }
+      } catch (error) {
+        console.warn(`Reading the approval config of ${proposal.id} failed`, error);
       }
     }
-    return signersAt;
+    return configs;
+  }
+
+  private async keptApprovalConfig(proposalId: string): Promise<ApprovalConfig | null> {
+    const kept = await this.midenClient.settings.get<ArrayLike<number>>(this.approvalConfigKeyOf(proposalId));
+    if (kept === null || (await this.find(proposalId)) === undefined) {
+      return null;
+    }
+    return ApprovalConfig.fromJson(new TextDecoder().decode(Uint8Array.from(kept)));
   }
 
   /**
@@ -185,7 +188,9 @@ export class PendingGuardianExecutions {
    */
   async takeAttempt(proposalId: string): Promise<number | null> {
     const kept = await this.requestedAttempt(proposalId);
-    await this.midenClient.settings.remove(this.attemptKeyOf(proposalId));
+    if (kept !== null) {
+      await this.midenClient.settings.remove(this.attemptKeyOf(proposalId));
+    }
     return kept;
   }
 
@@ -224,7 +229,7 @@ export class PendingGuardianExecutions {
   private async forget(proposalId: string): Promise<void> {
     await this.midenClient.settings.remove(this.metadataKeyOf(proposalId)).catch(() => undefined);
     await this.midenClient.settings.remove(this.attemptKeyOf(proposalId)).catch(() => undefined);
-    await this.midenClient.settings.remove(this.signersKeyOf(proposalId)).catch(() => undefined);
+    await this.midenClient.settings.remove(this.approvalConfigKeyOf(proposalId)).catch(() => undefined);
     await this.midenClient.settings.remove(this.keyOf(proposalId));
   }
 
@@ -318,8 +323,8 @@ export class PendingGuardianExecutions {
     return `${this.keyOf(proposalId)}/attempt`;
   }
 
-  private signersKeyOf(proposalId: string): string {
-    return `${this.keyOf(proposalId)}/signers`;
+  private approvalConfigKeyOf(proposalId: string): string {
+    return `${this.keyOf(proposalId)}/approval-config`;
   }
 
   private metadataKeyOf(proposalId: string): string {

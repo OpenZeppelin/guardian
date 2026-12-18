@@ -24,6 +24,7 @@ import {
 import { BoundBlockMismatchError } from './multisig/authArgErrors.js';
 import { GuardianExecutionInDoubtError } from './multisig/executionDoubt.js';
 import { UnkeptPendingTransactionError } from './multisig/pendingExecution.js';
+import { ApprovalConfig } from './multisig/approvalConfig.js';
 import {
   buildUpdateProcedureThresholdTransactionRequest,
   buildUpdateGuardianTransactionRequest,
@@ -906,15 +907,21 @@ describe('Multisig', () => {
         vi.spyOn((multisig as any).pendingExecutions, 'find').mockResolvedValue({
           id: () => ({ toHex: () => '0x' }),
         } as never);
-        const approvalSignersAt = vi
-          .spyOn((multisig as any).pendingExecutions, 'approvalSignersAt')
-          .mockResolvedValue(new Map(keptSigners ? [[1, [...config.signerCommitments, removedSigner]]] : []));
+        const approvalConfigsAt = vi
+          .spyOn((multisig as any).pendingExecutions, 'approvalConfigsAt')
+          .mockResolvedValue(
+            new Map(
+              keptSigners
+                ? [[1, new ApprovalConfig([...config.signerCommitments, removedSigner], 2, new Map())]]
+                : [],
+            ),
+          );
         mockImportNotesFromProposals.mockReset();
         mockImportNotesFromProposals.mockResolvedValue([]);
 
         const result = await multisig.recoverNotes({ transportDrain: false, publicBackfill: false, syncAfter: false });
 
-        expect(approvalSignersAt).toHaveBeenCalledWith([{ id: expect.any(String), nonce: 1 }]);
+        expect(approvalConfigsAt).toHaveBeenCalledWith([{ id: expect.any(String), nonce: 1 }]);
         const imported = mockImportNotesFromProposals.mock.calls.at(-1)?.[1] as Proposal[];
         expect(imported).toHaveLength(keptSigners ? 1 : 0);
         expect(result.proposalImport?.some((outcome) => outcome.status === 'invalid')).toBe(!keptSigners);
@@ -970,20 +977,28 @@ describe('Multisig', () => {
         vi.spyOn((multisig as any).pendingExecutions, 'find').mockResolvedValue({
           id: () => ({ toHex: () => '0x' }),
         } as never);
-        const approvalSignersAt = vi
-          .spyOn((multisig as any).pendingExecutions, 'approvalSignersAt')
-          .mockResolvedValue(new Map(keptSigners ? [[1, [...config.signerCommitments, removedSigner]]] : []));
+        const approvalConfigsAt = vi
+          .spyOn((multisig as any).pendingExecutions, 'approvalConfigsAt')
+          .mockResolvedValue(
+            new Map(
+              keptSigners
+                ? [[1, new ApprovalConfig([...config.signerCommitments, removedSigner], 2, new Map())]]
+                : [],
+            ),
+          );
         vi.spyOn(multisig as any, 'refreshConfigFromStore').mockResolvedValue(undefined);
         vi.spyOn(multisig as any, 'verifyProposalMetadataBinding').mockResolvedValue(undefined);
 
         const listing = multisig.syncProposals();
 
         if (keptSigners) {
-          await expect(listing).resolves.toHaveLength(1);
+          const listed = await listing;
+          expect(listed).toHaveLength(1);
+          expect(listed[0].status).toBe('pending');
         } else {
           await expect(listing).rejects.toThrow('Invalid server proposal signatures');
         }
-        expect(approvalSignersAt).toHaveBeenCalled();
+        expect(approvalConfigsAt).toHaveBeenCalled();
       },
     );
 

@@ -2,7 +2,8 @@
 //! store so their account and note changes, private output notes included, are local before the
 //! transaction lands and a sync commits them. Each record's transaction ID is kept in the store's
 //! settings under its proposal, so a record is found and rolled back by that ID: the transactions
-//! of competing proposals can share their notes and expiration, and only the ID tells them apart. Mirrors the TypeScript SDK's `PendingGuardianExecutions`.
+//! of competing proposals can share their notes and expiration, and only the ID tells them apart.
+//! Mirrors the TypeScript SDK's `PendingGuardianExecutions`.
 
 use guardian_client::{ExecutionState, ProposalExecution};
 use miden_client::store::TransactionFilter;
@@ -293,15 +294,17 @@ impl MultisigClient {
                     error,
                 )
             })?;
-        self.miden_client
-            .remove_setting(key)
-            .await
-            .map_err(|error| {
-                MultisigError::miden_client_with_context(
-                    "failed to forget the requested attempt",
-                    error,
-                )
-            })?;
+        if kept.is_some() {
+            self.miden_client
+                .remove_setting(key)
+                .await
+                .map_err(|error| {
+                    MultisigError::miden_client_with_context(
+                        "failed to forget the requested attempt",
+                        error,
+                    )
+                })?;
+        }
         Ok(kept)
     }
 

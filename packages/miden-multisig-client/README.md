@@ -842,8 +842,8 @@ the Miden store (`transactions.insertPending` in `@miden-sdk/miden-sdk`), when t
 account at the proposal's base state. The account and its notes, private output notes included,
 then already show it, and a sync commits it once it lands. Its ID is kept in the store's settings
 under the proposal, and `pendingExecutionTransactionId(proposalId)` returns it, or `null`. The
-signers the account had before it are kept too: while it is pending, `syncProposals` checks the
-approvals of the proposals at its nonce against them, since a signer change it makes would
+signers and thresholds the account had before it are kept too: while it is pending, the proposal
+listings check the proposals at its nonce against them, since a signer change it makes would
 otherwise refuse approvals from a removed signer. A failure to record, such as an unreachable
 Miden node, is logged and the request goes on without it.
 
@@ -856,7 +856,8 @@ left may still land: the pending transaction stays and the request throws
 on its way can start one later. A request for a proposal whose request is still under way shares
 that request's outcome. Guardian numbers the attempts of a proposal's execution, and the request
 keeps the attempt it was answered with; a retry Guardian refused, which started nothing, keeps the
-previous one. `waitForGuardianExecution` rolls the pending transaction back when it finds that
+previous one. A request that cannot read or clear the attempt an earlier request kept throws
+without contacting Guardian. `waitForGuardianExecution` rolls the pending transaction back when it finds that
 attempt, or a later one, `failed`. An earlier attempt's failure, or one when no attempt is known
 (the request's answer never arrived, or the server does not report attempts), keeps it: request the
 execution again, which reports its attempt, or discard it once the app knows it cannot land. A

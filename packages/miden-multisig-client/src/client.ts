@@ -363,22 +363,6 @@ export class MultisigClient {
   }
 
   /**
-   * Reconcile the account GUARDIAN returned with the local store, and answer
-   * with the one that is actually current.
-   *
-   * Writing GUARDIAN's account only when the store held nothing meant a caller
-   * that already had the account kept its own copy while the returned
-   * `Multisig` carried a config derived from GUARDIAN's. One object, two
-   * sources, silently disagreeing: after a membership change the config said
-   * one thing and every account read said another, with no error.
-   *
-   * Overwriting unconditionally is not the fix either. Between pushing a delta
-   * and GUARDIAN canonicalizing it, local is legitimately ahead, and clobbering
-   * it would build the next transaction on a stale nonce. So this applies the
-   * same rule `syncState` does, and returns whichever account wins so the
-   * caller describes the state it will actually read.
-   */
-  /**
    * The store's account once the pending transaction it reflects is settled against the GUARDIAN
    * account being loaded, queued with the account's other pending-transaction changes.
    */
@@ -421,6 +405,22 @@ export class MultisigClient {
     }
   }
 
+  /**
+   * Reconcile the account GUARDIAN returned with the local store, and answer
+   * with the one that is actually current.
+   *
+   * Writing GUARDIAN's account only when the store held nothing meant a caller
+   * that already had the account kept its own copy while the returned
+   * `Multisig` carried a config derived from GUARDIAN's. One object, two
+   * sources, silently disagreeing: after a membership change the config said
+   * one thing and every account read said another, with no error.
+   *
+   * Overwriting unconditionally is not the fix either. Between pushing a delta
+   * and GUARDIAN canonicalizing it, local is legitimately ahead, and clobbering
+   * it would build the next transaction on a stale nonce. So this applies the
+   * same rule `syncState` does, and returns whichever account wins so the
+   * caller describes the state it will actually read.
+   */
   private async adoptGuardianAccount(
     accountId: string,
     incomingAccount: Account,
