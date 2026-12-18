@@ -135,6 +135,8 @@ export class MidenWalletSigner implements Signer {
   private resolvedPublicKey: string | null;
   private lastSignedMessage: Uint8Array | null = null;
   private lastSignature: Uint8Array | null = null;
+  /** Whether {@link lastSignature} came from a dedicated request's answer. */
+  private lastSignatureFromDedicatedAnswer = false;
   private readonly guardianEndpoint: string | undefined;
   /**
    * Approve a proposal from its transaction summary. Defined only for a wallet
@@ -211,6 +213,15 @@ export class MidenWalletSigner implements Signer {
       throw new Error(
         'MidenWalletSigner: ECDSA public key is not available yet — produce a signature first, ' +
           'or pass `publicKey` to the constructor.',
+      );
+    }
+
+    if (this.lastSignatureFromDedicatedAnswer && this.lastSignature.length === 64) {
+      // Accepted when it was signed: request authentication never reads the
+      // key here. Only recovering the key needs the recovery byte.
+      throw new Error(
+        'MidenWalletSigner: the wallet returned a 64-byte ECDSA signature without its recovery byte and no public key, ' +
+          'so the key cannot be recovered; the wallet must return the 65-byte r||s||v signature or its publicKey.',
       );
     }
 
@@ -392,6 +403,7 @@ export class MidenWalletSigner implements Signer {
         // Word.serialize(): the bytes the wallet signs, and the hex of the commitment.
         this.lastSignedMessage = hexToBytes(signedCommitment);
         this.lastSignature = hexToBytes(signature);
+        this.lastSignatureFromDedicatedAnswer = true;
       }
       return;
     }
@@ -424,6 +436,7 @@ export class MidenWalletSigner implements Signer {
     ) {
       this.lastSignedMessage = bytes;
       this.lastSignature = rawSignature;
+      this.lastSignatureFromDedicatedAnswer = false;
     }
     return bytesToHex(rawSignature);
   }

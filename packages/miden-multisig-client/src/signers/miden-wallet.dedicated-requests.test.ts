@@ -393,6 +393,15 @@ describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
     recover.mockRestore();
   });
 
+  it('accepts a keyless 64-byte ECDSA answer, then names the missing recovery byte when its key is read', async () => {
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', signature: '0x' + '11'.repeat(64) }), C, 'ecdsa');
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD)).resolves.toBe('0x' + '11'.repeat(64));
+    expect(() => signer.publicKey).toThrow(
+      'MidenWalletSigner: the wallet returned a 64-byte ECDSA signature without its recovery byte and no public key, ' +
+        'so the key cannot be recovered; the wallet must return the 65-byte r||s||v signature or its publicKey.',
+    );
+  });
+
   it('keeps no ECDSA key from the wallet when it does not match the commitment', async () => {
     const other = '0x02' + 'c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5';
     const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: other }), C, 'ecdsa');
