@@ -5831,6 +5831,23 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       expect(mockFetch.mock.calls.map(([, init]) => (init as RequestInit)?.method)).not.toContain('PUT');
     });
 
+    it("names its GUARDIAN to a proposer that approves from the summary", async () => {
+      const approval = { scheme: 'falcon', signature: '0x' + 'b'.repeat(128) };
+      mockFetch.mockResolvedValueOnce(
+        pushResponse([{ signer_id: PROPOSER, signature: approval, timestamp: '2024-01-01T00:00:00Z' }]),
+      );
+      const signer: Signer = { ...mockSigner, signProposal: vi.fn().mockResolvedValue('0x' + 'b'.repeat(128)) };
+      guardian.setSigner(signer);
+      const multisig = createTestMultisig(config, signer);
+
+      const proposal = await multisig.createChangeThresholdProposal(2, { nonce: 1, signOnCreate: true });
+
+      expect(signer.signProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ commitment: '0x' + 'c'.repeat(64), guardianEndpoint: 'http://localhost:3000' }),
+      );
+      expect(proposal.status).toBe('ready');
+    });
+
     it('pushes an ECDSA approval with its public key', async () => {
       const ecdsa: Signer = { ...mockSigner, publicKey: '0x' + '2'.repeat(66), scheme: 'ecdsa' };
       guardian.setSigner(ecdsa);
@@ -6931,6 +6948,92 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       const signedProposal = await multisig.signProposal(proposalId);
 
       expect(mockSigner.signCommitment).toHaveBeenCalledWith(proposalId);
+      expect(signedProposal.signatures.length).toBe(1);
+    });
+
+    it('names its GUARDIAN to a signer that approves from the summary', async () => {
+      const config = {
+        threshold: 1,
+        signerCommitments: [mockSigner.commitment],
+        guardianCommitment: '0x' + 'c'.repeat(64),
+      };
+
+      const signer: Signer = { ...mockSigner, signProposal: vi.fn().mockResolvedValue('0x' + 'b'.repeat(128)) };
+      guardian.setSigner(signer);
+      const multisig = createTestMultisig(config, signer);
+
+      // First create a proposal
+      const mockDelta = {
+        account_id: '0x' + 'a'.repeat(30),
+        nonce: 1,
+        prev_commitment: '0x' + 'b'.repeat(64),
+        delta_payload: {
+          tx_summary: { data: 'AQID' },
+          signatures: [],
+        },
+        status: {
+          status: 'pending',
+          timestamp: '2024-01-01T00:00:00Z',
+          proposer_id: '0x' + 'c'.repeat(64),
+          cosigner_sigs: [],
+        },
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          delta: mockDelta,
+          commitment: '0x' + 'c'.repeat(64),
+        }),
+      });
+
+      await multisig.createProposal(1, 'AQID', {
+        proposalType: 'add_signer',
+        boundBlockNum: MOCK_BOUND_BLOCK_NUM,
+        saltHex: MOCK_SALT_HEX,
+        targetThreshold: 1,
+        targetSignerCommitments: ['0x' + 'a'.repeat(64)],
+        description: '',
+      });
+
+      const signedDelta = {
+        ...mockDelta,
+        status: {
+          status: 'pending',
+          timestamp: '2024-01-01T00:00:00Z',
+          proposer_id: '0x' + 'c'.repeat(64),
+          cosigner_sigs: [
+            {
+              signer_id: mockSigner.commitment,
+              signature: { scheme: 'falcon', signature: '0x' + 'b'.repeat(128) },
+              timestamp: '2024-01-01T01:00:00Z',
+            },
+          ],
+        },
+        delta_payload: {
+          ...mockDelta.delta_payload,
+          metadata: {
+            proposal_type: 'add_signer',
+            bound_block_num: MOCK_BOUND_BLOCK_NUM,
+            salt: MOCK_SALT_HEX,
+            description: '',
+            target_threshold: 1,
+            signer_commitments: ['0x' + 'a'.repeat(64)],
+          },
+        },
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => signedDelta,
+      });
+
+      const proposalId = '0x' + 'c'.repeat(64);
+      const signedProposal = await multisig.signProposal(proposalId);
+
+      expect(signer.signProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ commitment: proposalId, guardianEndpoint: 'http://localhost:3000' }),
+      );
       expect(signedProposal.signatures.length).toBe(1);
     });
 

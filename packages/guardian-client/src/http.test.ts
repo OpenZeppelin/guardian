@@ -85,6 +85,25 @@ describe('GuardianHttpClient', () => {
       expect(context(vi.mocked(signer.signLookupMessage!).mock.calls)).toEqual([{ guardianEndpoint: 'https://other.example' }]);
       expect(context(vi.mocked(signer.signSessionRevokeAll!).mock.calls)).toEqual([{ guardianEndpoint: 'https://other.example' }]);
     });
+
+    it('tells a signer without signRequest which GUARDIAN the request goes to', async () => {
+      const signer: Signer = { ...mockSigner, signRequest: undefined };
+      client.setSigner(signer);
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          account_id: '0x' + 'a'.repeat(30),
+          commitment: '0x' + 'b'.repeat(64),
+          state_json: { data: 'state' },
+          created_at: '2024-01-01T00:00:00Z',
+          updated_at: '2024-01-01T00:00:00Z',
+        }),
+      });
+      await client.getState('0x' + 'a'.repeat(30));
+      expect(signer.signAccountIdWithTimestamp).toHaveBeenCalledWith('0x' + 'a'.repeat(30), expect.any(Number), {
+        guardianEndpoint: 'http://localhost:3000',
+      });
+    });
   });
 
   describe('getPubkey', () => {
