@@ -18,7 +18,7 @@ crates/miden-multisig-client/src/client/helpers.rs get_guardian_ack_signature 67
 crates/miden-multisig-client/src/client/proposals.rs execute_proposal 0ae7632c3d6f2cd7
 crates/miden-multisig-client/src/client/proposals.rs propose_transaction_with_options 076e1703b567767d
 crates/miden-multisig-client/src/client/offline.rs execute_imported_proposal 371832148205f50f
-packages/miden-multisig-client/src/multisig.ts syncState baf16e589b664f1f
+packages/miden-multisig-client/src/multisig.ts syncState 68a8b56ff8c12745
 packages/miden-multisig-client/src/multisig.ts guardianIsNotAhead a82c485575fba4fb
 packages/miden-multisig-client/src/multisig.ts refreshConfigFromAccount 960b589470a50b96
 packages/miden-multisig-client/src/multisig.ts refreshConfigFromStore 514a0e803597e19b
@@ -52,8 +52,11 @@ packages/miden-multisig-client/src/multisig/pendingExecution.ts pendingAt 72a396
 packages/miden-multisig-client/src/multisig/pendingExecution.ts record 368502d7af80e31e
 packages/miden-multisig-client/src/multisig.ts requestGuardianExecution bb6886bfd80fa9ce
 packages/miden-multisig-client/src/multisig.ts waitForGuardianExecution 5ee0b557757c1dd4
-packages/miden-multisig-client/src/multisig.ts settleSupersededTransaction 47ed324525678d7f
-packages/miden-multisig-client/src/client.ts adoptGuardianAccount 31bdd83207388bcf
+packages/miden-multisig-client/src/multisig.ts settleSupersededTransaction 1730438d7b2cdc12
+packages/miden-multisig-client/src/multisig.ts settleSupersededAgainstChain 62aa4341ae626b09
+packages/miden-multisig-client/src/client.ts adoptGuardianAccount fc3b39b661c0c4f3
+packages/miden-multisig-client/src/client.ts settledLocalAccount c9750134042d6ba9
+packages/miden-multisig-client/src/multisig/pendingExecution.ts queue 92b024004fd2841a
 crates/miden-multisig-client/src/client/pending_execution.rs discard_failed_execution a682b77ba5d63a53
 crates/miden-multisig-client/src/client/pending_execution.rs keep_requested_attempt 62465f6bbc3ce9e4
 crates/miden-multisig-client/src/client/pending_execution.rs take_requested_attempt a7a2a2880c986031

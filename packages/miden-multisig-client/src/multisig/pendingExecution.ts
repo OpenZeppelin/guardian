@@ -10,6 +10,8 @@ import { base64ToUint8Array, bytesToHex, hexToBytes, normalizeHexWord } from '..
 
 type PendingProposal = Pick<Proposal, 'nonce' | 'txSummary' | 'metadata'>;
 
+const pendingChangeQueues = new WeakMap<MidenClient, Map<string, Promise<unknown>>>();
+
 /** GUARDIAN's canonical head: the nonce and commitment of the account state it holds canonical. */
 export interface CanonicalHead {
   nonce: bigint;
@@ -52,6 +54,20 @@ export class PendingGuardianExecutions {
     private readonly midenClient: MidenClient,
     private readonly accountId: string,
   ) {}
+
+  /**
+   * Runs `change` after every pending-transaction change queued before it for this account in the
+   * same Miden client, whichever `Multisig` or `MultisigClient` queued it, so recordings, discards
+   * and settlements each see the store the one before left.
+   */
+  queue<T>(change: () => Promise<T>): Promise<T> {
+    const queues = pendingChangeQueues.get(this.midenClient) ?? new Map<string, Promise<unknown>>();
+    pendingChangeQueues.set(this.midenClient, queues);
+    const key = this.accountId.toLowerCase();
+    const queued = (queues.get(key) ?? Promise.resolve()).then(change);
+    queues.set(key, queued.catch(() => undefined));
+    return queued;
+  }
 
   /**
    * Records `proposal`'s transaction as pending and returns its ID, or `null` when it does not.

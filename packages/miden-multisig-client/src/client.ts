@@ -379,6 +379,21 @@ export class MultisigClient {
    * caller describes the state it will actually read.
    */
   /**
+   * The store's account once the pending transaction it reflects is settled against the GUARDIAN
+   * account being loaded, queued with the account's other pending-transaction changes.
+   */
+  private async settledLocalAccount(accountId: string, incomingAccount: Account): Promise<Account | null> {
+    const readLocalAccount = () => this.midenClient.accounts.get(AccountId.fromHex(accountId));
+    return new PendingGuardianExecutions(this.midenClient, accountId).queue(async () => {
+      const localAccount = await readLocalAccount();
+      if (localAccount && (await this.settleSupersededTransaction(accountId, localAccount, incomingAccount))) {
+        return readLocalAccount();
+      }
+      return localAccount;
+    });
+  }
+
+  /**
    * Settles the pending transaction the local account reflects against the GUARDIAN account
    * being loaded, as `syncState` does. A failure to read the chain or to roll back is logged and
    * the local state kept.
@@ -410,10 +425,7 @@ export class MultisigClient {
     accountId: string,
     incomingAccount: Account,
   ): Promise<Account> {
-    let localAccount = await this.midenClient.accounts.get(AccountId.fromHex(accountId));
-    if (localAccount && (await this.settleSupersededTransaction(accountId, localAccount, incomingAccount))) {
-      localAccount = await this.midenClient.accounts.get(AccountId.fromHex(accountId));
-    }
+    const localAccount = await this.settledLocalAccount(accountId, incomingAccount);
     if (!localAccount) {
       // Still checked against chain, and through the same rule the other path
       // uses. An empty store is the ordinary shape for loading an account this

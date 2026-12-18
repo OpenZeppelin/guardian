@@ -1529,6 +1529,33 @@ describe('Multisig', () => {
       expect(multisig.threshold).toBe(2);
     });
 
+    it('settles a superseded pending transaction only after the pending-transaction changes queued before it', async () => {
+      const multisig = createTestMultisig({
+        threshold: 1,
+        signerCommitments: ['0x' + 'a'.repeat(64)],
+        guardianCommitment: '0x' + 'c'.repeat(64),
+      });
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue(mockedAccount('0x' + 'a'.repeat(64), 2));
+      vi.spyOn(guardian, 'getCanonicalNonce').mockResolvedValue({
+        accountId: multisig.accountId,
+        nonce: 3,
+        commitment: '0x' + 'b'.repeat(64),
+      });
+      const settle = vi.spyOn(multisig as any, 'settleSupersededAgainstChain').mockResolvedValue(false);
+      vi.spyOn(multisig as any, 'fetchState').mockRejectedValue(new Error('stop'));
+      let release: () => void = () => undefined;
+      const recording = (multisig as any).queuePendingChange(() => new Promise<void>((resolve) => (release = resolve)));
+
+      const sync = multisig.syncState();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(settle).not.toHaveBeenCalled();
+      release();
+      await recording;
+
+      await expect(sync).rejects.toThrow('stop');
+      expect(settle).toHaveBeenCalledTimes(1);
+    });
+
     it('rolls back the pending transaction another transaction at its nonce superseded, then adopts GUARDIAN state', async () => {
       const config = {
         threshold: 1,
@@ -1558,6 +1585,7 @@ describe('Multisig', () => {
       Object.assign(mockWebClient.transactions, { list, discardPending });
 
       mockWebClient.accounts.get
+        .mockResolvedValueOnce(mockedAccount('0x' + 'a'.repeat(64), 2))
         .mockResolvedValueOnce(mockedAccount('0x' + 'a'.repeat(64), 2))
         .mockResolvedValueOnce(mockedAccount('0x' + 'd'.repeat(64), 1));
       mockAccountDeserialize.mockReturnValueOnce(mockedAccount('0x' + 'b'.repeat(64), 2));
@@ -1605,7 +1633,7 @@ describe('Multisig', () => {
         'https://rpc.devnet.miden.io'
       );
 
-      mockWebClient.accounts.get.mockResolvedValueOnce(mockedAccount('0x' + 'a'.repeat(64), 2));
+      mockWebClient.accounts.get.mockResolvedValue(mockedAccount('0x' + 'a'.repeat(64), 2));
       mockAccountDeserialize.mockReturnValueOnce(mockedAccount('0x' + 'b'.repeat(64), 2));
       mockFetch.mockResolvedValueOnce({
         ok: true,

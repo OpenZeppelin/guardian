@@ -557,7 +557,6 @@ export class Multisig {
   private readonly midenClient: MidenClient;
   private readonly proverWorkflow: ProverWorkflow;
   private readonly pendingExecutions: PendingGuardianExecutions;
-  private pendingChanges: Promise<unknown> = Promise.resolve();
   private readonly executionRequests = new Map<string, Promise<ProposalExecution>>();
   private readonly rpcConfig: ResolvedRpcConfig;
   private readonly _accountId: string;
@@ -1025,9 +1024,7 @@ export class Multisig {
         this.refreshConfigFromAccount(localAccount);
         return { source: 'local', localNonce, guardianNonce };
       }
-      if (await this.settleSupersededTransaction(localAccount, { nonce: guardianNonce, commitment: head.commitment })) {
-        localAccount = await this.readStoreAccount();
-      }
+      localAccount = await this.settleSupersededTransaction({ nonce: guardianNonce, commitment: head.commitment });
     }
 
     const state = await this.fetchState();
@@ -1053,10 +1050,24 @@ export class Multisig {
   }
 
   /**
+   * {@link PendingGuardianExecutions.settleSuperseded} on the store's account, queued with the
+   * other pending-transaction changes, and returns the account it leaves.
+   */
+  private async settleSupersededTransaction(head: CanonicalHead): Promise<Account | null> {
+    return this.queuePendingChange(async () => {
+      const localAccount = await this.readStoreAccount();
+      if (localAccount !== null && (await this.settleSupersededAgainstChain(localAccount, head))) {
+        return this.readStoreAccount();
+      }
+      return localAccount;
+    });
+  }
+
+  /**
    * {@link PendingGuardianExecutions.settleSuperseded} against this client's chain reads. A failure
    * to read the chain or to roll back is logged and the local state kept.
    */
-  private async settleSupersededTransaction(localAccount: Account, head: CanonicalHead): Promise<boolean> {
+  private async settleSupersededAgainstChain(localAccount: Account, head: CanonicalHead): Promise<boolean> {
     try {
       return await this.pendingExecutions.settleSuperseded(localAccount, head, {
         readCommitment: () => this.getOnChainCommitment(AccountId.fromHex(this._accountId)),
@@ -1838,14 +1849,9 @@ export class Multisig {
     }).catch((rollback) => console.warn(`Rolling back the pending transaction of ${proposalId} failed`, rollback));
   }
 
-  /**
-   * Runs `change` after every pending-transaction change queued before it, so recordings and
-   * discards each see the store the one before left.
-   */
+  /** {@link PendingGuardianExecutions.queue} for this client's account. */
   private queuePendingChange<T>(change: () => Promise<T>): Promise<T> {
-    const queued = this.pendingChanges.then(change);
-    this.pendingChanges = queued.catch(() => undefined);
-    return queued;
+    return this.pendingExecutions.queue(change);
   }
 
   /** Re-reads the account and signer config after a pending transaction changed the store. */

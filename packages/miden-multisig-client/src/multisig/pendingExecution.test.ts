@@ -313,6 +313,28 @@ describe('PendingGuardianExecutions', () => {
 
     expect(transactions.discardPending).not.toHaveBeenCalled();
   });
+  it('queues the pending-transaction changes of an account across instances on the same Miden client', async () => {
+    const { client } = midenClient();
+    const calls: string[] = [];
+    let release: () => void = () => undefined;
+
+    const first = executions(client).queue(async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      calls.push('first');
+    });
+    const second = new PendingGuardianExecutions(client, ACCOUNT_ID.toLowerCase()).queue(async () => {
+      calls.push('second');
+    });
+    const otherAccount = new PendingGuardianExecutions(client, '0xother').queue(async () => {
+      calls.push('other account');
+    });
+    await otherAccount;
+    release();
+    await Promise.all([first, second]);
+
+    expect(calls).toEqual(['other account', 'first', 'second']);
+  });
+
   describe('requested attempts', () => {
     const ATTEMPT_KEY = `${KEY}/attempt`;
     const failedAt = (attempt: number | null) =>
