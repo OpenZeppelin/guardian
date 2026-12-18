@@ -9,6 +9,8 @@ import type {
 import type { Signer } from '../types.js';
 import { buildGuardianSignatureFromSigner } from '../multisig/signing.js';
 import { EcdsaFormat } from '../utils/ecdsa.js';
+import { secp256k1 } from '@noble/curves/secp256k1';
+import { keccak_256 } from '@noble/hashes/sha3.js';
 
 // The mocked SDK gives the generator point's key the signer commitment C and
 // every other key another one; `cold` makes it fail as an uninitialized SDK does.
@@ -69,7 +71,14 @@ const ACCOUNT = '0x' + 'aa'.repeat(15);
 const C = sdk.C;
 // A raw Falcon signature is 1524 bytes, an ECDSA one 64 or 65 (r||s||v).
 const SIG = '0x' + 'ab'.repeat(1524);
-const ECDSA_SIG = '0x' + '11'.repeat(64) + '01';
+/** A real ECDSA signature over `messageHex` as the kernel hashes it; private key 1 has the public key G. */
+function ecdsaSign(messageHex: string, privateKey = 1n): { compact: string; v: number } {
+  const message = Uint8Array.from(Buffer.from(messageHex.replace(/^0x/, ''), 'hex'));
+  const signature = secp256k1.sign(keccak_256(message), privateKey);
+  return { compact: '0x' + signature.toCompactHex(), v: signature.recovery };
+}
+const BY_G = ecdsaSign(DIGEST);
+const ECDSA_SIG = BY_G.compact + BY_G.v.toString(16).padStart(2, '0');
 const PAYLOAD = { toBytes: () => new Uint8Array([1, 2, 3, 4]) } as never;
 const GRANT = {
   signerCommitment: '0x' + '11'.repeat(32),
@@ -304,12 +313,65 @@ describe('MidenWalletSigner dedicated requests: the signature the wallet returns
     }
   });
 
-  it('accepts a 64-byte ECDSA signature and one with an Ethereum-style recovery byte', async () => {
-    const G = '0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
-    for (const signature of ['0x' + '11'.repeat(64), '0x' + '11'.repeat(64) + '1c']) {
-      const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: G, signature }), C, 'ecdsa', undefined, G);
-      await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe(signature);
-    }
+  it('accepts a 65-byte ECDSA signature whose r starts with the ECDSA tag value', async () => {
+    const G = '0x' + sdk.G;
+    const tagLike = '0x01' + '11'.repeat(63) + '01';
+    const keyed = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: G, signature: tagLike }), C, 'ecdsa', undefined, G);
+    await expect(keyed.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe(tagLike);
+    const keyless = new MidenWalletSigner(wallet({ scheme: 'ecdsa', signature: '0x01' + '22'.repeat(63) + '1b' }), C, 'ecdsa');
+    await expect(keyless.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe('0x01' + '22'.repeat(63) + '00');
+  });
+
+  it('turns an Ethereum-style recovery byte into the 0/1 Guardian reads', async () => {
+    const G = '0x' + sdk.G;
+    const signature = BY_G.compact + (BY_G.v + 27).toString(16);
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: G, signature }), C, 'ecdsa');
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe(ECDSA_SIG);
+  });
+
+  it('adds the recovery byte to a 64-byte signature from the key it knows', async () => {
+    const G = '0x' + sdk.G;
+    const fromAnswer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: G, signature: BY_G.compact }), C, 'ecdsa');
+    await expect(fromAnswer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe(ECDSA_SIG);
+    const explicit = new MidenWalletSigner(wallet({ scheme: 'ecdsa', signature: BY_G.compact }), C, 'ecdsa', undefined, G);
+    await expect(explicit.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe(ECDSA_SIG);
+  });
+
+  it('rejects a 64-byte signature that no recovery byte ties to the key it knows', async () => {
+    const G = '0x' + sdk.G;
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: G, signature: ecdsaSign(DIGEST, 2n).compact }), C, 'ecdsa');
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).rejects.toThrow(
+      "MidenWalletSigner: the wallet's 64-byte ECDSA signature does not recover to this signer's key with either recovery byte.",
+    );
+  });
+
+  it('rejects a keyless 64-byte answer when it knows no key, naming the missing recovery byte', async () => {
+    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', signature: BY_G.compact }), C, 'ecdsa');
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).rejects.toThrow(
+      'MidenWalletSigner: the wallet returned a 64-byte ECDSA signature without its recovery byte and no public key; ' +
+        'Guardian needs the 65-byte r||s||v form, so the wallet must return that or its publicKey.',
+    );
+  });
+
+  it('checks a keyless answer against the key the signer already knows', async () => {
+    const G = '0x' + sdk.G;
+    const w = wallet({ scheme: 'ecdsa', publicKey: G });
+    const signer = new MidenWalletSigner(w, C, 'ecdsa');
+    await signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD);
+    const keyless = (signature: string) =>
+      w.requestGuardianAuth.mockImplementationOnce(async (request) => ({
+        signature,
+        scheme: 'ecdsa',
+        signedCommitment: request.digest,
+      }));
+
+    keyless(ECDSA_SIG);
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_001, PAYLOAD)).resolves.toBe(ECDSA_SIG);
+    const byOther = ecdsaSign(DIGEST, 2n);
+    keyless(byOther.compact + byOther.v.toString(16).padStart(2, '0'));
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_002, PAYLOAD)).rejects.toThrow(
+      "MidenWalletSigner: the wallet's ECDSA signature recovers to another key than this signer's.",
+    );
   });
 });
 
@@ -420,17 +482,8 @@ describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
       { kind: 'sessionRevokeAll', timestampMs: 1 },
     );
     expect(signer.publicKey).toBe(G);
-    expect(recover).toHaveBeenCalledWith(message, new Uint8Array([...new Uint8Array(64).fill(0x11), 0x01]));
+    expect(recover).toHaveBeenCalledWith(message, Uint8Array.from(Buffer.from(ECDSA_SIG.slice(2), 'hex')));
     recover.mockRestore();
-  });
-
-  it('accepts a keyless 64-byte ECDSA answer, then names the missing recovery byte when its key is read', async () => {
-    const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', signature: '0x' + '11'.repeat(64) }), C, 'ecdsa');
-    await expect(signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD)).resolves.toBe('0x' + '11'.repeat(64));
-    expect(() => signer.publicKey).toThrow(
-      'MidenWalletSigner: the wallet returned a 64-byte ECDSA signature without its recovery byte and no public key, ' +
-        'so the key cannot be recovered; the wallet must return the 65-byte r||s||v signature or its publicKey.',
-    );
   });
 
   it('keeps no ECDSA key from the wallet when it does not match the commitment', async () => {
