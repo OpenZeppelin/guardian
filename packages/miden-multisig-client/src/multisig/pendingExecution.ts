@@ -283,12 +283,52 @@ function summaryOf(proposal: PendingProposal): TransactionSummary {
   return TransactionSummary.deserialize(base64ToUint8Array(proposal.txSummary));
 }
 
+type MetadataField = ProposalMetadata extends infer Metadata
+  ? Metadata extends unknown
+    ? keyof Metadata
+    : never
+  : never;
+
 /**
- * `metadata` as canonical JSON: keys sorted, absent fields dropped and hex lowercased. Two copies
- * of a proposal's metadata describe the same transaction when their fingerprints are equal.
+ * Whether each metadata field describes the transaction, as the Rust SDK's
+ * `ProposalMetadata::fingerprint` lists them. The description and the legacy chain anchor do not.
+ */
+const DESCRIBES_TRANSACTION: Record<MetadataField, boolean> = {
+  proposalType: true,
+  rawProposalType: true,
+  description: false,
+  saltHex: true,
+  requiredSignatures: true,
+  boundBlockNum: true,
+  chainAnchor: false,
+  targetThreshold: true,
+  targetSignerCommitments: true,
+  targetSignerSchemes: true,
+  newGuardianPubkey: true,
+  newGuardianEndpoint: true,
+  targetProcedure: true,
+  noteIds: true,
+  metadataVersion: true,
+  notes: true,
+  recipientId: true,
+  faucetId: true,
+  amount: true,
+  noteType: true,
+  reclaimHeight: true,
+  timelockHeight: true,
+};
+
+/**
+ * The metadata fields that describe the transaction, as canonical JSON: keys sorted, absent
+ * fields dropped and hex lowercased. Two copies of a proposal's metadata describe the same
+ * transaction when their fingerprints are equal. Mirrors the Rust SDK's
+ * `ProposalMetadata::fingerprint`.
  */
 export function metadataFingerprint(metadata: ProposalMetadata): string {
-  return JSON.stringify(canonical(metadata));
+  const transactionFields = Object.entries(metadata).filter(
+    ([field]) => DESCRIBES_TRANSACTION[field as MetadataField] === true,
+  );
+  return JSON.stringify(canonical(Object.fromEntries(transactionFields)));
 }
 
 function canonical(value: unknown): unknown {

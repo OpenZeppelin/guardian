@@ -1164,6 +1164,51 @@ mod tests {
         )
     }
 
+    /// Metadata the shared vector changes field by field, read through GUARDIAN's payload as a
+    /// cosigner reads it; the TypeScript SDK checks the same vector.
+    #[test]
+    fn metadata_fingerprint_matches_the_shared_vector() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/miden-multisig-client/metadata-fingerprint-vectors.json");
+        let vectors: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let fingerprint_of = |metadata: &Value| {
+            let metadata: serde_json::Map<String, Value> = metadata
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(_, value)| !value.is_null())
+                .map(|(field, value)| (field.clone(), value.clone()))
+                .collect();
+            let payload = serde_json::json!({
+                "tx_summary": guardian_shared::ToJson::to_json(&create_test_tx_summary()),
+                "signatures": [],
+                "metadata": metadata,
+            });
+            Proposal::from(&DeltaObject {
+                account_id: "0x7b7b7b7a7b7b7b017b7b7b7b7b7b7b".to_string(),
+                nonce: 1,
+                delta_payload: payload.to_string(),
+                ..Default::default()
+            })
+            .expect("the vector's metadata parses")
+            .metadata
+            .fingerprint()
+        };
+        let base = &vectors["base"];
+        for case in vectors["cases"].as_array().unwrap() {
+            let mut changed = base.clone();
+            for (field, value) in case["change"].as_object().unwrap() {
+                changed[field] = value.clone();
+            }
+            assert_eq!(
+                fingerprint_of(&changed) == fingerprint_of(base),
+                case["sameTransaction"].as_bool().unwrap(),
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
     /// A created proposal records the block its own summary binds, whatever
     /// its creator wrote, so an export carries the value TypeScript cosigners
     /// check against the summary.
