@@ -783,7 +783,8 @@ behavior:
   now defaults to on in the prod stage: the next `terraform apply` on a prod
   stack that did not set it converts the RDS instance to Multi-AZ, which adds a
   standby (and its cost) without downtime, though I/O can slow during the conversion. Set `rds_multi_az = false` to keep a
-  single-AZ instance.
+  single-AZ instance. The same apply turns on ECS managed tags on the server
+  service and propagates the service's tags to its tasks, in every stage.
 
 ## Upgrading to Miden 0.16
 

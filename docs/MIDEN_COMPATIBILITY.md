@@ -164,6 +164,10 @@ migration and no configuration. What to plan for:
   `attempt` field a 0.22.0 server adds to the execution envelope. Against a 0.21.0 server
   no attempt is known, so a failed execution keeps its pending transaction until the app
   calls `discard_pending_execution` / `discardPendingExecution`.
+- **TypeScript apps sync the chain after a Guardian execution commits.** The recorded
+  transaction already moved the local account, so `syncState()` finds it matching
+  GUARDIAN and skips the chain; call `midenClient.syncChain()` first to commit the
+  transaction, as [`MULTISIG_SDK.md`](./MULTISIG_SDK.md) shows.
 - **Rust and TypeScript callers move to `miden-client` and `@miden-sdk/miden-sdk` 0.19.2**
   (exact pins).
 
@@ -1253,8 +1257,8 @@ Last checked 2026-11-18.
   and recovery are in
   [`TROUBLESHOOTING.md`](./TROUBLESHOOTING.md#account-data-wasnt-found-or-incomplete-storage-map-in-a-browser).
   When the web SDK fixes it: remove that guidance (`git grep useWorker`).
-- **Pins.** The Rust workspace pins protocol and client crates 0.19.0, and the
-  TypeScript SDK pins web SDK 0.19.0, which embeds the same crates and VM 0.36.3
+- **Pins.** The Rust workspace pins the protocol crates 0.19.0 and the client
+  crates 0.19.2, and the TypeScript SDK pins web SDK 0.19.2, which embeds the same crates and VM 0.36.3
   (see the matrix). The Rust VM crates stay on 0.36.3 for that reason: move them
   when a web SDK embeds a later VM, and rerun the parity gates.
 

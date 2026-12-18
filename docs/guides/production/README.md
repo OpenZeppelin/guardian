@@ -268,7 +268,7 @@ Then, outside the server:
   its OK message
   ([Verify metrics after a deploy](../../SERVER_AWS_DEPLOY.md#verify-metrics-after-a-deploy)).
   An alerting path that has never delivered a message is not an alerting path.
-- The RDS instance shows 7-day backups, deletion protection, and encryption;
+- The RDS instance shows 7-day backups, deletion protection, Multi-AZ, and encryption;
   do a restore drill before you need one ([`runbooks/backup-restore.md`](../../runbooks/backup-restore.md#verify-backups-do-this-now-not-during-an-incident)).
 - On a staging stack, verify rate-limit keying on the gRPC path as the
   [checklist](../../PRODUCTION.md#production-checklist) describes.

@@ -22,7 +22,7 @@ matches your Miden node:
 
 | This package | Miden protocol |
 |---|---|
-| 0.21.x | 0.19.x |
+| 0.21.x, 0.22.x | 0.19.x |
 | 0.19.x, 0.20.x | 0.18.x |
 | 0.18.x | 0.17.x |
 | 0.17.x | 0.16.x |
