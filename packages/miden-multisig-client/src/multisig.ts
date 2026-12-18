@@ -34,6 +34,7 @@ import {
   PendingGuardianExecutions,
   UnkeptPendingTransactionError,
   type CanonicalHead,
+  type ListedProposal,
 } from './multisig/pendingExecution.js';
 import type { ProcedureName } from './procedures.js';
 import type { MidenClient, OutputNoteRecord } from '@miden-sdk/miden-sdk';
@@ -634,10 +635,10 @@ export class Multisig {
     return this.midenRpcEndpoint;
   }
 
-  private proposalFactory(): ProposalFactory {
+  private proposalFactory(signerCommitments: string[] = this.signerCommitments): ProposalFactory {
     return new ProposalFactory({
       accountId: this._accountId,
-      signerCommitments: this.signerCommitments,
+      signerCommitments,
       resolveRequiredSignatures: (proposalType) => this.getEffectiveThreshold(proposalType),
     });
   }
@@ -1382,13 +1383,13 @@ export class Multisig {
       );
       await this.refreshConfigFromStore();
     }
-    const factory = this.proposalFactory();
+    const factoryOf = await this.listingFactories(deltas);
     for (const delta of deltas) {
       const proposalId = normalizeHexWord(
         computeCommitmentFromTxSummary(delta.deltaPayload.txSummary.data)
       );
       const existingProposal = this.proposals.get(proposalId);
-      const proposal = factory.fromDelta(
+      const proposal = factoryOf(delta).fromDelta(
         delta,
         proposalId,
         existingProposal?.metadata,
@@ -1412,7 +1413,7 @@ export class Multisig {
         'Sync aborted: the GUARDIAN client was replaced while the sync was in flight'
       );
     }
-    const settled = this.proposalFactory();
+    const settledFactoryOf = await this.listingFactories(deltas);
     const applied: Proposal[] = [];
     for (const { delta, verified } of reported.values()) {
       const current = this.proposals.get(verified.id);
@@ -1421,7 +1422,7 @@ export class Multisig {
         continue;
       }
       applied.push({
-        ...settled.fromDelta(delta, verified.id, verified.metadata, current?.signatures ?? []),
+        ...settledFactoryOf(delta).fromDelta(delta, verified.id, verified.metadata, current?.signatures ?? []),
         verification: verified.verification,
       });
     }
@@ -1458,6 +1459,41 @@ export class Multisig {
   }
 
   /**
+   * The factory each listed proposal is built with. A proposal at the nonce of a pending
+   * transaction this client recorded was approved under the signers the account had before it,
+   * which that transaction may change, so its approvals are checked against those; any other
+   * proposal's against the current signers.
+   */
+  private async listingFactories(deltas: DeltaObject[]): Promise<(delta: DeltaObject) => ProposalFactory> {
+    const current = this.proposalFactory();
+    const signersAt = await this.pendingExecutions
+      .approvalSignersAt(this.proposalsAtOrBelowLocalNonce(deltas))
+      .catch(() => new Map<number, string[]>());
+    const factories = new Map([...signersAt].map(([nonce, signers]) => [nonce, this.proposalFactory(signers)]));
+    return (delta) => factories.get(delta.nonce) ?? current;
+  }
+
+  /** The listed proposals at or below the local nonce, the ones a recorded transaction can hold. */
+  private proposalsAtOrBelowLocalNonce(deltas: DeltaObject[]): ListedProposal[] {
+    let localNonce: bigint;
+    try {
+      localNonce = this.account.nonce().asInt();
+    } catch {
+      return [];
+    }
+    return deltas.flatMap((delta) => {
+      if (BigInt(delta.nonce) > localNonce) {
+        return [];
+      }
+      try {
+        return [{ id: normalizeHexWord(computeCommitmentFromTxSummary(delta.deltaPayload.txSummary.data)), nonce: delta.nonce }];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  /**
    * Whether the account has moved past `proposal`: its nonce is at or below the account's, unless
    * the account is there because this client recorded the proposal's transaction as pending,
    * which is still in flight.
@@ -1487,7 +1523,7 @@ export class Multisig {
     skipped: Array<{ identifier: string; reason: string }>;
   }> {
     const deltas = await this.guardian.getDeltaProposals(this._accountId);
-    const factory = this.proposalFactory();
+    const factoryOf = await this.listingFactories(deltas);
 
     let currentNonce: bigint | undefined;
     try {
@@ -1512,7 +1548,7 @@ export class Multisig {
           computeCommitmentFromTxSummary(delta.deltaPayload.txSummary.data)
         );
         const existingProposal = this.proposals.get(proposalId);
-        const proposal = factory.fromDelta(
+        const proposal = factoryOf(delta).fromDelta(
           delta,
           proposalId,
           existingProposal?.metadata,

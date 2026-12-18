@@ -841,8 +841,11 @@ Before the request, `requestGuardianExecution` records the proposal's transactio
 the Miden store (`transactions.insertPending` in `@miden-sdk/miden-sdk`), when the store holds the
 account at the proposal's base state. The account and its notes, private output notes included,
 then already show it, and a sync commits it once it lands. Its ID is kept in the store's settings
-under the proposal, and `pendingExecutionTransactionId(proposalId)` returns it, or `null`. A
-failure to record, such as an unreachable Miden node, is logged and the request goes on without it.
+under the proposal, and `pendingExecutionTransactionId(proposalId)` returns it, or `null`. The
+signers the account had before it are kept too: while it is pending, `syncProposals` checks the
+approvals of the proposals at its nonce against them, since a signer change it makes would
+otherwise refuse approvals from a removed signer. A failure to record, such as an unreachable
+Miden node, is logged and the request goes on without it.
 
 When the request fails, a client-error (4xx) refusal Guardian answered, other than a busy one, rolls
 back the transaction this request recorded and is thrown. Any other failure (a lost answer, a server

@@ -857,6 +857,136 @@ describe('Multisig', () => {
       expect(imported.map((proposal) => proposal.id)).toEqual(recorded ? [cachedId] : []);
     });
 
+    it.each([
+      ['keeps', true],
+      ['skips', false],
+    ])(
+      '%s a recorded proposal approved by a signer its transaction removes when the signers before it are kept: %s',
+      async (_label, keptSigners) => {
+        const removedSigner = '0x' + 'd'.repeat(64);
+        const multisig = new Multisig(
+          { ...mockAccount, nonce: () => ({ asInt: () => BigInt(1) }) },
+          config,
+          guardian,
+          mockSigner,
+          mockWebClient,
+          undefined,
+          MIDEN_RPC_ENDPOINT,
+        );
+        vi.spyOn(guardian, 'getDeltaProposals').mockResolvedValue([
+          {
+            accountId: multisig.accountId,
+            nonce: 1,
+            prevCommitment: '0x' + 'b'.repeat(64),
+            deltaPayload: {
+              txSummary: { data: 'AQID' },
+              signatures: [],
+              metadata: {
+                proposalType: 'switch_guardian',
+                boundBlockNum: MOCK_BOUND_BLOCK_NUM,
+                salt: MOCK_SALT_HEX,
+                newGuardianPubkey: '0x' + '1'.repeat(64),
+                newGuardianEndpoint: 'http://new-guardian.com',
+              },
+            },
+            status: {
+              status: 'pending',
+              timestamp: '2024-01-01T00:00:00Z',
+              proposerId: removedSigner,
+              cosignerSigs: [
+                {
+                  signerId: removedSigner,
+                  signature: { scheme: 'falcon', signature: '0x' + 'f'.repeat(128) },
+                  timestamp: '2024-01-01T00:00:00Z',
+                },
+              ],
+            },
+          },
+        ] as never);
+        vi.spyOn((multisig as any).pendingExecutions, 'find').mockResolvedValue({
+          id: () => ({ toHex: () => '0x' }),
+        } as never);
+        const approvalSignersAt = vi
+          .spyOn((multisig as any).pendingExecutions, 'approvalSignersAt')
+          .mockResolvedValue(new Map(keptSigners ? [[1, [...config.signerCommitments, removedSigner]]] : []));
+        mockImportNotesFromProposals.mockReset();
+        mockImportNotesFromProposals.mockResolvedValue([]);
+
+        const result = await multisig.recoverNotes({ transportDrain: false, publicBackfill: false, syncAfter: false });
+
+        expect(approvalSignersAt).toHaveBeenCalledWith([{ id: expect.any(String), nonce: 1 }]);
+        const imported = mockImportNotesFromProposals.mock.calls.at(-1)?.[1] as Proposal[];
+        expect(imported).toHaveLength(keptSigners ? 1 : 0);
+        expect(result.proposalImport?.some((outcome) => outcome.status === 'invalid')).toBe(!keptSigners);
+      },
+    );
+
+    it.each([
+      ['lists', true],
+      ['fails', false],
+    ])(
+      'syncProposals %s a recorded proposal approved by a signer its transaction removes when the signers before it are kept: %s',
+      async (_label, keptSigners) => {
+        const removedSigner = '0x' + 'd'.repeat(64);
+        const multisig = new Multisig(
+          { ...mockAccount, nonce: () => ({ asInt: () => BigInt(1) }) },
+          config,
+          guardian,
+          mockSigner,
+          mockWebClient,
+          undefined,
+          MIDEN_RPC_ENDPOINT,
+        );
+        vi.spyOn(guardian, 'getDeltaProposals').mockResolvedValue([
+          {
+            accountId: multisig.accountId,
+            nonce: 1,
+            prevCommitment: '0x' + 'b'.repeat(64),
+            deltaPayload: {
+              txSummary: { data: 'AQID' },
+              signatures: [],
+              metadata: {
+                proposalType: 'switch_guardian',
+                boundBlockNum: MOCK_BOUND_BLOCK_NUM,
+                salt: MOCK_SALT_HEX,
+                newGuardianPubkey: '0x' + '1'.repeat(64),
+                newGuardianEndpoint: 'http://new-guardian.com',
+              },
+            },
+            status: {
+              status: 'pending',
+              timestamp: '2024-01-01T00:00:00Z',
+              proposerId: removedSigner,
+              cosignerSigs: [
+                {
+                  signerId: removedSigner,
+                  signature: { scheme: 'falcon', signature: '0x' + 'f'.repeat(128) },
+                  timestamp: '2024-01-01T00:00:00Z',
+                },
+              ],
+            },
+          },
+        ] as never);
+        vi.spyOn((multisig as any).pendingExecutions, 'find').mockResolvedValue({
+          id: () => ({ toHex: () => '0x' }),
+        } as never);
+        const approvalSignersAt = vi
+          .spyOn((multisig as any).pendingExecutions, 'approvalSignersAt')
+          .mockResolvedValue(new Map(keptSigners ? [[1, [...config.signerCommitments, removedSigner]]] : []));
+        vi.spyOn(multisig as any, 'refreshConfigFromStore').mockResolvedValue(undefined);
+        vi.spyOn(multisig as any, 'verifyProposalMetadataBinding').mockResolvedValue(undefined);
+
+        const listing = multisig.syncProposals();
+
+        if (keptSigners) {
+          await expect(listing).resolves.toHaveLength(1);
+        } else {
+          await expect(listing).rejects.toThrow('Invalid server proposal signatures');
+        }
+        expect(approvalSignersAt).toHaveBeenCalled();
+      },
+    );
+
     it('isolates a corrupt proposal as an invalid outcome instead of failing the step', async () => {
       const multisig = createTestMultisig(config);
       mockImportNotesFromProposals.mockResolvedValue([]);

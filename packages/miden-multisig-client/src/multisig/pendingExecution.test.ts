@@ -10,6 +10,12 @@ vi.mock('@miden-sdk/miden-sdk', () => ({
   TransactionSummary: { deserialize: vi.fn() },
 }));
 
+const BASE_SIGNERS = ['0x' + 'aa'.repeat(32), '0x' + 'dd'.repeat(32)];
+
+vi.mock('../inspector.js', () => ({
+  AccountInspector: { fromAccount: vi.fn(() => ({ signerCommitments: BASE_SIGNERS })) },
+}));
+
 const ACCOUNT_ID = '0xAccount';
 const PROPOSAL_ID = '0x' + '12'.repeat(32);
 const KEY = `guardian-pending-execution/0xaccount/${PROPOSAL_ID}`;
@@ -59,6 +65,10 @@ const metadata: ProposalMetadata = {
 };
 const proposal = { nonce: 5, txSummary: 'AQID', metadata };
 const METADATA_KEY = `${KEY}/metadata`;
+const SIGNERS_KEY = `${KEY}/signers`;
+const signersBytes = (nonce: number, signers: string[]) => [
+  ...new TextEncoder().encode(JSON.stringify({ nonce, signers })),
+];
 const fingerprintBytes = (value: ProposalMetadata) => [...new TextEncoder().encode(metadataFingerprint(value))];
 
 const executions = (client: MidenClient) => new PendingGuardianExecutions(client, ACCOUNT_ID);
@@ -78,7 +88,27 @@ describe('PendingGuardianExecutions', () => {
     expect([...values]).toEqual([
       [KEY, [...hexToBytes(ORDER_TX)]],
       [METADATA_KEY, fingerprintBytes(metadata)],
+      [SIGNERS_KEY, signersBytes(5, BASE_SIGNERS)],
     ]);
+  });
+
+  it('gives the signers before a recorded transaction for the proposals at its nonce while it is pending', async () => {
+    const { client, values } = midenClient({ pending: [transaction(ORDER_TX)], stored: ORDER_TX });
+    values.set(SIGNERS_KEY, signersBytes(5, BASE_SIGNERS));
+
+    await expect(executions(client).approvalSignersAt([{ id: PROPOSAL_ID, nonce: 5 }])).resolves.toEqual(
+      new Map([[5, BASE_SIGNERS]]),
+    );
+    await expect(executions(client).approvalSignersAt([{ id: PROPOSAL_ID, nonce: 4 }])).resolves.toEqual(new Map());
+  });
+
+  it('gives no signers once the recorded transaction is no longer pending, and forgets them', async () => {
+    const { client, values } = midenClient({ stored: ORDER_TX });
+    values.set(SIGNERS_KEY, signersBytes(5, BASE_SIGNERS));
+
+    await expect(executions(client).approvalSignersAt([{ id: PROPOSAL_ID, nonce: 5 }])).resolves.toEqual(new Map());
+
+    expect(values.has(SIGNERS_KEY)).toBe(false);
   });
 
   it('rolls back a recorded transaction whose ID it cannot keep', async () => {
