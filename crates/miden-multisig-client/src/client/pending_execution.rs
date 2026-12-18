@@ -1,9 +1,8 @@
 //! Transactions of proposals that GUARDIAN executes, recorded as pending in the client's Miden
 //! store so their account and note changes, private output notes included, are local before the
 //! transaction lands and a sync commits them. Each record's transaction ID is kept in the store's
-//! settings under its proposal, so a record is found and rolled back by that ID, after a restart
-//! too: the transactions of competing proposals can share their notes and expiration, and only the
-//! ID tells them apart. Mirrors the TypeScript SDK's `PendingGuardianExecutions`.
+//! settings under its proposal, so a record is found and rolled back by that ID: the transactions
+//! of competing proposals can share their notes and expiration, and only the ID tells them apart. Mirrors the TypeScript SDK's `PendingGuardianExecutions`.
 
 use guardian_client::{ExecutionState, ProposalExecution};
 use miden_client::store::TransactionFilter;
