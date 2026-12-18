@@ -357,10 +357,12 @@ describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
   });
 
   it('leaves a Bech32 account id as it is', async () => {
+    // Through the proposal request: an auth request digests the account id with
+    // AccountId.fromHex, which the real SDK refuses for a Bech32 address.
     const w = wallet();
     const signer = new MidenWalletSigner(w, C, 'falcon');
-    await signer.signRequest('mtst1qpzv4s7r9xd', 1_700_000_000_000, PAYLOAD);
-    expect(w.requestGuardianAuth.mock.calls[0][0]).toMatchObject({ accountId: 'mtst1qpzv4s7r9xd' });
+    await signer.signProposal!({ commitment: '0x' + 'cc'.repeat(32), txSummary: 'c3VtbWFyeQ==', accountId: 'mtst1qpzv4s7r9xd' });
+    expect(w.requestProposalApproval.mock.calls[0][0]).toMatchObject({ multisigAccountId: 'mtst1qpzv4s7r9xd' });
   });
 
   it('names the Guardian it is rebound to in both requests, and none once the endpoint is cleared', async () => {
