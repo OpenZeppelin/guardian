@@ -282,14 +282,16 @@ whose ECDSA public key does not match the signer's commitment (or the
 key is checked against the commitment before it is kept, so the Miden SDK must
 be initialized when the wallet answers.
 
-Guardian reads an ECDSA signature only as 65 bytes `r||s||v` with `v` 0 or 1.
-The signer turns an Ethereum-style `v` of 27/28 into 0/1. To a 64-byte
-signature it adds the recovery byte from the key it knows (the answer's
-`publicKey`, the constructor's, or one kept before), and refuses it when it
-knows none. An ECDSA answer without a public key must therefore carry the
-65-byte form with its recovery byte; it must recover to the key the signer
-knows, or, when it knows none yet, the key is recovered from it as on the
-`signBytes` path.
+Guardian reads an ECDSA signature only as 65 bytes `r||s||v` with `v` 0 or 1
+that recovers to the signer's key, and verifies only low-S signatures. The
+signer returns that form: it turns an Ethereum-style `v` of 27/28 into 0/1 and
+a high S into `n - s` with the other `v`. When it knows its key (the answer's
+`publicKey`, the constructor's, its `localAuthSigner`'s, or one kept before),
+every signature must recover to that key: a missing recovery byte is added, a
+wrong one flipped, and a signature that recovers to another key is refused.
+When it knows none, a 64-byte signature is refused, so an ECDSA answer without
+a public key must carry the 65-byte form with its recovery byte; the key is
+then recovered from it as on the `signBytes` path.
 
 Each request names the Guardian it goes to: the base URL of the
 `GuardianHttpClient` (or multisig) that asked for the signature, passed with the
