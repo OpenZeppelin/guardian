@@ -707,7 +707,8 @@ describe('MultisigClient', () => {
       expect(signer.signLookupMessage).toHaveBeenCalledTimes(1);
       expect(signer.signLookupMessage).toHaveBeenCalledWith(
         signer.commitment,
-        expect.any(Number)
+        expect.any(Number),
+        { guardianEndpoint: GUARDIAN_URL }
       );
       // Lookup + getState = exactly two HTTP requests.
       expect(mockFetch).toHaveBeenCalledTimes(2);
