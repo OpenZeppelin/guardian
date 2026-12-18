@@ -52,6 +52,9 @@ vi.mock('@miden-sdk/miden-sdk', () => ({
 const DIGEST = '0x' + 'bb'.repeat(32);
 const ACCOUNT = '0x' + 'aa'.repeat(15);
 const C = '0x' + '12'.repeat(32);
+// A raw Falcon signature is 1524 bytes, an ECDSA one 64 or 65 (r||s||v).
+const SIG = '0x' + 'ab'.repeat(1524);
+const ECDSA_SIG = '0x' + '11'.repeat(64) + '01';
 const PAYLOAD = { toBytes: () => new Uint8Array([1, 2, 3, 4]) } as never;
 const GRANT = {
   signerCommitment: '0x' + '11'.repeat(32),
@@ -65,7 +68,7 @@ const GRANT = {
 
 function wallet(reply: Partial<WalletCosignature> = {}) {
   const cosignature = (signedCommitment: string): WalletCosignature => ({
-    signature: '0x' + 'ab'.repeat(8),
+    signature: reply.scheme === 'ecdsa' ? ECDSA_SIG : SIG,
     scheme: 'falcon',
     signedCommitment,
     ...reply,
@@ -86,7 +89,7 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
       guardianEndpoint: 'https://guardian.example',
     });
 
-    await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe('0x' + 'ab'.repeat(8));
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe(SIG);
 
     expect(w.requestGuardianAuth).toHaveBeenCalledWith({
       version: 1,
@@ -142,7 +145,7 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
 
     const signature = await signer.signProposal!({ commitment, txSummary: 'c3VtbWFyeQ==', accountId: ACCOUNT });
 
-    expect(signature).toBe('0x' + 'ab'.repeat(8));
+    expect(signature).toBe(SIG);
     expect(w.requestProposalApproval).toHaveBeenCalledWith({
       version: 1,
       txSummary: 'c3VtbWFyeQ==',
@@ -173,7 +176,7 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
 
   it('accepts the signed commitment in any hex spelling', async () => {
     const signer = new MidenWalletSigner(wallet({ signedCommitment: 'BB'.repeat(32) }), C, 'falcon');
-    await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe('0x' + 'ab'.repeat(8));
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe(SIG);
   });
 
   it('rejects a signature made with the other scheme', async () => {
@@ -218,6 +221,77 @@ describe('MidenWalletSigner with a wallet that offers dedicated requests', () =>
     await signer.signCommitment('0x' + 'cc'.repeat(32));
     expect(plain.signBytes).toHaveBeenCalledTimes(2);
     expect(signer.signProposal).toBeUndefined();
+  });
+});
+
+describe('MidenWalletSigner dedicated requests: the signature the wallet returns', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const authAndProposal = (signer: MidenWalletSigner) => [
+    signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD),
+    signer.signProposal!({ commitment: '0x' + 'cc'.repeat(32), txSummary: 'c3VtbWFyeQ==', accountId: ACCOUNT }),
+  ];
+
+  it('rejects a signature that is not hex, from either request', async () => {
+    const signer = new MidenWalletSigner(wallet({ signature: 'xyz' }), C, 'falcon');
+    for (const request of authAndProposal(signer)) {
+      await expect(request).rejects.toThrow('MidenWalletSigner: the wallet returned a signature that is not hex.');
+    }
+  });
+
+  it('rejects a Falcon signature of the wrong length', async () => {
+    const signer = new MidenWalletSigner(wallet({ signature: '0x' + 'ab'.repeat(1523) }), C, 'falcon');
+    for (const request of authAndProposal(signer)) {
+      await expect(request).rejects.toThrow(
+        'MidenWalletSigner: the wallet returned a 1523-byte falcon signature; expected 1524 bytes.',
+      );
+    }
+  });
+
+  it('rejects a Falcon signature that still carries the scheme tag byte', async () => {
+    const signer = new MidenWalletSigner(wallet({ signature: '0x02' + 'ab'.repeat(1524) }), C, 'falcon');
+    for (const request of authAndProposal(signer)) {
+      await expect(request).rejects.toThrow(
+        'MidenWalletSigner: the wallet returned the falcon signature with its leading scheme tag byte; return the raw signature without it.',
+      );
+    }
+  });
+
+  it('rejects an ECDSA signature that still carries the scheme tag byte', async () => {
+    const G = '0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+    for (const signature of ['0x01' + '11'.repeat(64) + '01', '0x01' + '11'.repeat(63) + '7f']) {
+      const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: G, signature }), C, 'ecdsa', undefined, G);
+      await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).rejects.toThrow(
+        'MidenWalletSigner: the wallet returned the ecdsa signature with its leading scheme tag byte; return the raw signature without it.',
+      );
+    }
+  });
+
+  it('rejects an ECDSA signature of the wrong length or with a bad recovery byte', async () => {
+    const G = '0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+    const ecdsa = (signature: string) =>
+      new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: G, signature }), C, 'ecdsa', undefined, G);
+    await expect(ecdsa('0x' + '11'.repeat(63)).signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).rejects.toThrow(
+      'MidenWalletSigner: the wallet returned a 63-byte ecdsa signature; expected 64 or 65 bytes.',
+    );
+    await expect(ecdsa('0x' + '11'.repeat(64) + '05').signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).rejects.toThrow(
+      'MidenWalletSigner: the wallet returned an ECDSA recovery byte of 5; expected 0/1 or 27/28.',
+    );
+  });
+
+  it('accepts the signature in any hex spelling and returns it as 0x-prefixed lowercase hex', async () => {
+    const signer = new MidenWalletSigner(wallet({ signature: 'AB'.repeat(1524) }), C, 'falcon');
+    for (const request of authAndProposal(signer)) {
+      await expect(request).resolves.toBe(SIG);
+    }
+  });
+
+  it('accepts a 64-byte ECDSA signature and one with an Ethereum-style recovery byte', async () => {
+    const G = '0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+    for (const signature of ['0x' + '11'.repeat(64), '0x' + '11'.repeat(64) + '1c']) {
+      const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: G, signature }), C, 'ecdsa', undefined, G);
+      await expect(signer.signRequest(ACCOUNT, 1_700_000_000, PAYLOAD)).resolves.toBe(signature);
+    }
   });
 });
 
@@ -283,7 +357,7 @@ describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
     const recover = vi.spyOn(EcdsaFormat, 'recoverCompressedPublicKeyHex').mockReturnValue(recovered);
     const signed = '0x' + Buffer.from(message).toString('hex');
     const signer = new MidenWalletSigner(
-      wallet({ scheme: 'ecdsa', signedCommitment: signed, signature: '0x' + '11'.repeat(65) }),
+      wallet({ scheme: 'ecdsa', signedCommitment: signed, signature: ECDSA_SIG }),
       C,
       'ecdsa',
     );
@@ -294,7 +368,7 @@ describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
       { kind: 'sessionRevokeAll', timestampMs: 1 },
     );
     expect(() => signer.publicKey).not.toThrow('not available yet');
-    expect(recover).toHaveBeenCalledWith(message, new Uint8Array(65).fill(0x11));
+    expect(recover).toHaveBeenCalledWith(message, new Uint8Array([...new Uint8Array(64).fill(0x11), 0x01]));
     recover.mockRestore();
   });
 
@@ -319,6 +393,6 @@ describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
   it('accepts the wallet key when it is the key the signer was given, in any encoding', async () => {
     const uncompressed = EcdsaFormat.validatePublicKeyHex(G) ? G : G;
     const signer = new MidenWalletSigner(wallet({ scheme: 'ecdsa', publicKey: uncompressed.toUpperCase().replace('0X', '0x') }), C, 'ecdsa', undefined, G);
-    await expect(signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD)).resolves.toBe('0x' + 'ab'.repeat(8));
+    await expect(signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD)).resolves.toBe(ECDSA_SIG);
   });
 });

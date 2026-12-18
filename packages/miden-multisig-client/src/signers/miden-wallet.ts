@@ -2,10 +2,11 @@ import type { ProposalToSign, RequestAuthPayload, SessionGrantFields } from '@op
 import type { Signer, SignatureScheme } from '../types.js';
 import { AuthDigest } from '../utils/digest.js';
 import { EcdsaFormat } from '../utils/ecdsa.js';
-import { bytesToHex, ensureHexPrefix, hexToBytes, normalizeHexWord } from '../utils/encoding.js';
+import { bytesToHex, hexToBytes, normalizeHexWord } from '../utils/encoding.js';
 import { lookupAuthDigest } from '../lookupAuth.js';
 import { sessionGrantDigest, sessionRevokeAllDigest } from '../session/grant.js';
 import {
+  authSchemeId,
   ECDSA_AUTH_SCHEME_ID,
   FALCON_AUTH_SCHEME_ID,
   tryComputeEcdsaCommitmentHex,
@@ -106,7 +107,11 @@ export interface WalletProposalApprovalRequest {
 
 /** The wallet's answer to a dedicated request. */
 export interface WalletCosignature {
-  /** Hex of the raw signature, without the SDK's leading scheme tag byte. */
+  /**
+   * Hex of the raw signature, without the SDK's leading scheme tag byte:
+   * 1524 bytes for Falcon, 64 or 65 (`r||s||v`) for ECDSA. Anything else is
+   * rejected.
+   */
   signature: string;
   scheme: SignatureScheme;
   /** Hex ECDSA public key (33 or 65 bytes); required to be the signer's key when present. */
@@ -375,8 +380,9 @@ export class MidenWalletSigner implements Signer {
     if (signed !== requested) {
       throw new Error(`MidenWalletSigner: the wallet signed ${signed}, not the requested ${requested}.`);
     }
-    if (this.scheme === 'ecdsa') this.acceptEcdsaKey(cosignature, signed);
-    return ensureHexPrefix(cosignature.signature);
+    const signature = rawWalletSignatureHex(this.scheme, cosignature.signature);
+    if (this.scheme === 'ecdsa') this.acceptEcdsaKey(cosignature, signature, signed);
+    return signature;
   }
 
   /**
@@ -386,12 +392,12 @@ export class MidenWalletSigner implements Signer {
    * when the wallet returned none, the signature and the signed commitment,
    * from which the key is recovered as on the `signBytes` path.
    */
-  private acceptEcdsaKey(cosignature: WalletCosignature, signedCommitment: string): void {
+  private acceptEcdsaKey(cosignature: WalletCosignature, signature: string, signedCommitment: string): void {
     if (cosignature.publicKey === undefined) {
       if (this.explicitPublicKey === null && this.localAuthSigner === null && this.walletPublicKey === null) {
         // Word.serialize(): the bytes the wallet signs, and the hex of the commitment.
         this.lastSignedMessage = hexToBytes(signedCommitment);
-        this.lastSignature = hexToBytes(cosignature.signature);
+        this.lastSignature = hexToBytes(signature);
       }
       return;
     }
@@ -456,6 +462,51 @@ function assertSchemeTag(scheme: SignatureScheme, signatureBytes: Uint8Array): v
         `but this signer is configured for ${scheme}; select ${walletScheme}.`,
     );
   }
+}
+
+/** Raw signature lengths in bytes, without the SDK's scheme tag byte. */
+const FALCON_RAW_SIGNATURE_BYTES = 1524;
+const ECDSA_RAW_SIGNATURE_BYTES = [64, 65];
+
+/**
+ * Check the signature a dedicated request's answer carries and return it as
+ * `0x` + lowercase hex: hex, the scheme's raw length, and no leading scheme
+ * tag byte (a wallet that reuses its `signBytes` output would send one, and
+ * Guardian would read the tag as part of the signature). A 65-byte ECDSA
+ * signature must end in a recovery byte (0/1 or 27/28), which also tells a
+ * tagged 64-byte signature from an untagged one with recovery byte.
+ */
+function rawWalletSignatureHex(scheme: SignatureScheme, signature: string): string {
+  const clean = signature.trim().replace(/^0x/i, '').toLowerCase();
+  if (!/^([0-9a-f]{2})+$/.test(clean)) {
+    throw new Error('MidenWalletSigner: the wallet returned a signature that is not hex.');
+  }
+  const bytes = hexToBytes(clean);
+  const tag = authSchemeId(scheme);
+  const expected = scheme === 'falcon' ? [FALCON_RAW_SIGNATURE_BYTES] : ECDSA_RAW_SIGNATURE_BYTES;
+  const recoveryByte = bytes[bytes.length - 1];
+  const validRecoveryByte = [0, 1, 27, 28].includes(recoveryByte);
+  const tagged =
+    bytes[0] === tag &&
+    (expected.includes(bytes.length - 1) || (scheme === 'ecdsa' && bytes.length === 65 && !validRecoveryByte));
+  if (tagged) {
+    throw new Error(
+      `MidenWalletSigner: the wallet returned the ${scheme} signature with its leading scheme tag byte; ` +
+        'return the raw signature without it.',
+    );
+  }
+  if (!expected.includes(bytes.length)) {
+    throw new Error(
+      `MidenWalletSigner: the wallet returned a ${bytes.length}-byte ${scheme} signature; ` +
+        `expected ${expected.join(' or ')} bytes.`,
+    );
+  }
+  if (scheme === 'ecdsa' && bytes.length === 65 && !validRecoveryByte) {
+    throw new Error(
+      `MidenWalletSigner: the wallet returned an ECDSA recovery byte of ${recoveryByte}; expected 0/1 or 27/28.`,
+    );
+  }
+  return `0x${clean}`;
 }
 
 /**
