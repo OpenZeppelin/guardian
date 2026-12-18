@@ -456,6 +456,43 @@ describe('MidenWalletSigner dedicated requests: inputs and answers', () => {
     ]);
   });
 
+  it('forwards a client endpoint only in a form the wallet accepts, else the configured one, else none', async () => {
+    const endpointFor = async (clientEndpoint: string, guardianEndpoint?: string) => {
+      const w = wallet();
+      const signer = new MidenWalletSigner(w, C, 'falcon', undefined, undefined, { guardianEndpoint });
+      await signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD, { guardianEndpoint: clientEndpoint });
+      return w.requestGuardianAuth.mock.calls[0][0].guardianEndpoint;
+    };
+
+    expect(await endpointFor('http://localhost:3000/')).toBe('http://localhost:3000');
+    expect(await endpointFor('http://127.0.0.1:3000')).toBe('http://127.0.0.1:3000');
+    expect(await endpointFor('http://[::1]:3000')).toBe('http://[::1]:3000');
+    expect(await endpointFor('https://guardian.example/api/')).toBe('https://guardian.example/api');
+    for (const refused of [
+      '/guardian',
+      'http://guardian.internal:3000',
+      'https://user:secret@guardian.example',
+      'https://guardian.example/?network=testnet',
+      'https://guardian.example/#top',
+      'ftp://guardian.example',
+    ]) {
+      expect(await endpointFor(refused)).toBeUndefined();
+      expect(await endpointFor(refused, 'https://configured.example')).toBe('https://configured.example');
+    }
+  });
+
+  it('resolves a relative client endpoint against the page it runs in', async () => {
+    vi.stubGlobal('location', { href: 'https://app.example/wallet/page' });
+    try {
+      const w = wallet();
+      const signer = new MidenWalletSigner(w, C, 'falcon');
+      await signer.signRequest(ACCOUNT, 1_700_000_000_000, PAYLOAD, { guardianEndpoint: '/guardian' });
+      expect(w.requestGuardianAuth.mock.calls[0][0].guardianEndpoint).toBe('https://app.example/guardian');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('omits an empty or blank Guardian endpoint instead of forwarding it', async () => {
     for (const guardianEndpoint of ['', '   ']) {
       const w = wallet();

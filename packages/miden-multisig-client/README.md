@@ -295,8 +295,12 @@ Each request names the Guardian it goes to: the base URL of the
 `GuardianHttpClient` (or multisig) that asked for the signature, passed with the
 request (`SignContext`, `ProposalToSign.guardianEndpoint`). One signer can serve
 several multisigs and clients, and after a Guardian switch the requests of the
-switched multisig name the new Guardian. The `guardianEndpoint` option is used
-only for a request that comes without one, such as a direct call.
+switched multisig name the new Guardian. A relative base URL (a proxy path) is
+resolved against the page, and the trailing slash is dropped. The signer
+forwards it only in the form described below (`https://`, or `http://` on
+localhost, 127.0.0.1 or [::1], with no credentials, query or fragment); for any
+other base URL, and for a request that comes without one, it names the
+`guardianEndpoint` option, or no Guardian when that is not set.
 
 With `requestProposalApproval` present, the multisig client approves proposals
 through `Signer.signProposal`, which carries the summary, and `signCommitment`

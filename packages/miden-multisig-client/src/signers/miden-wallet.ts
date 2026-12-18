@@ -53,8 +53,9 @@ interface WalletGuardianAuthBase {
   version: 1;
   /**
    * The Guardian the request goes to: the base URL of the `GuardianHttpClient`
-   * (or multisig) that asked for it, else the signer's `guardianEndpoint`
-   * option. Left out when neither is a non-empty string.
+   * (or multisig) that asked for it, made absolute, when it is `https://` or
+   * loopback `http://` without credentials, query or fragment; else the
+   * signer's `guardianEndpoint` option. Left out when neither applies.
    */
   guardianEndpoint?: string;
   /** Hex commitment of the key the wallet is asked to sign with. */
@@ -129,9 +130,10 @@ export interface WalletCosignature {
 /** Settings of a {@link MidenWalletSigner} beyond its key. */
 export interface MidenWalletSignerOptions {
   /**
-   * The Guardian to name to the wallet when a request comes without one, as a
-   * direct call does. A request from a `GuardianHttpClient` names that
-   * client's endpoint instead.
+   * The Guardian to name to the wallet when a request comes without one (a
+   * direct call) or with a client endpoint a wallet would not accept (a
+   * relative proxy path outside a page, a non-loopback `http://` host). A
+   * request from a `GuardianHttpClient` otherwise names that client's endpoint.
    */
   guardianEndpoint?: string;
 }
@@ -366,11 +368,12 @@ export class MidenWalletSigner implements Signer {
 
   /**
    * The Guardian a request names: the one the caller says it goes to (a
-   * `GuardianHttpClient` always says), else the one the signer was built with.
-   * One signer can serve several clients, so it keeps no current Guardian.
+   * `GuardianHttpClient` always says), made absolute, when it has a form a
+   * wallet shows; else the one the signer was built with; else none. One
+   * signer can serve several clients, so it keeps no current Guardian.
    */
   private endpointField(requestEndpoint: string | undefined): { guardianEndpoint?: string } {
-    const endpoint = nonBlank(requestEndpoint) ?? this.configuredEndpoint;
+    const endpoint = showableEndpoint(requestEndpoint) ?? this.configuredEndpoint;
     return endpoint === undefined ? {} : { guardianEndpoint: endpoint };
   }
 
@@ -487,6 +490,32 @@ type AuthWord = { toFelts: () => Array<{ asInt: () => bigint }> };
 /** An empty or blank endpoint is not one: it is left out of the requests. */
 function nonBlank(endpoint: string | undefined): string | undefined {
   return endpoint?.trim() || undefined;
+}
+
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
+/**
+ * A client's base URL as a wallet is shown it, or `undefined` when it has no
+ * such form. A relative base (a proxy path) is resolved against the page when
+ * there is one. The result must be `https://`, or `http://` on a loopback
+ * host, without credentials, query or fragment, the rule Bread enforces; it
+ * is given without a trailing slash.
+ */
+function showableEndpoint(endpoint: string | undefined): string | undefined {
+  const given = nonBlank(endpoint);
+  if (given === undefined || /[?#]/.test(given)) return undefined;
+  let url: URL;
+  try {
+    const base = (globalThis as { location?: { href?: string } }).location?.href;
+    url = base === undefined ? new URL(given) : new URL(given, base);
+  } catch {
+    return undefined;
+  }
+  const secure = url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname));
+  if (!secure || url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') {
+    return undefined;
+  }
+  return url.origin + url.pathname.replace(/\/+$/, '');
 }
 
 /** A hex account id as `0x` + lowercase hex; anything else (a Bech32 address) as given. */
