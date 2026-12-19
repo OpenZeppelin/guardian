@@ -44,7 +44,7 @@ is set on **exactly one stack per account**; every other stack leaves it
 Because the trust policy admits *environments*, each listed GitHub environment
 **must restrict deployment branches to `main`**. Otherwise anyone able to
 dispatch the workflow could run an edited copy of it from a feature branch and
-obtain the environment's AWS identity.
+obtain the environment's AWS identity and read its secrets.
 
 ## OpenZeppelin deployment
 
@@ -74,10 +74,10 @@ named profile that resolves to the root account. If your stack credentials
 instead. A precondition fails the plan if the alias resolves to a different
 account than the one in `github_oidc_provider_arn`.
 
-The two outputs are the values for the GitHub environment variables the
+The two outputs are the values for the GitHub environment secrets the
 workflow reads:
 
-| Terraform output | GitHub environment variable |
+| Terraform output | GitHub environment secret |
 |---|---|
 | `github_oidc_role_arn` | `ROLE_FOR_OIDC` |
 | `github_deploy_role_arn` | `ROLE_TO_ASSUME` |
@@ -144,8 +144,8 @@ Then, with the `TF_VAR_*` exports above:
 ## Adding an environment or a stack
 
 - **New GitHub environment** (for example `mainnet`): create the environment
-  with the workflow's variables, restrict its deployment branches to `main`,
-  add `repo:OpenZeppelin/guardian:environment:<name>` to
+  with the workflow's variables and secrets, restrict its deployment branches
+  to `main`, add `repo:OpenZeppelin/guardian:environment:<name>` to
   `github_oidc_subjects`, add the name to the workflow's `environment` choice
   list, and apply.
 - **New deployable stack**: add its `stack_name` to
