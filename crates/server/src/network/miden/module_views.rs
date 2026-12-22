@@ -239,6 +239,10 @@ impl ChainFee {
             max_amount: u64::from(verification_base_fee) * MAX_FEE_VERIFICATION_CYCLES,
         }
     }
+
+    pub fn faucet_id(&self) -> AccountId {
+        self.faucet
+    }
 }
 
 fn tx_fee_notes(summary: &TransactionSummary) -> impl Iterator<Item = &Note> {

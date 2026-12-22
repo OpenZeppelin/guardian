@@ -34,7 +34,7 @@ npm install @openzeppelin/miden-multisig-client@0.22.0 @miden-sdk/miden-sdk@0.19
 ```toml
 [dependencies]
 miden-multisig-client = "=0.22.0"
-miden-client = "=1.0.0-rc.1"
+miden-client = { git = "https://github.com/0xMiden/rust-sdk", rev = "9a0a3943b17012885981182816eafc0d04b96cc2" }
 ```
 
 The workspace tracks the unreleased Miden 1.0 pre-releases, which the TypeScript SDK

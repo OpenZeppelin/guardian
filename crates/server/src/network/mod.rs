@@ -272,6 +272,16 @@ pub struct TransactionSearch {
     pub resume_from_block: u32,
 }
 
+/// A candidate settled with the fee its transaction paid after the summary its signers signed, as
+/// [`NetworkClient::settle_fee_from_chain`] reads it from the chain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettledDelta {
+    /// The candidate's delta payload, recording the fee paid.
+    pub delta_payload: serde_json::Value,
+    /// The state the settled delta leaves, whose commitment is the chain's.
+    pub applied: AppliedState,
+}
+
 /// An account as policy modules see it, with its nonce: the fee note a transaction creates
 /// derives its serial number from the nonce of the state it starts from.
 #[derive(Debug, Clone, PartialEq)]
@@ -583,6 +593,37 @@ pub trait NetworkClient: Send + Sync {
             found_in_block: None,
             resume_from_block: from_block,
         })
+    }
+
+    /// Settles a candidate whose transaction landed with a fee its delta does not record. A
+    /// transaction the client executed pays its fee after the summary its signers signed, so the
+    /// state the candidate expects is short of what the account paid. Reads that payment from
+    /// the chain, for the transaction that took the account from `prev_commitment` to
+    /// `on_chain_commitment`, and returns the payload recording it with the state it leaves, only
+    /// when that state's commitment is `on_chain_commitment`. `Ok(None)` when the chain has no
+    /// such transaction, does not reveal what it paid, or the settled state is not the chain's;
+    /// `Err` when the chain could not be read. The default settles nothing.
+    ///
+    /// Sweep call sites must pass [`RpcReadMode::SingleAttempt`] for the same reason as
+    /// [`Self::verify_commitment`].
+    async fn settle_fee_from_chain(
+        &self,
+        account_id: &str,
+        prev_commitment: &str,
+        prev_state_json: &serde_json::Value,
+        delta_payload: &serde_json::Value,
+        on_chain_commitment: &str,
+        read_mode: RpcReadMode,
+    ) -> Result<Option<SettledDelta>, String> {
+        let _ = (
+            account_id,
+            prev_commitment,
+            prev_state_json,
+            delta_payload,
+            on_chain_commitment,
+            read_mode,
+        );
+        Ok(None)
     }
 
     /// The nonce of the account state in `state_json`, or `Ok(None)` when

@@ -1569,8 +1569,31 @@ mod executor {
             Arc::new(LocalTransactionProver::default()),
         );
         let mut attempt = executor.prepare(proposal.input(&[0, 1])).await.unwrap();
-        attempt.execute(None).await.unwrap();
+        let executed = attempt.execute(None).await.unwrap();
         attempt.prove().await.unwrap();
+
+        let payload = executed
+            .settled_payload
+            .expect("the fee paid after the summary is recorded");
+        let fee = crate::network::miden::paid_fee::paid_fee(&payload)
+            .unwrap()
+            .expect("a paid fee");
+        let fee_faucet: miden_protocol::account::AccountId =
+            miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET
+                .try_into()
+                .unwrap();
+        assert_eq!(fee.faucet_id(), fee_faucet);
+        let settled = crate::network::miden::MidenNetworkClient::applied_account(
+            Ok(proposal.account.clone()),
+            &proposal.summary,
+            &payload,
+        )
+        .unwrap();
+        assert_eq!(
+            settled.to_commitment().to_hex(),
+            executed.final_account_commitment,
+            "the fee from the multisig fee log settles the summary into the executed state"
+        );
     }
 
     #[tokio::test]

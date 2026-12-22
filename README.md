@@ -9,8 +9,8 @@
 Warning: This is a work in progress.
 
 > **Miden version baseline**: the Rust workspace tracks the Miden 1.0
-> pre-releases (`miden-protocol`, `miden-standards` and `miden-tx` `1.0.0-rc.1`,
-> `miden-client` `1.0.0-rc.1`, node protos `1.0.0-alpha.3`). The TypeScript multisig SDK stays on `@miden-sdk/miden-sdk`
+> pre-releases (`miden-protocol`, `miden-standards` and `miden-tx` `1.0.0-rc.2`,
+> `miden-client` at rust-sdk `9a0a394`, node protos at node `130b0c3`). The TypeScript multisig SDK stays on `@miden-sdk/miden-sdk`
 > 0.19.2 until a web SDK on that line ships, and does not interoperate with a
 > server built from this workspace: the 1.0 line changes request auth
 > hashing, Falcon keys, account encoding and procedure roots. Accounts and

@@ -18,7 +18,6 @@ use async_trait::async_trait;
 use guardian_shared::{FromJson, SignatureScheme, ToJson};
 use std::collections::BTreeMap;
 
-use miden_protocol::Word;
 use miden_protocol::account::delta::{AssetDelta, AssetDeltaOperation};
 use miden_protocol::account::{
     Account, AccountDelta, AccountId, AccountStoragePatch, AccountVaultDelta, StorageMapKey,
@@ -26,8 +25,10 @@ use miden_protocol::account::{
 };
 use miden_protocol::asset::{Asset, AssetId, FungibleAsset};
 use miden_protocol::transaction::{
-    InputNote, InputNotes, RawOutputNote, RawOutputNotes, TransactionSummary,
+    InputNote, InputNotes, LogTopic, RawOutputNote, RawOutputNotes, TransactionSummary,
 };
+use miden_protocol::utils::serde::Deserializable;
+use miden_protocol::{Felt, Word};
 use miden_rpc_client::{MidenRpcClient, primitives, rpc};
 use miden_standards::account::auth::AuthGuardedMultisig;
 
@@ -325,15 +326,15 @@ impl MidenNetworkClient {
     }
 
     /// Scan one `SyncTransactions` page for a transaction whose final
-    /// state commitment is `target`. Returns the block of the first hit
-    /// and the last block the page fully covers (the node paginates by
+    /// state commitment is `target`. Returns the first hit and the last
+    /// block the page fully covers (the node paginates by
     /// block). Only the final commitment is compared: a new account's
     /// first transaction records an empty initial commitment. Pure so page
     /// shapes can be unit-tested without a node.
-    fn scan_transaction_page(
-        page: &rpc::SyncTransactionsResponse,
+    fn scan_transaction_page<'a>(
+        page: &'a rpc::SyncTransactionsResponse,
         target: &str,
-    ) -> Result<(Option<u32>, u32), String> {
+    ) -> Result<(Option<&'a rpc::TransactionRecord>, u32), String> {
         let covered_through = page
             .pagination_info
             .as_ref()
@@ -352,7 +353,7 @@ impl MidenNetworkClient {
                 })?;
             let final_hex = Self::word_hex(final_commitment, "final state commitment")?;
             if final_hex.eq_ignore_ascii_case(target) {
-                return Ok((Some(record.block_num), covered_through));
+                return Ok((Some(record), covered_through));
             }
         }
         Ok((None, covered_through))
@@ -538,6 +539,152 @@ impl MidenNetworkClient {
             account
         };
         Ok(account)
+    }
+
+    /// The ID of the transaction `record` holds when it started from `prev_commitment`. A new
+    /// account's first transaction records an empty initial commitment rather than the state
+    /// it was registered with, so that one is accepted from any base.
+    fn transaction_from(
+        record: &rpc::TransactionRecord,
+        prev_commitment: &str,
+    ) -> Option<primitives::Word> {
+        let header = record.header.as_ref()?;
+        let initial = header.initial_state_commitment.as_ref()?;
+        let starts_at_base = Self::is_zero_word(initial)
+            || Self::word_hex(initial, "initial state commitment")
+                .is_ok_and(|initial| initial.eq_ignore_ascii_case(prev_commitment));
+        if !starts_at_base {
+            return None;
+        }
+        header.transaction_id.as_ref()?.id.clone()
+    }
+
+    /// The total the multisig fee log of `logs` records. `None` when the node stored the
+    /// transaction without its logs, or the transaction's last log is not a multisig fee log.
+    fn logged_fee_total(
+        account_id: &AccountId,
+        logs: &rpc::GetTransactionLogsResponse,
+    ) -> Result<Option<u64>, String> {
+        let Some(logs) = logs.logs.as_ref() else {
+            tracing::debug!(
+                account_id = %account_id.to_hex(),
+                "The node stored the transaction without its logs"
+            );
+            return Ok(None);
+        };
+        let last = logs.logs.last().map(Self::protocol_log).transpose()?;
+        match paid_fee::fee_log_total(last.as_ref().map(|(topic, content)| (*topic, &content[..])))
+        {
+            Ok(total) => Ok(Some(total)),
+            Err(reason) => {
+                tracing::debug!(
+                    account_id = %account_id.to_hex(),
+                    %reason,
+                    "The transaction records no multisig fee log"
+                );
+                Ok(None)
+            }
+        }
+    }
+
+    /// The topic and content of a node-reported log.
+    fn protocol_log(
+        log: &miden_rpc_client::transaction::TransactionLog,
+    ) -> Result<(LogTopic, Vec<Word>), String> {
+        let topic = log
+            .topic
+            .as_ref()
+            .ok_or("transaction log without a topic")?;
+        let felt = |felt: Option<&primitives::Felt>| -> Result<Felt, String> {
+            let value = felt
+                .ok_or("transaction log topic without both elements")?
+                .value;
+            Felt::new(value).map_err(|e| format!("malformed transaction log topic: {e}"))
+        };
+        let topic = LogTopic::new(felt(topic.suffix.as_ref())?, felt(topic.prefix.as_ref())?);
+        let content = log
+            .content
+            .iter()
+            .map(|word| {
+                Word::read_from_bytes(&word.encoded)
+                    .map_err(|e| format!("malformed transaction log content: {e}"))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((topic, content))
+    }
+
+    /// The committed transaction of `account_id` whose final state commitment is `target`,
+    /// searched from `from_block` through the chain tip, with the first block the search did
+    /// not cover.
+    async fn find_transaction_record_ending_at(
+        &self,
+        account_id: &AccountId,
+        target: &str,
+        from_block: u32,
+        read_mode: RpcReadMode,
+    ) -> Result<(Option<rpc::TransactionRecord>, u32), String> {
+        let account_id = *account_id;
+        let final_state_commitment = target;
+
+        // The node rejects a range that ends past its tip, so the search
+        // is bounded by the tip read first.
+        let rpc_started = std::time::Instant::now();
+        let tip = self.client.get_chain_tip(read_mode).await;
+        record_rpc("get_chain_tip", rpc_started, tip.is_ok());
+        // Sweep-only reads, deferred and retried: warnings, see
+        // `fetch_on_chain_guardian_binding`.
+        let tip = tip.map_err(|e| {
+            tracing::warn!(error = %e, "Failed to read the Miden chain tip");
+            format!("Failed to read the chain tip on Miden network: {e}")
+        })?;
+
+        let mut from = from_block;
+        while from <= tip {
+            let rpc_started = std::time::Instant::now();
+            let page = self
+                .client
+                .sync_transactions(&account_id, from, tip, read_mode)
+                .await;
+            record_rpc("sync_transactions", rpc_started, page.is_ok());
+            let page = page.map_err(|e| {
+                tracing::warn!(
+                    account_id = %account_id.to_hex(),
+                    error = %e,
+                    "Failed to sync account transactions from Miden network"
+                );
+                format!(
+                    "Failed to read transactions of '{}' on Miden network: {e}",
+                    account_id.to_hex()
+                )
+            })?;
+            let (found, covered_through) =
+                Self::scan_transaction_page(&page, final_state_commitment)?;
+            if let Some(record) = found {
+                return Ok((Some(record.clone()), covered_through.saturating_add(1)));
+            }
+            // Every page must cover at least the block it started from
+            // (anything else would loop forever), and never claim blocks
+            // past the requested end (the watermark would skip blocks never
+            // searched).
+            if covered_through < from {
+                return Err(format!(
+                    "transaction page for '{}' made no progress past block {from}",
+                    account_id.to_hex()
+                ));
+            }
+            if covered_through > tip {
+                return Err(format!(
+                    "transaction page for '{}' claims block {covered_through}, past the \
+                     requested end {tip}",
+                    account_id.to_hex()
+                ));
+            }
+            from = match covered_through.checked_add(1) {
+                Some(next) => next,
+                None => break,
+            };
+        }
+        Ok((None, from))
     }
 }
 
@@ -1007,72 +1154,94 @@ impl NetworkClient for MidenNetworkClient {
             );
             format!("Invalid Miden account ID format: {e}")
         })?;
-
-        // The node rejects a range that ends past its tip, so the search
-        // is bounded by the tip read first.
-        let rpc_started = std::time::Instant::now();
-        let tip = self.client.get_chain_tip(read_mode).await;
-        record_rpc("get_chain_tip", rpc_started, tip.is_ok());
-        // Sweep-only reads, deferred and retried: warnings, see
-        // `fetch_on_chain_guardian_binding`.
-        let tip = tip.map_err(|e| {
-            tracing::warn!(error = %e, "Failed to read the Miden chain tip");
-            format!("Failed to read the chain tip on Miden network: {e}")
-        })?;
-
-        let mut from = from_block;
-        while from <= tip {
-            let rpc_started = std::time::Instant::now();
-            let page = self
-                .client
-                .sync_transactions(&account_id, from, tip, read_mode)
-                .await;
-            record_rpc("sync_transactions", rpc_started, page.is_ok());
-            let page = page.map_err(|e| {
-                tracing::warn!(
-                    account_id = %account_id.to_hex(),
-                    error = %e,
-                    "Failed to sync account transactions from Miden network"
-                );
-                format!(
-                    "Failed to read transactions of '{}' on Miden network: {e}",
-                    account_id.to_hex()
-                )
-            })?;
-            let (found, covered_through) =
-                Self::scan_transaction_page(&page, final_state_commitment)?;
-            if found.is_some() {
-                return Ok(TransactionSearch {
-                    found_in_block: found,
-                    resume_from_block: covered_through.saturating_add(1),
-                });
-            }
-            // Every page must cover at least the block it started from
-            // (anything else would loop forever), and never claim blocks
-            // past the requested end (the watermark would skip blocks never
-            // searched).
-            if covered_through < from {
-                return Err(format!(
-                    "transaction page for '{}' made no progress past block {from}",
-                    account_id.to_hex()
-                ));
-            }
-            if covered_through > tip {
-                return Err(format!(
-                    "transaction page for '{}' claims block {covered_through}, past the \
-                     requested end {tip}",
-                    account_id.to_hex()
-                ));
-            }
-            from = match covered_through.checked_add(1) {
-                Some(next) => next,
-                None => break,
-            };
-        }
+        let (record, resume_from_block) = self
+            .find_transaction_record_ending_at(
+                &account_id,
+                final_state_commitment,
+                from_block,
+                read_mode,
+            )
+            .await?;
         Ok(TransactionSearch {
-            found_in_block: None,
-            resume_from_block: from,
+            found_in_block: record.map(|record| record.block_num),
+            resume_from_block,
         })
+    }
+
+    async fn settle_fee_from_chain(
+        &self,
+        account_id: &str,
+        prev_commitment: &str,
+        prev_state_json: &serde_json::Value,
+        delta_payload: &serde_json::Value,
+        on_chain_commitment: &str,
+        read_mode: RpcReadMode,
+    ) -> Result<Option<crate::network::SettledDelta>, String> {
+        if paid_fee::paid_fee(delta_payload)?.is_some() {
+            return Ok(None);
+        }
+        let summary = TransactionSummary::from_json(delta_payload)?;
+        let account_id = AccountId::from_hex(account_id)
+            .map_err(|e| format!("Invalid Miden account ID format: {e}"))?;
+        let (record, _) = self
+            .find_transaction_record_ending_at(
+                &account_id,
+                on_chain_commitment,
+                summary.block_number().as_u32(),
+                read_mode,
+            )
+            .await?;
+        let Some(transaction_id) = record
+            .as_ref()
+            .and_then(|record| Self::transaction_from(record, prev_commitment))
+        else {
+            return Ok(None);
+        };
+
+        let rpc_started = std::time::Instant::now();
+        let logs = self
+            .client
+            .get_transaction_logs(&account_id, transaction_id, read_mode)
+            .await;
+        record_rpc("get_transaction_logs", rpc_started, logs.is_ok());
+        let logs = logs.map_err(|e| {
+            tracing::warn!(
+                account_id = %account_id.to_hex(),
+                error = %e,
+                "Failed to read transaction logs from Miden network"
+            );
+            format!(
+                "Failed to read the transaction logs of '{}' on Miden network: {e}",
+                account_id.to_hex()
+            )
+        })?;
+        let Some(total) = Self::logged_fee_total(&account_id, &logs)? else {
+            return Ok(None);
+        };
+
+        self.load_fee_faucet().await?;
+        let faucet_id = self
+            .chain_fee()
+            .ok_or("the chain's fee asset is unknown")?
+            .faucet_id();
+        let fee =
+            FungibleAsset::new(faucet_id, total).map_err(|e| format!("invalid logged fee: {e}"))?;
+        let settled_payload = paid_fee::with_paid_fee(delta_payload, &fee);
+        let applied = self.apply_delta(prev_state_json, &settled_payload)?;
+        if !applied.commitment.eq_ignore_ascii_case(on_chain_commitment) {
+            tracing::warn!(
+                account_id = %account_id.to_hex(),
+                logged_fee = total,
+                settled = %applied.commitment,
+                on_chain = %on_chain_commitment,
+                "The state settled with the logged fee is not the one on chain"
+            );
+            return Ok(None);
+        }
+        Ok(Some(crate::network::SettledDelta {
+            delta_payload: settled_payload,
+            applied,
+        }))
     }
 
     fn account_nonce(&self, state_json: &serde_json::Value) -> Result<Option<u64>, String> {
@@ -1740,6 +1909,132 @@ mod tests {
         assert!(MidenNetworkClient::guardian_binding_from_response(&short_value).is_err());
     }
 
+    // --- Fee settlement from the chain's fee log -----------------------------
+
+    fn fee_log(
+        topic: LogTopic,
+        content: Vec<Word>,
+    ) -> miden_rpc_client::transaction::TransactionLog {
+        miden_rpc_client::transaction::TransactionLog {
+            emitter: None,
+            topic: Some(miden_rpc_client::transaction::LogTopic {
+                suffix: Some(primitives::Felt {
+                    value: topic.suffix().as_canonical_u64(),
+                }),
+                prefix: Some(primitives::Felt {
+                    value: topic.prefix().as_canonical_u64(),
+                }),
+            }),
+            content: content.iter().map(proto_word).collect(),
+        }
+    }
+
+    fn public_logs(
+        logs: Vec<miden_rpc_client::transaction::TransactionLog>,
+    ) -> rpc::GetTransactionLogsResponse {
+        rpc::GetTransactionLogsResponse {
+            logs: Some(miden_rpc_client::transaction::TransactionLogs { logs }),
+            ..Default::default()
+        }
+    }
+
+    fn fee_word(total: u64) -> Word {
+        Word::from([
+            Felt::new_unchecked(total),
+            Felt::ZERO,
+            Felt::ZERO,
+            Felt::ZERO,
+        ])
+    }
+
+    fn test_account() -> AccountId {
+        AccountId::from_hex(&history_account_id()).expect("account id")
+    }
+
+    #[test]
+    fn the_logged_fee_is_the_last_logs_multisig_fee_total() {
+        let fee_topic = miden_standards::account::auth::AuthMultisig::fee_paid_topic();
+        let other_topic = LogTopic::from_name("other::topic");
+        let logs = public_logs(vec![
+            fee_log(other_topic, vec![fee_word(9)]),
+            fee_log(fee_topic, vec![fee_word(126)]),
+        ]);
+        assert_eq!(
+            MidenNetworkClient::logged_fee_total(&test_account(), &logs).unwrap(),
+            Some(126)
+        );
+    }
+
+    #[test]
+    fn no_fee_is_logged_unless_the_last_log_is_a_well_formed_fee_log() {
+        let fee_topic = miden_standards::account::auth::AuthMultisig::fee_paid_topic();
+        let other_topic = LogTopic::from_name("other::topic");
+        let not_last = public_logs(vec![
+            fee_log(fee_topic, vec![fee_word(126)]),
+            fee_log(other_topic, vec![fee_word(9)]),
+        ]);
+        let padded = public_logs(vec![fee_log(
+            fee_topic,
+            vec![Word::from([Felt::new_unchecked(126); 4])],
+        )]);
+        let none = public_logs(vec![]);
+        for logs in [not_last, padded, none] {
+            assert_eq!(
+                MidenNetworkClient::logged_fee_total(&test_account(), &logs).unwrap(),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn a_transaction_stored_without_its_logs_settles_no_fee() {
+        assert_eq!(
+            MidenNetworkClient::logged_fee_total(
+                &test_account(),
+                &rpc::GetTransactionLogsResponse::default()
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn the_settled_transaction_starts_at_the_candidates_base() {
+        let base = Word::from([Felt::new_unchecked(4); 4]);
+        let other = Word::from([Felt::new_unchecked(7); 4]);
+        let on_chain = Word::from([Felt::new_unchecked(5); 4]);
+        let id = Word::from([Felt::new_unchecked(9); 4]);
+        let with_id = |initial: &Word| {
+            let mut record = transaction_record(40, initial, &on_chain);
+            record.header.as_mut().unwrap().transaction_id =
+                Some(miden_rpc_client::transaction::TransactionId {
+                    id: Some(proto_word(&id)),
+                });
+            record
+        };
+        assert_eq!(
+            MidenNetworkClient::transaction_from(&with_id(&base), &word_hex(&base)),
+            Some(proto_word(&id))
+        );
+        assert_eq!(
+            MidenNetworkClient::transaction_from(&with_id(&Word::default()), &word_hex(&base)),
+            Some(proto_word(&id)),
+            "a new account's first transaction records an empty initial commitment"
+        );
+        assert_eq!(
+            MidenNetworkClient::transaction_from(&with_id(&other), &word_hex(&base)),
+            None
+        );
+        assert_eq!(
+            MidenNetworkClient::transaction_from(
+                &transaction_record(40, &base, &on_chain),
+                &word_hex(&base)
+            ),
+            None,
+            "a record without a transaction ID settles nothing"
+        );
+    }
+
     // --- Transaction history search (issue #434) ---------------------------
 
     fn transaction_record(
@@ -1763,6 +2058,12 @@ mod tests {
             consumed_note_refs: vec![],
             transaction_index: 0,
         }
+    }
+
+    fn scanned_block(page: &rpc::SyncTransactionsResponse, target: &str) -> (Option<u32>, u32) {
+        let (record, covered_through) =
+            MidenNetworkClient::scan_transaction_page(page, target).unwrap();
+        (record.map(|record| record.block_num), covered_through)
     }
 
     fn transaction_page(
@@ -1795,24 +2096,19 @@ mod tests {
             ],
         );
         assert_eq!(
-            MidenNetworkClient::scan_transaction_page(&page, &word_hex(&post_switch)).unwrap(),
+            scanned_block(&page, &word_hex(&post_switch)),
             (Some(40), 90)
         );
         assert_eq!(
-            MidenNetworkClient::scan_transaction_page(
+            scanned_block(
                 &page,
                 &word_hex(&post_switch).to_uppercase().replace("0X", "0x")
-            )
-            .unwrap(),
+            ),
             (Some(40), 90),
             "hex case never hides a match"
         );
         assert_eq!(
-            MidenNetworkClient::scan_transaction_page(
-                &page,
-                &word_hex(&Word::from([Felt::new_unchecked(8); 4]))
-            )
-            .unwrap(),
+            scanned_block(&page, &word_hex(&Word::from([Felt::new_unchecked(8); 4]))),
             (None, 90),
             "a miss still reports how far the page reached"
         );

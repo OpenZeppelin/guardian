@@ -33,7 +33,7 @@ use miden_tx::auth::UnreachableAuth;
 use miden_tx::{TransactionExecutor, TransactionExecutorError};
 use serde::Deserialize;
 
-use super::super::paid_fee::with_paid_fee;
+use super::super::paid_fee::{fee_log_total, with_paid_fee};
 use super::aborts::Abort;
 use super::batch::{BatchSettings, Batcher, Member};
 use super::chain::{ChainViewError, build_chain_view_from, fetch_genesis};
@@ -1114,21 +1114,50 @@ fn is_payment_note(note: &RawOutputNote) -> bool {
 }
 
 /// The total the auth procedure withdrew from the vault after the signers signed the summary:
-/// the fee note plus the sponsorship notes of the network output notes, each carrying a single
-/// asset of the same fungible fee asset.
+/// the fee plus the sponsorships of the network output notes, in the native fee asset, as the
+/// multisig fee log records it ([`fee_log_total`]). The notes created after the summary must be
+/// fee and sponsorship notes that together carry exactly that amount.
 fn paid_fee(
     executed: &ExecutedTransaction,
     summary: &TransactionSummary,
 ) -> Result<Option<FungibleAsset>, ExecutionFailure> {
+    let mismatch =
+        |message: String| ExecutionFailure::new(ExecutionFailureCode::BindingMismatch, message);
+    let total = fee_paid_log_amount(executed).map_err(mismatch)?;
+    let carried = payment_notes_amount(executed, summary).map_err(mismatch)?;
+    if carried != total {
+        return Err(mismatch(format!(
+            "the fee log records {total}, but the notes created after the signed summary carry \
+             {carried}"
+        )));
+    }
+    if total == 0 {
+        return Ok(None);
+    }
+    let faucet_id = executed
+        .tx_inputs()
+        .protocol_config()
+        .fee_asset_id()
+        .faucet_id();
+    FungibleAsset::new(faucet_id, total)
+        .map(Some)
+        .map_err(|e| mismatch(format!("invalid paid fee: {e}")))
+}
+
+/// The amount the notes created after the signed summary carry, each a fee or sponsorship note
+/// with a single asset of the same fungible asset.
+fn payment_notes_amount(
+    executed: &ExecutedTransaction,
+    summary: &TransactionSummary,
+) -> Result<u64, String> {
     let malformed = || {
-        ExecutionFailure::new(
-            ExecutionFailureCode::BindingMismatch,
-            "the notes created after the signed summary are not fee and sponsorship notes each \
-             carrying one asset of the fee asset",
-        )
+        "the notes created after the signed summary are not fee and sponsorship notes each \
+         carrying one asset of the fee asset"
+            .to_string()
     };
     let (_, paid) = split_at_summary(executed, summary).ok_or_else(malformed)?;
-    paid.into_iter()
+    let total = paid
+        .into_iter()
         .try_fold(None, |total: Option<FungibleAsset>, note| {
             let mut assets = note.assets().iter();
             let asset = match (is_payment_note(note), assets.next(), assets.next()) {
@@ -1139,7 +1168,18 @@ fn paid_fee(
                 None => Ok(Some(asset)),
                 Some(total) => total.add(asset).map(Some).map_err(|_| malformed()),
             }
-        })
+        })?;
+    Ok(total.map_or(0, |total| total.amount().as_u64()))
+}
+
+fn fee_paid_log_amount(executed: &ExecutedTransaction) -> Result<u64, String> {
+    fee_log_total(
+        executed
+            .logs()
+            .iter()
+            .last()
+            .map(|log| (log.topic(), log.content())),
+    )
 }
 
 /// The chain's time per block, measured over the blocks since the attempt's reference block, or

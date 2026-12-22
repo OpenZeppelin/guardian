@@ -621,6 +621,34 @@ impl MidenRpcClient {
         .await
     }
 
+    /// The logs of the committed transaction `transaction_id` of `account_id`, with the block
+    /// and position it was committed at and its logs commitment. The logs are absent
+    /// only where the node stored the transaction without them. Takes `&self` like
+    /// [`Self::get_account_commitment`].
+    pub async fn get_transaction_logs(
+        &self,
+        account_id: &AccountId,
+        transaction_id: primitives::Word,
+        read_mode: RpcReadMode,
+    ) -> Result<rpc::GetTransactionLogsResponse, RpcClientError> {
+        let proto_account_id = proto_account_id(account_id);
+        let proto_account_id = &proto_account_id;
+        let transaction_id = &transaction_id;
+        self.retry_read("get_transaction_logs", read_mode, |mut client| async move {
+            let request = rpc::GetTransactionLogsRequest {
+                native_account_id: Some(*proto_account_id),
+                transaction_id: Some(transaction::TransactionId {
+                    id: Some(transaction_id.clone()),
+                }),
+            };
+            client
+                .get_transaction_logs(Request::new(request))
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
+    }
+
     /// One committed block by number, without its proof. `None` when the
     /// node does not serve the block: not produced yet, or no longer
     /// retained. Takes `&self` like [`Self::get_account_commitment`].

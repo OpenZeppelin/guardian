@@ -354,7 +354,7 @@ mod tests {
         use miden_protocol::transaction::TransactionKernel;
 
         const EXPECTED_KERNEL_COMMITMENT: &str =
-            "0xaa059e27e10ef45c632a9cc588f7d8356b0989fced4ea377601c9f14e242e118";
+            "0x019746177763e132d3c287245ae40a7a1073ec8fcff5f023e828170b3f68ba0d";
 
         let actual = word_to_hex(&TransactionKernel.to_commitment());
         assert_eq!(

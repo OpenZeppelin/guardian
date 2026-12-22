@@ -537,6 +537,14 @@ sequenceDiagram
       and clear the pending-candidate flag. A divergent observation resets
       the abandon-confirmation streak; a landed transaction always wins
       and canonicalizes normally.
+    - Matches neither, and the network settles the candidate with the fee
+      its landed transaction paid after the signed summary (Miden: the
+      transaction from `prev_commitment` to the on-chain commitment, found
+      with `SyncTransactions`, whose multisig fee log `GetTransactionLogs`
+      serves): record the fee in the delta payload (`paid_fee`) and promote
+      the candidate with the rebuilt state, whose commitment is the
+      on-chain one. A failed read is no observation: grace/retry applies
+      and the divergence streak is left untouched.
     - Matches neither — the account appears to have advanced past the
       candidate's base state: after `divergence_confirmations` consecutive
       such observations (default 2, to tolerate a single stale RPC read),
@@ -668,6 +676,9 @@ sequenceDiagram
         ST-->>W: applied | stale_base | not_candidate | stale_lease\n(rejections leave no partial write)
       else on-chain still at prev_commitment (not landed)
         W->>W: defer (grace period), then consume retry budget
+      else on-chain is the expected state plus the fee the transaction logged
+        W->>N: settle_fee_from_chain(account_id, prev_commitment, delta, on_chain)
+        W->>ST: promote_candidate(settled state, canonical delta with paid_fee, new_auth?)
       else diverged (matches neither)
         W->>ST: delete_delta + delete matching proposal\nclear pending-candidate flag (after confirmation)
       end

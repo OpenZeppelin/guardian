@@ -20,7 +20,7 @@ elsewhere and link here:
 
 | Guardian | Miden protocol | `miden-protocol` / `miden-standards` | `miden-client` (Rust) | `@miden-sdk/miden-sdk` (npm) |
 |---|---|---|---|---|
-| unreleased | 1.0 pre-release (Rust), 0.19 (TypeScript, not interoperable) | `=1.0.0-rc.1` | `=1.0.0-rc.1` | `0.19.2` (exact) |
+| unreleased | 1.0 pre-release (Rust), 0.19 (TypeScript, not interoperable) | `=1.0.0-rc.2` | git `9a0a394` | `0.19.2` (exact) |
 | 0.22.0 | 0.19 | `=0.19.0` | `=0.19.2` | `0.19.2` (exact) |
 | 0.21.0 | 0.19 | `=0.19.0` | `=0.19.0` | `0.19.0` (exact) |
 | 0.20.0 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
@@ -468,13 +468,22 @@ same startup; the newer reset subsumes the older ones.
 
 The server and the Rust crates build on the Miden 1.0 pre-releases: `miden-protocol`,
 `miden-standards`, `miden-tx`, `miden-tx-batch`, `miden-testing` and `miden-objects`
-`=1.0.0-rc.1`, `miden-processor` `=1.0.0-rc.2`, `miden-node-proto-build`
-`=1.0.0-alpha.3`, and `miden-client`, `miden-client-sqlite-store` and
-`miden-client-proto` `=1.0.0-rc.1`. Nothing on this line is compatible with the lines
-above:
+`=1.0.0-rc.2` and `miden-processor` `=1.0.0-rc.2`. `miden-client`,
+`miden-client-sqlite-store` and `miden-client-proto` are git pins of rust-sdk `9a0a394`
+(branch `tomasarrachea-external-draft-transaction`), and `miden-node-proto-build` is a
+git pin of node `130b0c3` (branch `tomasarrachea-protocol-rc2`): the releases of both
+still pin protocol `1.0.0-rc.1`. Protocol `1.0.0-rc.2` carries the multisig fee log
+([0xMiden/protocol#4345](https://github.com/0xMiden/protocol/pull/4345)) and makes the
+logs of every transaction public
+([0xMiden/protocol#4344](https://github.com/0xMiden/protocol/pull/4344)).
+Git pins cannot be published to crates.io, so no release is cut from this
+state. Nothing on this line is compatible with the lines above:
 
-- **It needs a node on `1.0.0-alpha`.** The node RPC gains code witnesses and block
-  and proof subscriptions, which the SDK's RPC client implements.
+- **It needs a node built on protocol `1.0.0-rc.2`.** The released `1.0.0-alpha` nodes
+  build on `1.0.0-rc.1` and serve its transaction log shape, so the node is one built
+  from the `tomasarrachea-protocol-rc2` branch. The node RPC gains code witnesses and
+  block and proof subscriptions, and the SDK's RPC client calls its `miden.node.v2`
+  service.
 - **Hashing moves to Eidos.** `miden_protocol::Hasher` is Eidos, which replaces RPO
   for the request auth message and payload digests, the session grant and
   revoke-all digests, the lookup auth message and every domain tag. A signer that
@@ -492,19 +501,31 @@ above:
   encoding.
 - **Procedure roots and the kernel commitment change**, so accounts are recreated.
   The `auth_tx` root is
-  `0xa12f1557fbbbe91441c53502f2a1497d33cb58adb3803e4ede98ea0122823944`.
+  `0xc4ecbcbabd58311f96d5f8fbb4b2a549efc44bb15827453eb5de6b23accc7722`.
 - **Signers sign a max fee.** A new proposal executes once to estimate its fee and
   binds the estimate plus half (`PROPOSAL_FEE_MARGIN_PERCENT`, 150) as the max fee
   the cosigners sign. If the chain's fee rises past it before execution, the
   transaction fails and the proposal has to be created again.
 - **The fee is paid after the signed summary**, so the summary's account delta does
-  not withdraw it. A Guardian execution takes the total the account paid from the
-  fee and sponsorship notes the transaction creates after the summary's output notes:
-  the transaction fee plus the fees of the network notes it sponsored. It records the
-  total in the delta payload (`paid_fee`) and rebuilds the account state with it. A pushed delta that already carries `paid_fee`
-  is refused. A transaction a client executes itself pays a fee Guardian does not
-  learn, so Guardian cannot rebuild its state; see
-  [0xMiden/protocol#4266](https://github.com/0xMiden/protocol/issues/4266).
+  not withdraw it. A Guardian execution reads the total the account paid from the
+  multisig fee log (#4345): the transaction fee plus the fees of the network notes it
+  sponsored. It checks the total against the fee and sponsorship notes created after
+  the summary's output notes, records it in the delta payload (`paid_fee`) and
+  rebuilds the account state with it. A pushed delta that already carries `paid_fee`
+  is refused. A transaction a client executes and submits itself lands with a state
+  that includes a fee the pushed delta does not. When canonicalization finds the
+  chain at neither the candidate's base nor its expected state, Guardian looks up
+  the transaction that took the account from the base to the chain's state
+  (`SyncTransactions`), reads its fee log (`GetTransactionLogs`), records the total
+  as `paid_fee` and promotes the candidate if the rebuilt state matches the chain.
+  This requires a node built on protocol `1.0.0-rc.2`, which serves the logs of every
+  account ([0xMiden/protocol#4344](https://github.com/0xMiden/protocol/pull/4344)).
+  A transaction of a private account that an earlier node stored without its logs
+  leaves such a candidate diverged
+  ([0xMiden/protocol#4266](https://github.com/0xMiden/protocol/issues/4266)).
+  Settlement only covers a transaction that started at the candidate's base and
+  whose state the chain still shows; one already followed by another transaction
+  is not settled.
 - **The Rust SDK does not record a Guardian execution.** `miden-client` 1.0.0-rc.1 has
   no call to insert a pending transaction, so the requester's store does not show the
   transaction or its output notes until the client syncs after it lands.

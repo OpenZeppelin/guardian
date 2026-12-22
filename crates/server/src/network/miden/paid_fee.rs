@@ -6,7 +6,9 @@ use std::borrow::Cow;
 use miden_protocol::account::delta::{AccountVaultDelta, AssetDelta, AssetDeltaOperation};
 use miden_protocol::account::{AccountDelta, AccountId};
 use miden_protocol::asset::{Asset, FungibleAsset};
-use miden_protocol::transaction::TransactionSummary;
+use miden_protocol::transaction::{LogTopic, TransactionSummary};
+use miden_protocol::{Felt, Word};
+use miden_standards::account::auth::AuthMultisig;
 use serde_json::{Value, json};
 
 const PAID_FEE_KEY: &str = "paid_fee";
@@ -54,6 +56,22 @@ pub(crate) fn paid_fee(payload: &Value) -> Result<Option<FungibleAsset>, String>
     FungibleAsset::new(faucet_id, amount)
         .map(Some)
         .map_err(|e| format!("invalid paid fee: {e}"))
+}
+
+/// The total a multisig account paid after its signers signed the summary, as the fee log
+/// records it: the fee plus the sponsorships of its network output notes. The multisig components
+/// publish it as the transaction's last log, under [`AuthMultisig::fee_paid_topic`], with a single
+/// `[total, 0, 0, 0]` word. `last_log` is the topic and content of the transaction's last log.
+pub(crate) fn fee_log_total(last_log: Option<(LogTopic, &[Word])>) -> Result<u64, String> {
+    let (_, content) = last_log
+        .filter(|(topic, _)| *topic == AuthMultisig::fee_paid_topic())
+        .ok_or("the transaction's last log is not the multisig fee log")?;
+    match content {
+        [word] if word[1..4].iter().all(|felt| *felt == Felt::ZERO) => {
+            Ok(word[0].as_canonical_u64())
+        }
+        _ => Err("the multisig fee log is not a single [total_fee, 0, 0, 0] word".to_string()),
+    }
 }
 
 /// The account delta the transaction applied: the summary's, plus the withdrawal of `fee`.

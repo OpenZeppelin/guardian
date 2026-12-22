@@ -84,21 +84,22 @@ chrono = "0.4"
 utoipa = { version = "5", features = ["axum_extras"] }
 
 # Miden pins: exact only. The Rust workspace is on the Miden 1.0 pre-release line:
-# protocol 1.0.0-rc.1, VM 1.0.0-rc.2, node protos 1.0.0-alpha.3 and the rust-sdk
-# 1.0.0-rc.1. @miden-sdk/miden-sdk has
+# protocol 1.0.0-rc.2, VM 1.0.0-rc.2, and the node proto and the rust-sdk by git rev
+# (branches tomasarrachea-protocol-rc2 and tomasarrachea-external-draft-transaction,
+# both unreleased). @miden-sdk/miden-sdk has
 # no build on that line yet, so the TypeScript SDK does not interoperate with it
 # (docs/MIDEN_COMPATIBILITY.md).
 # A pin that changes account code, procedure roots or multisig auth args makes
 # the two clients compute different transaction summary commitments and auth
 # procedure roots; the determinism vectors and the browser parity gate check them.
-miden-protocol = "=1.0.0-rc.1"
-miden-standards = "=1.0.0-rc.1"
-miden-tx = "=1.0.0-rc.1"
-miden-tx-batch = "=1.0.0-rc.1"
-miden-node-proto-build = { version = "=1.0.0-alpha.3", default-features = false }
-miden-testing = "=1.0.0-rc.1"
-miden-objects = "=1.0.0-rc.1"
-miden-client = "=1.0.0-rc.1"
-miden-client-sqlite-store = "=1.0.0-rc.1"
-miden-client-proto = "=1.0.0-rc.1"
+miden-protocol = "=1.0.0-rc.2"
+miden-standards = "=1.0.0-rc.2"
+miden-tx = "=1.0.0-rc.2"
+miden-tx-batch = "=1.0.0-rc.2"
+miden-node-proto-build = { git = "https://github.com/0xMiden/node", rev = "130b0c3354ea152a437294f2a8f5eacda4d058ce", default-features = false }
+miden-testing = "=1.0.0-rc.2"
+miden-objects = "=1.0.0-rc.2"
+miden-client = { git = "https://github.com/0xMiden/rust-sdk", rev = "9a0a3943b17012885981182816eafc0d04b96cc2" }
+miden-client-sqlite-store = { git = "https://github.com/0xMiden/rust-sdk", rev = "9a0a3943b17012885981182816eafc0d04b96cc2" }
+miden-client-proto = { git = "https://github.com/0xMiden/rust-sdk", rev = "9a0a3943b17012885981182816eafc0d04b96cc2" }
 miden-processor = "=1.0.0-rc.2"
