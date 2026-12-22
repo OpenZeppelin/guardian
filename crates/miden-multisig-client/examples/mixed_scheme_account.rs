@@ -97,7 +97,10 @@ fn main() {
         .expect("failed to build account");
 
     let output = MixedSchemeAccountOutput {
-        account_hex: format!("0x{}", hex::encode(miden_client_proto::encode(&account))),
+        account_hex: format!(
+            "0x{}",
+            hex::encode(guardian_shared::protobuf::ProtocolMessage::encode(&account))
+        ),
         seed_hex: format!("0x{}", hex::encode(SEED)),
         threshold: THRESHOLD,
         signers: approvers

@@ -572,6 +572,7 @@ fn nonce_only_summary(account_id: AccountId) -> Result<TransactionSummary, Actio
         delta,
         input_notes,
         output_notes,
+        miden_protocol::transaction::TransactionCodePatch::default(),
         BlockNumber::from(0),
         Word::from([ZERO; 4]),
         0,

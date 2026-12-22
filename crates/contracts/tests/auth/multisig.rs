@@ -375,6 +375,7 @@ async fn guarded_multisig_executes_mixed_raw_and_eip712_approvals(
                 summary.account_delta().clone(),
                 summary.input_notes().clone(),
                 summary.output_notes().clone(),
+                summary.code_patch().clone(),
                 summary.block_number(),
                 summary.block_commitment(),
                 summary.expiration_delta(),

@@ -45,7 +45,7 @@ impl ProcedureName {
                 "0x9cc9ab8112578967b43b8a34a98314443511e6f3fdc5f81581777f415c1d7b33",
             ),
             ProcedureName::AuthTx => procedure_root_word(
-                "0x08fc0b2d1dd361737c8cfd1890a5826c07bee5ed1edd743f798d47969168727e",
+                "0xa12f1557fbbbe91441c53502f2a1497d33cb58adb3803e4ede98ea0122823944",
             ),
             ProcedureName::UpdateGuardian => procedure_root_word(
                 "0xc6971a2e9a617e2c88a96ff44d7af65ca5b50a42114f7422a522111baf1cc173",

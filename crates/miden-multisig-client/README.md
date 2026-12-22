@@ -610,7 +610,7 @@ use miden_protocol::note::NoteType;
 client.sync().await?;
 let salt = generate_salt();
 let auth_args = client.multisig_auth_args(salt, None, None).await?;
-let mut request = build_p2id_transaction_request(
+let request = build_p2id_transaction_request(
     account.inner(),
     recipient,
     vec![asset],
@@ -619,6 +619,9 @@ let mut request = build_p2id_transaction_request(
     &auth_args,
     std::iter::empty(),
 )?;
+// On a chain that charges a fee, the request has to bind the max fee the cosigners
+// sign; `propose_custom_transaction` refuses one that does not with `MaxFeeNotDeclared`.
+let request = client.bind_max_fee(request, &auth_args).await?;
 let proposal = client.propose_custom_transaction(&request.to_bytes(), "b2agg").await?;
 let bound_block_num = proposal.tx_summary.block_number();
 
@@ -630,8 +633,12 @@ let bound_block_num = proposal.tx_summary.block_number();
 // signed commitment *before* the GUARDIAN ack, re-executing at the chain tip;
 // `submit_transaction` executes at the tip too. Both work because the request
 // declares the block it binds (`TransactionRequestBuilderExt::multisig_auth_args`
-// does this), and refuse one that does not with `BoundBlockNotDeclared`.
-let auth_args = client.multisig_auth_args(salt, Some(bound_block_num), None).await?;
+// does this), and refuse one that does not with `BoundBlockNotDeclared`. The rebuild
+// binds the max fee the proposal's summary signed, not a new estimate.
+let auth_args = client
+    .multisig_auth_args(salt, Some(bound_block_num), None)
+    .await?
+    .with_max_fee_from_summary(&proposal.tx_summary)?;
 let mut request = build_p2id_transaction_request(
     account.inner(), recipient, vec![asset], NoteType::Public, P2ideHeights::default(),
     &auth_args, std::iter::empty(),

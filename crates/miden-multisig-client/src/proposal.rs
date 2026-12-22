@@ -1126,6 +1126,7 @@ mod tests {
             delta,
             InputNotes::new(Vec::new()).unwrap(),
             RawOutputNotes::new(Vec::new()).unwrap(),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(block_num),
             Word::default(),
             0,

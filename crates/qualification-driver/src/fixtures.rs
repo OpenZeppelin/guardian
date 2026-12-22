@@ -219,6 +219,7 @@ impl Fixtures {
             summary.account_delta().clone(),
             summary.input_notes().clone(),
             summary.output_notes().clone(),
+            summary.code_patch().clone(),
             summary.block_number(),
             summary.block_commitment(),
             miden_multisig_client::GUARDIAN_EXECUTABLE_TX_EXPIRATION_DELTA.get(),

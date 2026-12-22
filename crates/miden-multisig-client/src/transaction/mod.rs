@@ -195,24 +195,53 @@ pub(crate) fn declared_bound_block(request: &TransactionRequest) -> Result<Optio
     Ok(Some(bound_block_num))
 }
 
-/// The block a multisig request's summary binds, read from the auth-args
-/// preimage the request carries in its advice map (the first element of
-/// [`MultisigAuthArgs`](miden_standards::account::auth::MultisigAuthArgs)'s
-/// `[BLOCK_WORD, SALT, CONVERSION_INFO]`). `None` when the request carries no
-/// such preimage.
+/// Refuses a request whose multisig auth args set no max fee when `summary`, the summary
+/// it executed to, estimated a non-zero one. A request without multisig auth args, or
+/// on a chain that charges no fee, passes.
+pub(crate) fn ensure_max_fee_declared(
+    request: &TransactionRequest,
+    summary: &TransactionSummary,
+) -> Result<()> {
+    if request_max_fee(request) != Some(0) {
+        return Ok(());
+    }
+    let estimated_fee = MultisigAuthArgs::new(summary.block_number(), Word::default())
+        .with_max_fee_from_summary(summary)
+        .map_err(|e| MultisigError::InvalidConfig(format!("invalid estimated max fee: {e}")))?
+        .max_fee()
+        .as_u64();
+    if estimated_fee == 0 {
+        return Ok(());
+    }
+    Err(MultisigError::MaxFeeNotDeclared { estimated_fee })
+}
+
+/// The block a multisig request's summary binds: the first element of its auth-args
+/// preimage.
 fn request_bound_block_num(request: &TransactionRequest) -> Option<BlockNumber> {
+    u32::try_from(auth_args_preimage(request)?[0].as_canonical_u64())
+        .ok()
+        .map(BlockNumber::from)
+}
+
+/// The max fee a multisig request's auth args set, zero asking the auth procedure to
+/// estimate it: the third element of its auth-args preimage.
+fn request_max_fee(request: &TransactionRequest) -> Option<u64> {
+    Some(auth_args_preimage(request)?[2].as_canonical_u64())
+}
+
+/// The auth-args preimage the request carries in its advice map,
+/// [`MultisigAuthArgs`](miden_standards::account::auth::MultisigAuthArgs)'s
+/// `[[bound_block_num, approval_expiration_block_num, max_fee, 0], SALT, CONVERSION_INFO]`.
+/// `None` when the request carries no such preimage.
+fn auth_args_preimage(request: &TransactionRequest) -> Option<&[Felt]> {
     const AUTH_ARGS_NUM_ELEMENTS: usize = 12;
 
     let RequestAuthArgs::Explicit(auth_arg) = request.auth_args() else {
         return None;
     };
     let preimage = request.advice_map().get(auth_arg)?;
-    if preimage.len() != AUTH_ARGS_NUM_ELEMENTS {
-        return None;
-    }
-    u32::try_from(preimage[0].as_canonical_u64())
-        .ok()
-        .map(BlockNumber::from)
+    (preimage.len() == AUTH_ARGS_NUM_ELEMENTS).then_some(&preimage[..])
 }
 
 /// Generates a random salt word.
@@ -324,7 +353,7 @@ mod tests {
         use miden_protocol::transaction::TransactionKernel;
 
         const EXPECTED_KERNEL_COMMITMENT: &str =
-            "0xc71983f6a7868a624ca5ee591134262d9c3e571c342fbf34c751d59a59590e74";
+            "0xaa059e27e10ef45c632a9cc588f7d8356b0989fced4ea377601c9f14e242e118";
 
         let actual = word_to_hex(&TransactionKernel.to_commitment());
         assert_eq!(

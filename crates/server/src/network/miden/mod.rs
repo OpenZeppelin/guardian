@@ -775,7 +775,7 @@ impl NetworkClient for MidenNetworkClient {
             format!("Failed to create aggregated output notes: {e}")
         })?;
 
-        // Carry the bound block, expiration delta, user params and logs from the last
+        // Carry the code patch, bound block, expiration delta, user params and logs from the last
         // TransactionSummary. Since Miden 0.17 the user params hold the approval
         // expiration and the salt the multisig binds; they are carried through
         // opaquely.
@@ -785,12 +785,14 @@ impl NetworkClient for MidenNetworkClient {
         let expiration_delta = last.expiration_delta();
         let user_params = last.user_params();
         let logs = last.logs().clone();
+        let code_patch = last.code_patch().clone();
 
         // Create the merged TransactionSummary
         let merged_tx_summary = TransactionSummary::new(
             merged_account_delta,
             aggregated_input_notes,
             aggregated_output_notes,
+            code_patch,
             block_number,
             block_commitment,
             expiration_delta,
@@ -2756,6 +2758,7 @@ mod tests {
             full_state_delta,
             InputNotes::new(Vec::new()).expect("empty input notes"),
             RawOutputNotes::new(Vec::new()).expect("empty output notes"),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             Word::default(),
             0,
@@ -2829,6 +2832,7 @@ mod tests {
             delta,
             InputNotes::new(Vec::new()).expect("empty input notes"),
             RawOutputNotes::new(Vec::new()).expect("empty output notes"),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             Word::default(),
             0,

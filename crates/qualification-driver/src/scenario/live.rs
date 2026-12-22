@@ -2199,6 +2199,14 @@ pub async fn create_custom_proposal(runner: &Runner) -> ActionOutcome {
             ));
         }
     };
+    let request = match session.clients[0].bind_max_fee(request, &auth_args).await {
+        Ok(request) => request,
+        Err(error) => {
+            return ActionOutcome::failed_product(format!(
+                "binding the max fee of a custom proposal failed: {error}"
+            ));
+        }
+    };
     let bytes = miden_client_proto::encode(&request);
 
     match session.clients[0]

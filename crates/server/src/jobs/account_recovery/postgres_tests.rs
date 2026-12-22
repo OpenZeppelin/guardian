@@ -59,6 +59,7 @@ fn canonical_delta(
         delta,
         InputNotes::new(Vec::new()).unwrap(),
         RawOutputNotes::new(Vec::new()).unwrap(),
+        miden_protocol::transaction::TransactionCodePatch::default(),
         BlockNumber::from(0),
         Word::default(),
         0,

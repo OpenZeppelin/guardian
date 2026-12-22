@@ -317,15 +317,11 @@ async fn reversed_advice_preimage_is_rejected() -> anyhow::Result<()> {
 async fn bare_auth_arg_is_rejected() -> anyhow::Result<()> {
     let salt = Word::from([11u32, 22, 33, 44]);
 
-    let error = execute_fee_paying_transaction(salt, AuthArgsShape::Bare, false)
-        .await?
-        .expect_err("a bare auth arg must abort");
+    let result = execute_fee_paying_transaction(salt, AuthArgsShape::Bare, false).await?;
 
-    assert!(
-        error
-            .to_string()
-            .contains("the advice map holds no preimage for the multisig auth args"),
-        "expected ERR_AUTH_ARGS_PREIMAGE_MISSING, got: {error}"
+    miden_testing::assert_transaction_executor_error!(
+        result,
+        miden_standards::errors::standards::ERR_AUTH_ARGS_PREIMAGE_MISSING
     );
 
     Ok(())

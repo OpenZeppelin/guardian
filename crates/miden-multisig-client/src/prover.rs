@@ -5,6 +5,7 @@ use guardian_shared::retry::{
     ProductionRetryRuntime, RetryPolicy, RetryRuntime, StructuredEvidence, grpc_code_evidence,
     is_transient_error, run_retries,
 };
+use guardian_shared::witness::ReplayableWitness;
 use miden_client::RemoteTransactionProver;
 use miden_client::transaction::TransactionProver;
 use miden_protocol::transaction::{ProvenTransaction, TransactionWitness};
@@ -156,12 +157,16 @@ impl TransactionProver for RetryingTransactionProver {
         &self,
         witness: TransactionWitness,
     ) -> std::result::Result<ProvenTransaction, TransactionProverError> {
+        let witness = ReplayableWitness::new(witness);
         run_retries(
             self.policy.max_attempts(),
             self.runtime.as_ref(),
             is_transient_prover_error,
             |_, _| {},
-            || self.inner.prove(witness.clone()),
+            || async {
+                let witness = witness.witness().map_err(TransactionProverError::other)?;
+                self.inner.prove(witness).await
+            },
         )
         .await
     }
@@ -189,6 +194,8 @@ mod tests {
 
     use miden_client::testing::{Auth, MockChainBuilder};
     use miden_protocol::account::AccountBuilder;
+    use miden_protocol::transaction::TransactionEffects;
+    use miden_protocol::utils::serde::Serializable;
     use miden_standards::account::wallets::BasicWallet;
     use serde::Deserialize;
 
@@ -378,7 +385,7 @@ mod tests {
 
     struct FailingProver {
         errors: Mutex<VecDeque<TransactionProverError>>,
-        witnesses: Mutex<Vec<TransactionWitness>>,
+        witnesses: Mutex<Vec<(TransactionEffects, Vec<u8>)>>,
     }
 
     #[async_trait::async_trait]
@@ -387,7 +394,7 @@ mod tests {
             &self,
             witness: TransactionWitness,
         ) -> std::result::Result<ProvenTransaction, TransactionProverError> {
-            self.witnesses.lock().unwrap().push(witness);
+            self.witnesses.lock().unwrap().push(parts(&witness));
             Err(self
                 .errors
                 .lock()
@@ -412,10 +419,14 @@ mod tests {
             .build_transaction(account)
             .build()
             .unwrap()
-            .execute()
+            .execute_provable()
             .await
             .unwrap()
             .into()
+    }
+
+    fn parts(witness: &TransactionWitness) -> (TransactionEffects, Vec<u8>) {
+        (witness.effects().clone(), witness.witness().to_bytes())
     }
 
     #[tokio::test]
@@ -434,14 +445,15 @@ mod tests {
             runtime.clone(),
         );
         let witness = transaction_witness().await;
+        let expected = parts(&witness);
 
-        let error = prover.prove(witness.clone()).await.unwrap_err();
+        let error = prover.prove(witness).await.unwrap_err();
 
         assert_eq!(error.to_string(), "deadline exceeded: final");
         let recorded_witnesses = inner.witnesses.lock().unwrap();
         assert_eq!(recorded_witnesses.len(), 2);
-        assert_eq!(recorded_witnesses[0], witness);
-        assert_eq!(recorded_witnesses[1], witness);
+        assert_eq!(recorded_witnesses[0], expected);
+        assert_eq!(recorded_witnesses[1], expected);
         assert_eq!(
             runtime.sleeps.lock().unwrap().as_slice(),
             [Duration::from_millis(500)]

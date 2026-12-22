@@ -446,6 +446,7 @@ mod tests {
                 .unwrap(),
                 InputNotes::new(Vec::new()).unwrap(),
                 RawOutputNotes::new(notes.into_iter().map(RawOutputNote::Full).collect()).unwrap(),
+                miden_protocol::transaction::TransactionCodePatch::default(),
                 BlockNumber::from(1u32),
                 Word::default(),
                 0,

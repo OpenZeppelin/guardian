@@ -1,7 +1,7 @@
 //! Guardian's own [`DataStore`]: it answers the executor from the account state Guardian holds
 //! and the chain view of one attempt, instead of a synced client store.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use miden_client::rpc::NodeRpcClient;
@@ -12,7 +12,7 @@ use miden_protocol::asset::{AssetId, AssetWitness};
 use miden_protocol::block::code_tree::{CodeTreeRoot, CodeWitness};
 use miden_protocol::block::{BlockHeader, BlockNumber};
 use miden_protocol::code::ProcedureRoot;
-use miden_protocol::note::{Note, NoteScript, NoteScriptRoot};
+use miden_protocol::note::Note;
 use miden_protocol::protocol_config::ProtocolConfig;
 use miden_protocol::transaction::{AccountInputs, PartialBlockchain};
 use miden_protocol::vm::FutureMaybeSend;
@@ -31,7 +31,6 @@ pub struct ExecutionDataStore {
     foreign: ForeignAccounts,
     rpc: Arc<dyn NodeRpcClient>,
     mast_store: TransactionMastStore,
-    note_scripts: BTreeMap<NoteScriptRoot, NoteScript>,
     node_failure: std::sync::Mutex<Option<String>>,
 }
 
@@ -49,11 +48,8 @@ impl ExecutionDataStore {
         let mast_store = TransactionMastStore::new();
         mast_store.load_account_code(account.code());
 
-        let mut note_scripts = BTreeMap::new();
         for note in input_notes {
-            let script = note.script().clone();
-            mast_store.insert(script.mast());
-            note_scripts.insert(script.root(), script);
+            mast_store.insert(note.script().mast());
         }
 
         Self {
@@ -62,7 +58,6 @@ impl ExecutionDataStore {
             chain,
             rpc,
             mast_store,
-            note_scripts,
             node_failure: std::sync::Mutex::new(None),
         }
     }
@@ -265,13 +260,17 @@ impl DataStore for ExecutionDataStore {
 
     fn get_code_witnesses(
         &self,
-        _code_tree_root: CodeTreeRoot,
-        _procedure_roots: Vec<ProcedureRoot>,
+        code_tree_root: CodeTreeRoot,
+        procedure_roots: Vec<ProcedureRoot>,
     ) -> impl FutureMaybeSend<Result<Vec<CodeWitness>, DataStoreError>> {
         async move {
-            Err(DataStoreError::other(
-                "the transaction executor does not request code witnesses",
-            ))
+            self.rpc
+                .get_code_witnesses(code_tree_root, &procedure_roots)
+                .await
+                .map_err(|e| {
+                    self.record_node_failure(e.to_string());
+                    DataStoreError::other_with_source("failed to fetch code witnesses", e)
+                })
         }
     }
 
@@ -286,25 +285,12 @@ impl DataStore for ExecutionDataStore {
         }
     }
 
-    fn get_note_script(
+    fn get_mast_forest(
         &self,
-        script_root: NoteScriptRoot,
-    ) -> impl FutureMaybeSend<Result<Option<NoteScript>, DataStoreError>> {
-        async move {
-            if let Some(script) = self.note_scripts.get(&script_root) {
-                return Ok(Some(script.clone()));
-            }
-            self.rpc
-                .get_note_script_by_root(script_root.into())
-                .await
-                .map_err(|e| {
-                    self.record_node_failure(e.to_string());
-                    DataStoreError::other_with_source(
-                        format!("failed to fetch note script {script_root}"),
-                        e,
-                    )
-                })
-        }
+        procedure_root: ProcedureRoot,
+    ) -> impl FutureMaybeSend<Result<Option<LoadedMastForest>, DataStoreError>> {
+        let forest = self.mast_store.get(&procedure_root.as_word());
+        async move { Ok(forest) }
     }
 }
 

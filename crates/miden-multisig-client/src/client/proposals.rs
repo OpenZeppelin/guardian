@@ -84,7 +84,8 @@ use crate::keystore::{proposal_public_key_hex, word_from_hex};
 use crate::proposal::{Proposal, TransactionType, is_builtin_proposal_type};
 use crate::transaction::{
     ProposalBuilder, ProposalCheck, ProposalDraft, ProposalOptions,
-    deserialize_transaction_request, execute_for_summary_at_tip, proposal_auth_args, word_to_hex,
+    deserialize_transaction_request, ensure_max_fee_declared, execute_for_summary_at_tip,
+    proposal_auth_args, word_to_hex,
 };
 
 impl MultisigClient {
@@ -603,7 +604,9 @@ impl MultisigClient {
 
         let tx_request = deserialize_transaction_request(transaction_request_bytes)?;
         let tx_summary =
-            execute_for_summary_at_tip(&mut self.miden_client, account_id, tx_request).await?;
+            execute_for_summary_at_tip(&mut self.miden_client, account_id, tx_request.clone())
+                .await?;
+        ensure_max_fee_declared(&tx_request, &tx_summary)?;
 
         let required_signatures = account.threshold()? as usize;
 
@@ -1120,6 +1123,7 @@ mod tests {
             account_delta,
             InputNotes::new(Vec::new()).expect("empty input notes"),
             RawOutputNotes::new(Vec::new()).expect("empty output notes"),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             Word::default(),
             0,

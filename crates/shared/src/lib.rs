@@ -20,11 +20,13 @@ pub mod felt;
 pub mod hex;
 pub mod lookup_auth_message;
 pub mod multisig_threshold;
+pub mod protobuf;
 pub mod request_envelope;
 pub mod retry;
 pub mod session_grant;
 pub mod session_key;
 pub mod session_request;
+pub mod witness;
 
 use crate::hex::FromHex;
 
@@ -269,7 +271,7 @@ pub trait FromJson: Sized {
 
 impl ToJson for Account {
     fn to_json(&self) -> serde_json::Value {
-        let bytes = miden_client_proto::encode(self);
+        let bytes = protobuf::ProtocolMessage::encode(self);
         let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
         serde_json::json!({
           "data": encoded,
@@ -289,14 +291,14 @@ impl FromJson for Account {
             .decode(encoded)
             .map_err(|e| format!("Base64 decode error: {e}"))?;
 
-        miden_client_proto::decode::<Account>(&bytes)
+        <Account as protobuf::ProtocolMessage>::decode(&bytes)
             .map_err(|e| format!("Deserialization error: {e}"))
     }
 }
 
 impl ToJson for TransactionSummary {
     fn to_json(&self) -> serde_json::Value {
-        let bytes = miden_client_proto::encode(self);
+        let bytes = protobuf::ProtocolMessage::encode(self);
         let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
         serde_json::json!({
           "data": encoded,
@@ -315,7 +317,7 @@ impl FromJson for TransactionSummary {
             .decode(encoded)
             .map_err(|e| format!("Base64 decode error: {e}"))?;
 
-        miden_client_proto::decode::<TransactionSummary>(&bytes)
+        <TransactionSummary as protobuf::ProtocolMessage>::decode(&bytes)
             .map_err(|e| format!("AccountDelta deserialization error: {e}"))
     }
 }

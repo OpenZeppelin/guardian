@@ -246,7 +246,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         })),
     };
 
-    let account_bytes = miden_client_proto::encode(&account);
+    let account_bytes = guardian_shared::protobuf::ProtocolMessage::encode(&account);
     let account_base64 =
         base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &account_bytes);
 
@@ -291,7 +291,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         data_str,
                     )
                     .expect("Failed to decode account data");
-                    match miden_client_proto::decode::<Account>(&bytes) {
+                    match <Account as guardian_shared::protobuf::ProtocolMessage>::decode(&bytes) {
                         Ok(account) => Some(account),
                         Err(e) => {
                             println!("  ✗ Failed to deserialize: {}", e);

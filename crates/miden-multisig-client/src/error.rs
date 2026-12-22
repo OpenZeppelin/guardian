@@ -149,6 +149,17 @@ pub enum MultisigError {
     )]
     BoundBlockNotDeclared { bound_block_num: BlockNumber },
 
+    /// A custom transaction request sets no max fee in its multisig auth args on a chain
+    /// that charges one. The auth procedure would then estimate the fee on every
+    /// execution, so the summary would stop matching the one the cosigners signed as soon
+    /// as the chain's fee changes.
+    #[error(
+        "the transaction request sets no max fee in its multisig auth args, and the chain \
+         charges an estimated fee of {estimated_fee}; bind one with \
+         MultisigClient::bind_max_fee before serializing the request"
+    )]
+    MaxFeeNotDeclared { estimated_fee: u64 },
+
     /// The Miden client synced, and its node still has not produced the block
     /// a proposal binds, so the proposal cannot execute at this client's tip
     /// yet. Worth retrying once the node catches up.

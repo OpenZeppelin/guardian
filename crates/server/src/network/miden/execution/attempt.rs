@@ -18,13 +18,13 @@ use guardian_shared::{
 use miden_client::rpc::NodeRpcClient;
 use miden_client::rpc::encryption::SealedTransactionInputs;
 use miden_client::transaction::TransactionProver;
-use miden_protocol::account::Account;
 use miden_protocol::account::auth::Signature as AccountSignature;
+use miden_protocol::account::{Account, AccountId};
 use miden_protocol::asset::FungibleAsset;
 use miden_protocol::block::{BlockHeader, BlockNumber};
 use miden_protocol::transaction::{
-    ExecutedTransaction, ProvenTransaction, RawOutputNote, RawOutputNotes, TransactionSummary,
-    TransactionVerifier, TransactionWitness,
+    ExecutedTransaction, InputNote, InputNotes, ProvableTransaction, ProvenTransaction,
+    RawOutputNote, RawOutputNotes, TransactionArgs, TransactionSummary, TransactionVerifier,
 };
 use miden_protocol::{Felt, Word};
 use miden_standards::account::auth::Eip712TransactionSummary;
@@ -54,6 +54,7 @@ use crate::services::proposal_signature::{proposal_tx_summary, verify_proposal_s
 use crate::storage::execution::{ExpirationBound, ForeignAccountUnavailableReason};
 use crate::storage::{ExecutionFailure, ExecutionFailureCode};
 use guardian_shared::multisig_threshold::ThresholdedTransaction;
+use guardian_shared::witness::ReplayableWitness;
 
 const PROVER_BACKOFF_START: Duration = Duration::from_secs(1);
 const PROVER_BACKOFF_CAP: Duration = Duration::from_secs(30);
@@ -464,17 +465,15 @@ impl SelectedProposal for MidenSelected {
         let store = ExecutionDataStore::new(account.clone(), view, node.rpc.clone(), &notes);
 
         let reference = store.chain().reference_block();
-        let executor: TransactionExecutor<'_, '_, _, UnreachableAuth> =
-            TransactionExecutor::new(&store);
         let reproducing = std::time::Instant::now();
-        let reproduced = match executor
-            .execute_transaction(
-                account.id(),
-                reference,
-                unsigned.input_notes,
-                unsigned.tx_args,
-            )
-            .await
+        let reproduced = match execute_unsigned(
+            &store,
+            account.id(),
+            reference,
+            unsigned.input_notes,
+            unsigned.tx_args,
+        )
+        .await
         {
             Err(TransactionExecutorError::Unauthorized(summary)) => *summary,
             Err(error) => return Err(execution_failure(&store, &error)),
@@ -619,7 +618,7 @@ struct MidenAttempt {
     signature_advice: Vec<(Word, Vec<Felt>)>,
     requires_ack: bool,
     store: ExecutionDataStore,
-    executed: Option<ExecutedTransaction>,
+    executed: Option<ProvableTransaction>,
     proven: Option<Arc<ProvenTransaction>>,
     sealed: Option<SealedTransactionInputs>,
 }
@@ -684,6 +683,10 @@ impl MidenAttempt {
     }
 
     fn executed(&self) -> &ExecutedTransaction {
+        self.provable().executed_transaction()
+    }
+
+    fn provable(&self) -> &ProvableTransaction {
         self.executed
             .as_ref()
             .expect("the attempt executes before it proves, seals or submits")
@@ -779,31 +782,30 @@ impl ExecutionAttempt for MidenAttempt {
             })?;
         let reference = self.store.chain().reference_block();
         self.store.begin_execution();
-        let executor: TransactionExecutor<'_, '_, _, UnreachableAuth> =
-            TransactionExecutor::new(&self.store);
         let signatures = self.signature_advice.len();
-        let executed = executor
-            .execute_transaction(
-                self.account.id(),
-                reference,
-                inputs.input_notes,
-                inputs.tx_args,
-            )
-            .await
-            .map_err(|error| match error {
-                TransactionExecutorError::Unauthorized(_) => ExecutionFailure::new(
-                    ExecutionFailureCode::InsufficientSignatures,
-                    format!(
-                        "the {signatures} valid signatures do not meet the threshold of every \
+        let provable = execute_provable(
+            &self.store,
+            self.account.id(),
+            reference,
+            inputs.input_notes,
+            inputs.tx_args,
+        )
+        .await
+        .map_err(|error| match error {
+            TransactionExecutorError::Unauthorized(_) => ExecutionFailure::new(
+                ExecutionFailureCode::InsufficientSignatures,
+                format!(
+                    "the {signatures} valid signatures do not meet the threshold of every \
                          procedure this transaction calls; collect more and request execution \
                          again"
-                    ),
                 ),
-                error => execution_failure(&self.store, &error),
-            })?;
+            ),
+            error => execution_failure(&self.store, &error),
+        })?;
+        let executed = provable.executed_transaction();
 
         if executed.input_notes().commitment() != self.summary.input_notes().commitment()
-            || signed_output_notes_commitment(&executed, &self.summary)
+            || signed_output_notes_commitment(executed, &self.summary)
                 != Some(self.summary.output_notes().commitment())
         {
             return Err(ExecutionFailure::new(
@@ -811,7 +813,7 @@ impl ExecutionAttempt for MidenAttempt {
                 "the executed transaction's notes differ from the signed summary",
             ));
         }
-        let settled_payload = self.settled_payload(&executed)?;
+        let settled_payload = self.settled_payload(executed)?;
         self.ensure_not_expired(executed.expiration_block_num())
             .await?;
         let info = ExecutedTransactionInfo {
@@ -820,18 +822,22 @@ impl ExecutionAttempt for MidenAttempt {
             expiration_block: executed.expiration_block_num().as_u32(),
             settled_payload,
         };
-        self.executed = Some(executed);
+        self.executed = Some(provable);
         Ok(info)
     }
 
     async fn prove(&mut self) -> Result<ProvenTransactionInfo, ExecutionFailure> {
         let expiration = self.executed().expiration_block_num();
-        let witness: TransactionWitness = self.executed().clone().into();
+        let witness = ReplayableWitness::of(self.provable());
         let mut backoff = PROVER_BACKOFF_START;
         let proving = std::time::Instant::now();
         let record_duration = || record_proving(proving.elapsed());
         let proven = loop {
-            match self.prover.prove(witness.clone()).await {
+            let attempt = witness.witness().map_err(|e| {
+                record_duration();
+                ExecutionFailure::new(ExecutionFailureCode::ProvingFailed, e)
+            })?;
+            match self.prover.prove(attempt).await {
                 Ok(proven) => {
                     record_duration();
                     break proven;
@@ -1032,6 +1038,38 @@ pub(super) async fn send_batch(
             reason: format!("the node did not answer within {}s", deadline.as_secs()),
         },
     }
+}
+
+type SendFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// Runs a transaction without signatures to obtain the summary it aborts with. It takes the
+/// provable path because only that executor future is `Send`; the run aborts, so no witness is
+/// kept.
+fn execute_unsigned(
+    store: &ExecutionDataStore,
+    account_id: AccountId,
+    reference: BlockNumber,
+    input_notes: InputNotes<InputNote>,
+    tx_args: TransactionArgs,
+) -> SendFuture<'_, Result<ProvableTransaction, TransactionExecutorError>> {
+    execute_provable(store, account_id, reference, input_notes, tx_args)
+}
+
+/// Runs a signed transaction and records the witness that proves it. The future is boxed as
+/// `Send` here, where its lifetimes are concrete: rustc cannot prove the executor's future `Send`
+/// inside an `async_trait` method (rust-lang/rust#100013).
+fn execute_provable(
+    store: &ExecutionDataStore,
+    account_id: AccountId,
+    reference: BlockNumber,
+    input_notes: InputNotes<InputNote>,
+    tx_args: TransactionArgs,
+) -> SendFuture<'_, Result<ProvableTransaction, TransactionExecutorError>> {
+    Box::pin(async move {
+        TransactionExecutor::<'_, '_, _, UnreachableAuth>::new(store)
+            .execute_provable_transaction(account_id, reference, input_notes, tx_args)
+            .await
+    })
 }
 
 /// The executed output notes the cosigners signed, then the notes the auth procedure created
@@ -1352,7 +1390,6 @@ mod submission_classification_tests {
             GrpcError::Unauthenticated,
             GrpcError::PermissionDenied,
             GrpcError::Unimplemented,
-            GrpcError::FailedPrecondition,
         ] {
             let label = format!("{kind:?}");
             assert!(
@@ -1363,7 +1400,20 @@ mod submission_classification_tests {
                 "{label}"
             );
         }
+        let stale_key = RpcError::RequestError {
+            endpoint: RpcEndpoint::SubmitProvenTx,
+            error_kind: GrpcError::FailedPrecondition,
+            endpoint_error: Some(miden_client::rpc::EndpointError::AddTransaction(
+                miden_client::rpc::AddTransactionError::EncryptionKeyUnavailable,
+            )),
+            source: None,
+        };
+        assert!(matches!(
+            classify_submission_error(&stale_key),
+            SubmissionOutcome::NotProcessed { .. }
+        ));
         for kind in [
+            GrpcError::FailedPrecondition,
             GrpcError::InvalidArgument,
             GrpcError::NotFound,
             GrpcError::OutOfRange,

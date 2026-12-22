@@ -282,7 +282,7 @@ pub(crate) fn registered_state(account: &Account) -> GetStateResponse {
         state: Some(AccountState {
             account_id: account.id().to_string(),
             state_json: serde_json::json!({
-                "data": BASE64.encode(miden_client_proto::encode(account)),
+                "data": BASE64.encode(guardian_shared::protobuf::ProtocolMessage::encode(account)),
             })
             .to_string(),
             commitment: word_to_hex(&account.to_commitment()),

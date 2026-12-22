@@ -83,19 +83,22 @@ chrono = "0.4"
 # parameter inference for axum `Query`/`Path` extractors.
 utoipa = { version = "5", features = ["axum_extras"] }
 
-# Miden pins: exact only. The Rust workspace is on the unreleased Miden `next`
-# line through git pins; @miden-sdk/miden-sdk has no build on that line yet, so
-# the TypeScript SDK does not interoperate with it (docs/MIDEN_COMPATIBILITY.md).
+# Miden pins: exact only. The Rust workspace is on the Miden 1.0 pre-release line:
+# protocol 1.0.0-rc.1, VM 1.0.0-rc.2, node protos 1.0.0-alpha.3 and the rust-sdk
+# 1.0.0-rc.1. @miden-sdk/miden-sdk has
+# no build on that line yet, so the TypeScript SDK does not interoperate with it
+# (docs/MIDEN_COMPATIBILITY.md).
 # A pin that changes account code, procedure roots or multisig auth args makes
 # the two clients compute different transaction summary commitments and auth
 # procedure roots; the determinism vectors and the browser parity gate check them.
-miden-protocol = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
-miden-standards = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
-miden-tx = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
-miden-tx-batch = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
-miden-node-proto-build = { git = "https://github.com/0xMiden/node", rev = "629ddf23acd8b21ca48911d0ad7293b31b03f95d", default-features = false }
-miden-testing = { git = "https://github.com/0xMiden/protocol", rev = "0a5cbc49dd5e61782e779da4741b74ebe24ab108" }
-miden-client = { git = "https://github.com/0xMiden/rust-sdk", rev = "ca8f4d7a205edc4aae604b0a061b707c25115670" }
-miden-client-sqlite-store = { git = "https://github.com/0xMiden/rust-sdk", rev = "ca8f4d7a205edc4aae604b0a061b707c25115670" }
-miden-client-proto = { git = "https://github.com/0xMiden/rust-sdk", rev = "ca8f4d7a205edc4aae604b0a061b707c25115670" }
-miden-processor = "=1.0.0-rc.1"
+miden-protocol = "=1.0.0-rc.1"
+miden-standards = "=1.0.0-rc.1"
+miden-tx = "=1.0.0-rc.1"
+miden-tx-batch = "=1.0.0-rc.1"
+miden-node-proto-build = { version = "=1.0.0-alpha.3", default-features = false }
+miden-testing = "=1.0.0-rc.1"
+miden-objects = "=1.0.0-rc.1"
+miden-client = "=1.0.0-rc.1"
+miden-client-sqlite-store = "=1.0.0-rc.1"
+miden-client-proto = "=1.0.0-rc.1"
+miden-processor = "=1.0.0-rc.2"

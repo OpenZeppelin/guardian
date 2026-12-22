@@ -856,8 +856,8 @@ fn create_account_seed(
 
     let account_id = account.id();
     let commitment = format!("0x{}", hex::encode(account.to_commitment().as_bytes()));
-    let account_data =
-        base64::engine::general_purpose::STANDARD.encode(miden_client_proto::encode(&account));
+    let account_data = base64::engine::general_purpose::STANDARD
+        .encode(guardian_shared::protobuf::ProtocolMessage::encode(&account));
     let initial_state = serde_json::json!({
         "data": account_data,
         "account_id": account_id.to_string(),
@@ -932,6 +932,7 @@ fn delta_summary(account_id: &AccountId, nonce: u64) -> Result<TransactionSummar
         InputNotes::new(Vec::new()).map_err(|e| anyhow!("failed to build input notes: {e}"))?,
         RawOutputNotes::new(Vec::new())
             .map_err(|e| anyhow!("failed to build output notes: {e}"))?,
+        miden_protocol::transaction::TransactionCodePatch::default(),
         BlockNumber::from(0),
         Word::from([ZERO; 4]),
         0,

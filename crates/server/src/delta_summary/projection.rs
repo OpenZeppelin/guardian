@@ -173,6 +173,8 @@ fn classify_note_tag(note: &Note) -> NoteTag {
         | Some(StandardNote::NETWORK_ACCOUNT_CONFIG)
         | Some(StandardNote::UPGRADE)
         | Some(StandardNote::FEE_SPONSORSHIP)
+        | Some(StandardNote::ESCROW)
+        | Some(StandardNote::MINT_ON_PAYMENT)
         | Some(StandardNote::TX_FEE) => NoteTag::Custom,
         None => NoteTag::Custom,
     }
@@ -391,6 +393,7 @@ mod tests {
             delta,
             InputNotes::new(vec![input]).expect("input notes"),
             RawOutputNotes::new(Vec::new()).expect("output notes"),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             Word::from([ZERO; 4]),
             0,

@@ -362,7 +362,7 @@ pub fn module_transaction_of(
     };
     Ok(crate::network::ModuleTransaction {
         projection: projection_from_summary(summary, fee_note)?,
-        raw_tx_summary: miden_client_proto::encode(summary),
+        raw_tx_summary: guardian_shared::protobuf::ProtocolMessage::encode(summary),
     })
 }
 
@@ -690,6 +690,7 @@ mod tests {
             delta,
             InputNotes::new(vec![]).unwrap(),
             RawOutputNotes::new(vec![]).unwrap(),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(100u32),
             Word::default(),
             expiration_delta,
@@ -750,6 +751,7 @@ mod tests {
             .unwrap(),
             InputNotes::new(vec![]).unwrap(),
             RawOutputNotes::new(notes).unwrap(),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(BLOCK),
             Word::default(),
             0,
@@ -1018,6 +1020,7 @@ mod tests {
             open.account_delta().clone(),
             open.input_notes().clone(),
             open.output_notes().clone(),
+            open.code_patch().clone(),
             open.block_number(),
             Word::default(),
             0,

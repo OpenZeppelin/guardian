@@ -34,12 +34,12 @@ npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19
 ```toml
 [dependencies]
 miden-multisig-client = "=0.21.0"
-miden-client = { git = "https://github.com/0xMiden/rust-sdk", rev = "ca8f4d7a205edc4aae604b0a061b707c25115670" }
+miden-client = "=1.0.0-rc.1"
 ```
 
-The workspace tracks the unreleased Miden `next` line, which the TypeScript SDK
+The workspace tracks the unreleased Miden 1.0 pre-releases, which the TypeScript SDK
 does not support yet; see
-[Miden compatibility](./MIDEN_COMPATIBILITY.md#rust-on-the-miden-next-line-unreleased).
+[Miden compatibility](./MIDEN_COMPATIBILITY.md#rust-on-the-miden-10-pre-releases-unreleased).
 
 ### 5-Minute Example
 
@@ -496,6 +496,19 @@ Rust and TypeScript**:
   `BoundBlockNotDeclaredError` / `MultisigError::BoundBlockNotDeclared`.
   Serialize the request with a client on the SDK's `miden-client` pin
   (see [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md)).
+
+  On the Miden 1.0 line the Rust typed builders and the offline flow also bind a max
+  fee into the auth args: they execute the request once to estimate its fee and bind
+  the estimate plus half (`PROPOSAL_FEE_MARGIN_PERCENT`). A custom request has to
+  bind its own: one that sets no max fee would let the auth procedure estimate the
+  fee again on every execution, so its summary would stop matching the one the
+  cosigners signed as soon as the chain's fee changes. On a chain that charges a fee,
+  `propose_custom_transaction` and `check_custom_transaction` refuse such a request
+  with `MultisigError::MaxFeeNotDeclared`. Bind it with `client.bind_max_fee(request,
+  &auth_args)` before serializing the request, and rebuild for execution with
+  `auth_args.with_max_fee_from_summary(&proposal.tx_summary)`. If the fee rises past the bound
+  before execution, the transaction fails and the proposal has to be created again.
+  The TypeScript SDK, still on Miden 0.19, has no max fee.
 - **Execute** — `prepare_custom_execution(proposal_id, transaction_request_bytes)` (Rust) /
   `prepareCustomExecution(proposalId, transactionRequestBytes)` (TS). The SDK verifies the
   proposal is ready, binding-checks the request against the signed commitment
@@ -2602,10 +2615,10 @@ The exact versions for each Guardian release are in
 [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#support-matrix); they are not
 repeated here so there is one place to update.
 
-The pins are deliberate. The Rust pin is on the unreleased Miden `next` line and
+The pins are deliberate. The Rust pin is on the unreleased Miden 1.0 pre-releases and
 the npm pin on Miden 0.19, two lines whose guarded-multisig components differ: the
 procedure roots, hashing and account encoding changed (see
-[Miden compatibility](./MIDEN_COMPATIBILITY.md#rust-on-the-miden-next-line-unreleased)).
+[Miden compatibility](./MIDEN_COMPATIBILITY.md#rust-on-the-miden-10-pre-releases-unreleased)).
 Nothing at build time verifies the npm SDK's embedded miden-standards builds the same
 account as the Rust pin, so the CI parity gates
 (`procedure_roots_match_upstream_component`, the vitest `procedure-roots` test, and

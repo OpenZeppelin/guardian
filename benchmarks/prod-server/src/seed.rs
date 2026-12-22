@@ -307,8 +307,8 @@ fn create_account_seed(
 
     let account_id = account.id();
     let commitment = format!("0x{}", hex::encode(account.to_commitment().as_bytes()));
-    let account_data =
-        base64::engine::general_purpose::STANDARD.encode(miden_client_proto::encode(&account));
+    let account_data = base64::engine::general_purpose::STANDARD
+        .encode(guardian_shared::protobuf::ProtocolMessage::encode(&account));
     let initial_state = serde_json::json!({
         "data": account_data,
         "account_id": account_id.to_string(),

@@ -836,6 +836,7 @@ pub fn create_test_delta_payload(account_id_hex: &str) -> serde_json::Value {
         delta,
         InputNotes::new(Vec::new()).unwrap(),
         RawOutputNotes::new(Vec::new()).unwrap(),
+        miden_protocol::transaction::TransactionCodePatch::default(),
         miden_protocol::block::BlockNumber::from(0),
         Word::from([ZERO; 4]),
         0,

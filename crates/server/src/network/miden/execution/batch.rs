@@ -896,9 +896,15 @@ mod tests {
             if let Some(script) = script {
                 transaction = transaction.tx_script(script);
             }
-            let executed = transaction.build().unwrap().execute().await.unwrap();
+            let provable = transaction
+                .build()
+                .unwrap()
+                .execute_provable()
+                .await
+                .unwrap();
+            let executed = provable.executed_transaction().clone();
             let proven = LocalTransactionProver::default()
-                .prove(TransactionWitness::from(executed.clone()))
+                .prove(TransactionWitness::from(provable))
                 .unwrap();
             let sealed =
                 seal_transaction_inputs(&mut rand::rng(), key, proven.id(), executed.tx_inputs())

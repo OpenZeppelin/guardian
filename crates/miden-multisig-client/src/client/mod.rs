@@ -68,6 +68,7 @@ use std::sync::Arc;
 use guardian_client::{GetStateResponse, SessionSlot};
 use miden_client::rpc::Endpoint;
 use miden_client::store::Store;
+use miden_client::transaction::TransactionRequest;
 use miden_protocol::Word;
 use miden_protocol::account::AccountId;
 use miden_protocol::block::BlockNumber;
@@ -290,6 +291,29 @@ impl MultisigClient {
                 .await
             }
         }
+    }
+
+    /// Binds the max fee the cosigners of a custom proposal sign into `request`, whose
+    /// multisig auth args are `auth_args`: it executes the request at the chain tip to
+    /// estimate its fee and returns it with the estimate plus
+    /// [`PROPOSAL_FEE_MARGIN_PERCENT`](crate::PROPOSAL_FEE_MARGIN_PERCENT) set as the max
+    /// fee. The typed proposal builders do this themselves. A rebuild for execution binds
+    /// the fee the proposal's summary signed instead, with
+    /// `MultisigAuthArgs::with_max_fee_from_summary`.
+    pub async fn bind_max_fee(
+        &mut self,
+        request: TransactionRequest,
+        auth_args: &MultisigAuthArgs,
+    ) -> Result<TransactionRequest> {
+        let account_id = self.require_account()?.id();
+        let (request, _) = crate::transaction::summary_with_max_fee(
+            &mut self.miden_client,
+            account_id,
+            request,
+            auth_args,
+        )
+        .await?;
+        Ok(request)
     }
 
     pub(crate) fn node_rpc_client(&self) -> Arc<dyn miden_client::rpc::NodeRpcClient> {

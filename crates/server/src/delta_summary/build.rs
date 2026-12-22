@@ -326,6 +326,7 @@ mod tests {
             delta,
             InputNotes::new(vec![InputNote::unauthenticated(note)]).expect("inputs"),
             RawOutputNotes::new(Vec::new()).expect("outputs"),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             Word::from([ZERO; 4]),
             0,

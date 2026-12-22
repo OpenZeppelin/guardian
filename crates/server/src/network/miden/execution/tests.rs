@@ -1621,7 +1621,7 @@ mod executor {
 
     /// Proves whatever it is given, and keeps a copy of the witness.
     struct CapturingProver {
-        captured: std::sync::Mutex<Option<miden_protocol::transaction::TransactionWitness>>,
+        captured: std::sync::Mutex<Option<guardian_shared::witness::ReplayableWitness>>,
         local: LocalTransactionProver,
     }
 
@@ -1632,14 +1632,16 @@ mod executor {
             witness: miden_protocol::transaction::TransactionWitness,
         ) -> Result<miden_protocol::transaction::ProvenTransaction, miden_tx::TransactionProverError>
         {
-            *self.captured.lock().unwrap() = Some(witness.clone());
-            miden_client::transaction::TransactionProver::prove(&self.local, witness).await
+            let witness = guardian_shared::witness::ReplayableWitness::new(witness);
+            let attempt = witness.witness().unwrap();
+            *self.captured.lock().unwrap() = Some(witness);
+            miden_client::transaction::TransactionProver::prove(&self.local, attempt).await
         }
     }
 
     /// Answers every request with a valid proof of another transaction.
     struct ForeignProver {
-        witness: miden_protocol::transaction::TransactionWitness,
+        witness: guardian_shared::witness::ReplayableWitness,
         local: LocalTransactionProver,
     }
 
@@ -1650,8 +1652,11 @@ mod executor {
             _witness: miden_protocol::transaction::TransactionWitness,
         ) -> Result<miden_protocol::transaction::ProvenTransaction, miden_tx::TransactionProverError>
         {
-            miden_client::transaction::TransactionProver::prove(&self.local, self.witness.clone())
-                .await
+            miden_client::transaction::TransactionProver::prove(
+                &self.local,
+                self.witness.witness().unwrap(),
+            )
+            .await
         }
     }
 

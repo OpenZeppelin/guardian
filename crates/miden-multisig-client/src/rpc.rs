@@ -12,12 +12,14 @@ use miden_client::note_transport::{
 };
 use miden_client::rpc::domain::account::{AccountProof, GetAccountRequest};
 use miden_client::rpc::domain::account_vault::AccountVaultInfo;
+use miden_client::rpc::domain::block::{SubscribedBlock, SubscribedProof};
 use miden_client::rpc::domain::note::{FetchedNote, SyncNotesBlock};
 use miden_client::rpc::domain::nullifier::NullifierUpdate;
 use miden_client::rpc::domain::storage_map::StorageMapInfo;
 use miden_client::rpc::domain::sync::{ChainMmrInfo, SyncTarget};
 use miden_client::rpc::domain::transaction::{TransactionLogsInfo, TransactionRecord};
 use miden_client::rpc::encryption::{AttestedTransactionEncryptionKey, SealedTransactionInputs};
+use miden_client::rpc::{CodeTreeRoot, CodeWitness, ProcedureRoot, RpcStream};
 use miden_client::rpc::{
     GrpcError, NetworkNoteStatusInfo, NodeRpcClient, RpcError, RpcLimits, RpcStatusInfo,
 };
@@ -25,7 +27,7 @@ use miden_protocol::Word;
 use miden_protocol::account::AccountId;
 use miden_protocol::address::NetworkId;
 use miden_protocol::batch::{ProposedBatch, ProvenBatch};
-use miden_protocol::block::{BlockHeader, BlockNumber, SignedBlock};
+use miden_protocol::block::{BlockCodePatch, BlockHeader, BlockNumber, SignedBlock};
 use miden_protocol::crypto::merkle::mmr::MmrProof;
 use miden_protocol::note::NoteInclusionProof;
 use miden_protocol::note::{NoteId, NoteScript, NoteTag};
@@ -263,6 +265,35 @@ impl NodeRpcClient for RetryingNodeRpcClient {
             .await
     }
 
+    async fn get_code_witnesses(
+        &self,
+        code_tree_root: CodeTreeRoot,
+        procedure_roots: &[ProcedureRoot],
+    ) -> std::result::Result<Vec<CodeWitness>, RpcError> {
+        self.execute(|| {
+            self.inner
+                .get_code_witnesses(code_tree_root, procedure_roots)
+        })
+        .await
+    }
+
+    /// Never retried: a stream ends at its first error, and the caller resumes it from the
+    /// last block it read.
+    async fn subscribe_blocks(
+        &self,
+        block_from: BlockNumber,
+    ) -> std::result::Result<RpcStream<SubscribedBlock>, RpcError> {
+        self.inner.subscribe_blocks(block_from).await
+    }
+
+    /// Never retried, for the same reason as [`Self::subscribe_blocks`].
+    async fn subscribe_proofs(
+        &self,
+        block_from: BlockNumber,
+    ) -> std::result::Result<RpcStream<SubscribedProof>, RpcError> {
+        self.inner.subscribe_proofs(block_from).await
+    }
+
     /// Never retried, regardless of the policy: re-sending a submission whose
     /// outcome is unknown could execute it twice.
     async fn submit_proven_transaction(
@@ -342,6 +373,15 @@ impl NodeRpcClient for RetryingNodeRpcClient {
         note_ids: &[NoteId],
     ) -> std::result::Result<Vec<FetchedNote>, RpcError> {
         self.execute(|| self.inner.get_notes_by_id(note_ids)).await
+    }
+
+    async fn sync_code_registry(
+        &self,
+        block_from: Option<BlockNumber>,
+        block_to: BlockNumber,
+    ) -> std::result::Result<BlockCodePatch, RpcError> {
+        self.execute(|| self.inner.sync_code_registry(block_from, block_to))
+            .await
     }
 
     async fn sync_chain_mmr(
@@ -735,6 +775,37 @@ mod tests {
 
     #[async_trait::async_trait]
     impl NodeRpcClient for ScriptedNetworkIdInner {
+        async fn get_code_witnesses(
+            &self,
+            code_tree_root: miden_client::rpc::CodeTreeRoot,
+            procedure_roots: &[miden_client::rpc::ProcedureRoot],
+        ) -> std::result::Result<Vec<miden_client::rpc::CodeWitness>, RpcError> {
+            let _ = (code_tree_root, procedure_roots);
+            unimplemented!()
+        }
+
+        async fn subscribe_blocks(
+            &self,
+            block_from: BlockNumber,
+        ) -> std::result::Result<
+            miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedBlock>,
+            RpcError,
+        > {
+            let _ = block_from;
+            unimplemented!()
+        }
+
+        async fn subscribe_proofs(
+            &self,
+            block_from: BlockNumber,
+        ) -> std::result::Result<
+            miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedProof>,
+            RpcError,
+        > {
+            let _ = block_from;
+            unimplemented!()
+        }
+
         async fn get_network_id(&self) -> std::result::Result<NetworkId, RpcError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let remaining = self.failures_before_success.load(Ordering::SeqCst);
@@ -809,6 +880,13 @@ mod tests {
             &self,
             _: &[NoteId],
         ) -> std::result::Result<Vec<FetchedNote>, RpcError> {
+            unimplemented!()
+        }
+        async fn sync_code_registry(
+            &self,
+            _: Option<BlockNumber>,
+            _: BlockNumber,
+        ) -> std::result::Result<BlockCodePatch, RpcError> {
             unimplemented!()
         }
         async fn sync_chain_mmr(

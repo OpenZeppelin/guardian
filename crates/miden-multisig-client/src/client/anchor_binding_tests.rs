@@ -1434,6 +1434,7 @@ async fn listing_syncs_the_chain_once_however_many_proposals_bind_blocks_above_t
                 summary.account_delta().clone(),
                 summary.input_notes().clone(),
                 summary.output_notes().clone(),
+                summary.code_patch().clone(),
                 BlockNumber::from(tip + ahead),
                 summary.block_commitment(),
                 summary.expiration_delta(),
@@ -1774,6 +1775,44 @@ mod sync_counting {
 
     #[async_trait::async_trait]
     impl NodeRpcClient for SyncCountingRpc {
+        async fn get_code_witnesses(
+            &self,
+            code_tree_root: miden_client::rpc::CodeTreeRoot,
+            procedure_roots: &[miden_client::rpc::ProcedureRoot],
+        ) -> std::result::Result<Vec<miden_client::rpc::CodeWitness>, RpcError> {
+            self.inner
+                .get_code_witnesses(code_tree_root, procedure_roots)
+                .await
+        }
+
+        async fn subscribe_blocks(
+            &self,
+            block_from: BlockNumber,
+        ) -> std::result::Result<
+            miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedBlock>,
+            RpcError,
+        > {
+            self.inner.subscribe_blocks(block_from).await
+        }
+
+        async fn subscribe_proofs(
+            &self,
+            block_from: BlockNumber,
+        ) -> std::result::Result<
+            miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedProof>,
+            RpcError,
+        > {
+            self.inner.subscribe_proofs(block_from).await
+        }
+
+        async fn sync_code_registry(
+            &self,
+            block_from: Option<BlockNumber>,
+            block_to: BlockNumber,
+        ) -> Result<miden_protocol::block::BlockCodePatch, RpcError> {
+            self.inner.sync_code_registry(block_from, block_to).await
+        }
+
         async fn sync_chain_mmr(
             &self,
             current_block_height: BlockNumber,
@@ -2050,4 +2089,58 @@ async fn a_proposal_binds_a_capped_max_fee_that_its_rebuilt_request_reproduces()
     .await
     .unwrap();
     assert_eq!(rebuilt, signed);
+}
+
+/// On a fee-charging chain a custom request that sets no max fee is refused before
+/// anything reaches Guardian, since its summary would drift with the chain's fee; the
+/// same request with a max fee bound passes the check.
+#[tokio::test]
+async fn a_custom_request_without_a_max_fee_is_refused_on_a_fee_charging_chain() {
+    use crate::error::MultisigError;
+    use crate::transaction::build_update_signers_transaction_request;
+
+    let keystore = Arc::new(GuardianKeyStore::generate());
+    let signer_commitment = keystore.commitment();
+    let mut account = multisig_account(signer_commitment, Word::from([9u32, 9, 9, 9]), 55);
+    let api = fee_charging_chain_holding(&mut account);
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut client, _store) =
+        offline_client_parts_with_keystore(dir.path(), api.clone(), None, keystore.clone()).await;
+    client.set_node_rpc_client(api.clone());
+    client.add_or_update_account(&account, true).await.unwrap();
+    client.miden_client.sync_state().await.unwrap();
+    client.account = Some(MultisigAccount::new(account.clone()));
+
+    let signers = signer_specs(
+        &[signer_commitment, Word::from([7u32, 7, 7, 7])],
+        client.key_manager.scheme(),
+    );
+    let request_with = |auth_args| {
+        build_update_signers_transaction_request(1, &signers, auth_args, std::iter::empty(), None)
+            .unwrap()
+            .0
+    };
+    let auth_args = client
+        .multisig_auth_args(Word::from([1u32, 2, 3, 4]), None, None)
+        .await
+        .unwrap();
+
+    let unbound = miden_client_proto::encode(&request_with(&auth_args));
+    match client.check_custom_transaction(&unbound, "custom_op").await {
+        Err(MultisigError::MaxFeeNotDeclared { estimated_fee }) => assert!(estimated_fee > 0),
+        other => panic!("expected MaxFeeNotDeclared, got {other:?}"),
+    }
+
+    let bound_request = client
+        .bind_max_fee(request_with(&auth_args), &auth_args)
+        .await
+        .unwrap();
+    let bound = miden_client_proto::encode(&bound_request);
+    let result = client.check_custom_transaction(&bound, "custom_op").await;
+    assert!(
+        matches!(result, Err(MultisigError::GuardianConnection(_))),
+        "a request with a max fee is drafted and goes on to Guardian, which this test does not \
+         run: {result:?}"
+    );
 }

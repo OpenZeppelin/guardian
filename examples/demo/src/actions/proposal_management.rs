@@ -1314,6 +1314,10 @@ async fn action_create_custom_proposal(
         std::iter::empty(),
     )
     .map_err(|e| format!("failed to build transaction: {}", e))?;
+    let transaction_request = client
+        .bind_max_fee(transaction_request, &auth_args)
+        .await
+        .map_err(|e| format!("failed to bind the max fee: {}", e))?;
     let transaction_request_bytes = miden_client_proto::encode(&transaction_request);
 
     print_waiting("Pushing custom proposal to GUARDIAN");
@@ -1323,6 +1327,10 @@ async fn action_create_custom_proposal(
         .map_err(|e| format!("propose_custom_transaction failed: {}", e))?;
     let proposal_id = proposal.id.clone();
     let bound_block_num = proposal.tx_summary.block_number();
+    let max_fee = auth_args
+        .with_max_fee_from_summary(&proposal.tx_summary)
+        .map_err(|e| format!("invalid signed max fee: {}", e))?
+        .max_fee();
 
     // The integration owns its recipe (build inputs + salt + bound block), not the
     // serialized transaction; [8] rebuilds the request deterministically from these.
@@ -1336,6 +1344,7 @@ async fn action_create_custom_proposal(
             heights,
             salt,
             bound_block_num,
+            max_fee,
         },
     );
 
@@ -1377,7 +1386,8 @@ async fn action_execute_custom_proposal(
         .get_client()?
         .multisig_auth_args(recipe.salt, Some(recipe.bound_block_num), None)
         .await
-        .map_err(|e| format!("failed to rebuild the multisig auth args: {}", e))?;
+        .map_err(|e| format!("failed to rebuild the multisig auth args: {}", e))?
+        .with_max_fee(recipe.max_fee);
     let mut request = build_p2id_transaction_request(
         account.inner(),
         recipe.recipient,

@@ -123,6 +123,7 @@ fn nonce_bump_summary(account: &Account) -> serde_json::Value {
         delta,
         InputNotes::new(Vec::new()).expect("no input notes"),
         RawOutputNotes::new(Vec::new()).expect("no output notes"),
+        miden_protocol::transaction::TransactionCodePatch::default(),
         BlockNumber::from(0),
         Word::from([Felt::new_unchecked(9); 4]),
         0,

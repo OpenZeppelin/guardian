@@ -659,6 +659,36 @@ mod tests {
 
     #[async_trait::async_trait]
     impl miden_client::rpc::NodeRpcClient for PaginationCappedNode {
+        async fn get_code_witnesses(
+            &self,
+            code_tree_root: miden_client::rpc::CodeTreeRoot,
+            procedure_roots: &[miden_client::rpc::ProcedureRoot],
+        ) -> std::result::Result<Vec<miden_client::rpc::CodeWitness>, RpcError> {
+            self.inner
+                .get_code_witnesses(code_tree_root, procedure_roots)
+                .await
+        }
+
+        async fn subscribe_blocks(
+            &self,
+            block_from: BlockNumber,
+        ) -> std::result::Result<
+            miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedBlock>,
+            RpcError,
+        > {
+            self.inner.subscribe_blocks(block_from).await
+        }
+
+        async fn subscribe_proofs(
+            &self,
+            block_from: BlockNumber,
+        ) -> std::result::Result<
+            miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedProof>,
+            RpcError,
+        > {
+            self.inner.subscribe_proofs(block_from).await
+        }
+
         async fn sync_notes(
             &self,
             block_from: BlockNumber,
@@ -710,6 +740,14 @@ mod tests {
             self.inner
                 .sync_nullifiers(prefix, block_from, block_to)
                 .await
+        }
+
+        async fn sync_code_registry(
+            &self,
+            block_from: Option<BlockNumber>,
+            block_to: BlockNumber,
+        ) -> std::result::Result<miden_protocol::block::BlockCodePatch, RpcError> {
+            self.inner.sync_code_registry(block_from, block_to).await
         }
 
         async fn sync_chain_mmr(

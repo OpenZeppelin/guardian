@@ -46,6 +46,7 @@ pub fn create_delta_summary(account_id: &AccountId, nonce: u64) -> Result<Transa
             .map_err(|error| anyhow!("failed to build input notes: {error}"))?,
         RawOutputNotes::new(Vec::new())
             .map_err(|error| anyhow!("failed to build output notes: {error}"))?,
+        miden_protocol::transaction::TransactionCodePatch::default(),
         BlockNumber::from(0),
         Word::from([ZERO; 4]),
         0,

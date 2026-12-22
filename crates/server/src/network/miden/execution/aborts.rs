@@ -2,7 +2,7 @@
 //! error constants only for testing, so the messages are pinned here and checked against those
 //! constants in tests.
 
-use miden_processor::ExecutionError;
+use miden_processor::ProcessorError;
 use miden_processor::operation::OperationError;
 use miden_protocol::Felt;
 use miden_protocol::assembly::mast::error_code_from_msg;
@@ -21,12 +21,11 @@ pub(super) enum Abort {
 
 impl Abort {
     pub(super) fn of(error: &TransactionExecutorError) -> Option<Self> {
-        let TransactionExecutorError::TransactionProgramExecutionFailed(
-            ExecutionError::OperationError {
-                err: OperationError::FailedAssertion { err_code, .. },
-                ..
-            },
-        ) = error
+        let TransactionExecutorError::TransactionProgramExecutionFailed(error) = error else {
+            return None;
+        };
+        let ProcessorError::Operation(OperationError::FailedAssertion { err_code, .. }) =
+            error.kind()
         else {
             return None;
         };
