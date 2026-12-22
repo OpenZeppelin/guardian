@@ -6,6 +6,7 @@ mod configuration;
 mod consume;
 mod expiration;
 mod guardian;
+mod note_script_code;
 mod payment;
 
 pub use auth_args::{

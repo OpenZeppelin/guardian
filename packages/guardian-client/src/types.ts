@@ -53,7 +53,7 @@ export interface Signer {
 
   /**
    * Sign a session grant once, authorizing a delegated signer to sign
-   * per-account requests. Raw signers sign the grant's Eidos digest; EIP-712
+   * per-account requests. Raw signers sign the grant's RPO digest; EIP-712
    * signers sign readable `GuardianSession` typed data. The canonical
    * implementation lives in `@openzeppelin/miden-multisig-client`.
    */
@@ -62,7 +62,7 @@ export interface Signer {
   /**
    * Sign the account-less revoke-all message for `POST /session/revoke-all`,
    * which ends every session of this signer on the Guardian. Raw signers sign
-   * its Eidos digest; EIP-712 signers sign `GuardianSessionRevokeAll` typed data.
+   * its RPO digest; EIP-712 signers sign `GuardianSessionRevokeAll` typed data.
    */
   signSessionRevokeAll?(
     signerCommitment: string,

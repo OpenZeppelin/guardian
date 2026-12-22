@@ -670,6 +670,17 @@ block) is opt-in through `ProposalOptions::approval_expiration_delta` on
 `multisig_auth_args` for a custom request; a rebuild reads the expiration the
 summary binds back with `summary_approval_expiration_block_num`.
 
+On the Miden 1.0 line the node serves a public note with only the root of its
+script, and Guardian executes from the stored request alone, with no code
+registry to read the code from. Scripts from the standard library (P2ID and the
+like) need nothing; a note with any other script must reach Guardian with its
+code. The SDK refuses a Guardian-executable `consume_notes` proposal whose
+note carries only the root of such a script with
+`MultisigError::ConsumeNoteScriptCodeMissing`; the proposal can still be created
+self-executed, where the executing client reads the code from its own registry.
+A custom request is not checked: the bytes are sent as given, so the request
+must pin each input note with the full code of its script.
+
 ## Delta History
 
 Render the account's confirmed history after recovery. One
@@ -862,6 +873,7 @@ All five errors below carry a stable, cross-SDK string code via
 | `ConsumeNotesMetadataOversize { limit, actual }` | `consume_notes_metadata_oversize` | v2 metadata serialization exceeds 256 KiB at creation |
 | `LegacyConsumeNotesNoteMissing { note_id }` | `consume_notes_legacy_note_missing` | v1 path: local store does not contain the referenced note |
 | `ConsumeNoteNotAuthenticated { note_id, reason }` | `consume_notes_note_not_authenticated` | A note could not be authenticated: not committed on chain yet, the node served no proof, the import failed, or the store could not verify it after a sync |
+| `ConsumeNoteScriptCodeMissing { note_id, script_root }` | `consume_notes_note_script_code_missing` | Guardian-executable proposal: a note's script holds only its root and is not from the standard library, so Guardian could not run it |
 
 ### Cut-over policy
 

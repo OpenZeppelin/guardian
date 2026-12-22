@@ -1,6 +1,7 @@
 //! Error types for the multisig client SDK.
 
 use miden_client::rpc::{GrpcError, RpcError};
+use miden_protocol::Word;
 use miden_protocol::account::AccountId;
 use miden_protocol::block::BlockNumber;
 use miden_protocol::note::NoteId;
@@ -343,6 +344,14 @@ pub enum MultisigError {
     /// an unauthenticated rebuild would never match it (issue #409).
     #[error("consume_notes: note {note_id} could not be authenticated: {reason}")]
     ConsumeNoteNotAuthenticated { note_id: NoteId, reason: String },
+
+    /// consume_notes: a note of a Guardian-executable proposal has a script that holds only
+    /// its root and is not from the standard library. Guardian executes from the stored
+    /// request alone and holds no code registry, so it could not run the script.
+    #[error(
+        "consume_notes: note {note_id} carries only the root {script_root} of its script, which Guardian cannot execute"
+    )]
+    ConsumeNoteScriptCodeMissing { note_id: NoteId, script_root: Word },
 }
 
 impl MultisigError {
@@ -360,6 +369,10 @@ impl MultisigError {
             Self::ConsumeNoteNotAuthenticated { .. } => {
                 Some("consume_notes_note_not_authenticated")
             }
+            Self::ConsumeNoteScriptCodeMissing { .. } => {
+                Some("consume_notes_note_script_code_missing")
+            }
+            Self::MaxFeeNotDeclared { .. } => Some("max_fee_not_declared"),
             Self::UnsupportedTransactionType(_) => Some("unsupported_transaction_type"),
             _ => None,
         }

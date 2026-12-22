@@ -459,6 +459,17 @@ itself still accepts any non-empty string.)
 
 Custom proposals can be listed, displayed, signed, and exported/imported.
 
+On the Miden 1.0 line the node serves a public note with only the root of its
+script, and Guardian executes from the stored request alone, with no code
+registry to read the code from. Scripts from the standard library (P2ID and the
+like) need nothing; a note with any other script must reach Guardian with its
+code. The Rust SDK refuses a Guardian-executable `consume_notes` proposal whose
+note carries only the root of such a script with
+`MultisigError::ConsumeNoteScriptCodeMissing`; the proposal can still be created
+self-executed, where the executing client reads the code from its own registry.
+A custom request is not checked: the bytes are sent as given, so the request
+must pin each input note with the full code of its script.
+
 **Producer API (issue #266).** The integration that owns a custom type builds
 its own transaction and drives the create + execute ends; the SDK never
 executes a transaction it does not understand. The model is **symmetric across
@@ -602,12 +613,24 @@ const execution = await multisig.waitForGuardianExecution(proposal.id);
 if (execution.state === 'failed') {
   throw new Error(`${execution.error?.code}: ${execution.error?.message}`);
 }
+await midenClient.syncChain();
 await multisig.syncState();
 ```
 
-Guardian commits the transaction and pushes its delta, so the local account is behind until the
-client syncs: sync once the execution is `committed`, as the snippets do, before reading the
-account or proposing again.
+Guardian commits the transaction and pushes its delta: sync once the execution is `committed`, as
+the snippets do, before reading the account or proposing again.
+
+The TypeScript SDK, on Miden 0.19, records the proposal's transaction as pending in its Miden
+store before the request, so the account and its notes show it before it lands, and rolls it back
+once the attempt it requested fails. Its snippet syncs the chain first, which commits the recorded
+transaction: `syncState` skips the chain when the account already matches Guardian, as it does
+after a recorded execution. Its README describes the recording, the failure handling,
+`pendingExecutionTransactionId`, `discardFailedExecution` and `discardPendingExecution`.
+
+The Rust SDK, on the Miden 1.0 pre-releases, does not record the transaction: `miden-client`
+1.0.0-rc.1 has no call to insert a pending transaction. The local account is behind until the
+client syncs, and `pending_execution_transaction_id`, `discard_failed_execution`,
+`discard_pending_execution` and `MultisigError::GuardianExecutionInDoubt` are removed.
 
 Guardian executes a proposal only once its stored copy carries a threshold of approvals, so
 approvals collected off channel are relayed to it before the request, as local execution relays

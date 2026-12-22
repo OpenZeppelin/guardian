@@ -505,6 +505,19 @@ above:
   is refused. A transaction a client executes itself pays a fee Guardian does not
   learn, so Guardian cannot rebuild its state; see
   [0xMiden/protocol#4266](https://github.com/0xMiden/protocol/issues/4266).
+- **The Rust SDK does not record a Guardian execution.** `miden-client` 1.0.0-rc.1 has
+  no call to insert a pending transaction, so the requester's store does not show the
+  transaction or its output notes until the client syncs after it lands.
+  `pending_execution_transaction_id`, `discard_failed_execution`,
+  `discard_pending_execution` and `MultisigError::GuardianExecutionInDoubt` are
+  removed; a lost or busy answer to the request returns the plain request error. The
+  TypeScript SDK, on Miden 0.19, still records.
+- **Public note scripts arrive as a root.** The node serves a public note with only
+  the root of its script, and Guardian holds no code registry to read the code from.
+  Scripts from the standard library are unaffected. The Rust SDK refuses a
+  Guardian-executable `consume_notes` proposal whose note carries only the root of any
+  other script with `MultisigError::ConsumeNoteScriptCodeMissing`; self-executed, it
+  works. A custom request must pin its input notes with their script code itself.
 - **Submission refusals.** Only the node's typed `EncryptionKeyUnavailable` refusal
   keeps a Guardian execution's proposal as not processed so it can be retried; any
   other `FailedPrecondition` on submission now marks it rejected.

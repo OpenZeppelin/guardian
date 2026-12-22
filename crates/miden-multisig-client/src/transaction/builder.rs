@@ -25,6 +25,8 @@ use crate::proposal::{P2ideHeights, Proposal, ProposalMetadata, TransactionType}
 use crate::signers::SignerSpec;
 use crate::utils::hex_body_eq;
 
+use super::note_script_code::NoteScriptCode;
+
 use super::{
     ProposalExecutionMode, build_p2id_transaction_request_with_expiration,
     build_update_guardian_transaction_request,
@@ -747,6 +749,9 @@ impl ProposalBuilder {
         // reproduces, so the notes are authenticated here first.
         crate::transaction::ensure_notes_authenticated(miden_client, node_rpc, &fetched_notes)
             .await?;
+        if self.execution_mode == ProposalExecutionMode::GuardianExecutable {
+            NoteScriptCode::ensure_carried(&fetched_notes)?;
+        }
         let serialized_notes: Vec<crate::proposal::SerializedNote> = fetched_notes
             .iter()
             .map(crate::proposal::SerializedNote::from_note)
