@@ -355,8 +355,7 @@ impl MultisigClient {
     }
 
     async fn refresh_cached_account_from_store(&mut self) -> Result<()> {
-        if let Some(current) = self.account.take() {
-            let account_id = current.id();
+        if let Some(account_id) = self.account.as_ref().map(MultisigAccount::id) {
             let account_record = self
                 .miden_client
                 .get_account(account_id)

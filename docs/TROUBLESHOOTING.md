@@ -812,8 +812,9 @@ once come back synchronously and create nothing.
   another account procedure, therefore needs the default threshold. Nothing was proved or sent
   and the proposal is untouched: collect the missing signatures and request execution again.
 - **`GUARDIAN_EXECUTION_INSUFFICIENT_FEE`.** The account cannot pay the fee at the block Guardian
-  executes against. The fee is recomputed there, so an account funded to the cent when the
-  proposal was created can fall short. On devnet there is no faucet UI:
+  executes against, or the fee there is over the max fee the signers signed. The fee is
+  recomputed there, so an account funded to the cent when the proposal was created can fall
+  short, and a fee that rose past the signed max fee needs a new proposal. On devnet there is no faucet UI:
   `scripts/devnet-register-account.sh` mints a funding note to the account, which then has to be
   consumed.
 - **`GUARDIAN_EXECUTION_EXPIRATION_BEYOND_HORIZON` on a custom proposal.** The request scripts no

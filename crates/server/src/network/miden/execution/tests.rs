@@ -694,7 +694,7 @@ mod executor {
 
     use crate::delta_object::CosignerSignature;
     use crate::network::miden::execution::aborts::{
-        APPROVAL_EXPIRED, Abort, FEE_INSUFFICIENT_BALANCE,
+        APPROVAL_EXPIRED, Abort, FEE_EXCEEDS_MAX_FEE, FEE_INSUFFICIENT_BALANCE,
     };
     use crate::network::miden::execution::{MidenExecutor, StoredRequest};
     use crate::services::execute_proposal::{
@@ -1458,6 +1458,10 @@ mod executor {
             FEE_INSUFFICIENT_BALANCE,
             miden_standards::errors::standards::ERR_FEE_INSUFFICIENT_BALANCE.message()
         );
+        assert_eq!(
+            FEE_EXCEEDS_MAX_FEE,
+            miden_standards::errors::standards::ERR_FEE_EXCEEDS_MAX_FEE.message()
+        );
     }
 
     struct UnreachableProver;
@@ -1858,6 +1862,30 @@ mod executor {
     /// reports as an insufficient fee when a fee grows between proposal and execution.
     #[tokio::test]
     async fn an_unpayable_fee_aborts_as_guardian_reports_insufficient_fee() {
+        let error = signed_execution_abort(0, None).await;
+        assert_eq!(
+            Abort::of(&error),
+            Some(Abort::FeeInsufficientBalance),
+            "{error}"
+        );
+    }
+
+    /// A fee the account can pay, but over the max fee its signers signed, aborts the signed
+    /// execution after `pay_fee`. Guardian reports it as an insufficient fee rather than as a
+    /// request that does not execute.
+    #[tokio::test]
+    async fn a_fee_over_the_signed_max_fee_aborts_as_guardian_reports_insufficient_fee() {
+        let error = signed_execution_abort(1_000_000, Some(1)).await;
+        assert_eq!(Abort::of(&error), Some(Abort::FeeExceedsMaxFee), "{error}");
+    }
+
+    /// The abort of a signed transaction on a chain that charges a fee, of an account that holds
+    /// `balance` of the fee asset, with `max_fee` as the max fee its signers signed when one is
+    /// given.
+    async fn signed_execution_abort(
+        balance: u64,
+        max_fee: Option<u64>,
+    ) -> TransactionExecutorError {
         use miden_protocol::account::auth::AuthSecretKey;
         use miden_tx::auth::{BasicAuthenticator, SigningInputs, TransactionAuthenticator};
 
@@ -1873,12 +1901,16 @@ mod executor {
         )
         .with_account_type(AccountType::Public)
         .with_signature_scheme(SignatureScheme::Falcon);
-        let account = MultisigGuardianBuilder::new(config)
+        let mut account = MultisigGuardianBuilder::new(config)
             .build_existing()
             .unwrap();
         let fee_faucet = miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET
             .try_into()
             .unwrap();
+        if balance > 0 {
+            let funding = miden_protocol::asset::FungibleAsset::new(fee_faucet, balance).unwrap();
+            account.vault_mut().add_asset(funding.into()).unwrap();
+        }
         let mut chain = MockChainBuilder::with_accounts([account.clone()])
             .unwrap()
             .verification_base_fee(50)
@@ -1892,6 +1924,12 @@ mod executor {
         .with_conversion_info(
             miden_standards::account::auth::FeeConversionInfo::one_to_one(fee_faucet),
         );
+        let auth_args = match max_fee {
+            Some(max_fee) => auth_args.with_max_fee(
+                miden_protocol::asset::AssetAmount::new(max_fee).expect("a small amount is valid"),
+            ),
+            None => auth_args,
+        };
         let commitment = auth_args.to_commitment();
         let transaction = || {
             chain
@@ -1916,12 +1954,7 @@ mod executor {
             signed =
                 signed.add_signature(key.public_key().to_commitment().into(), message, signature);
         }
-        let error = signed.build().unwrap().execute().await.unwrap_err();
-        assert_eq!(
-            Abort::of(&error),
-            Some(Abort::FeeInsufficientBalance),
-            "{error}"
-        );
+        signed.build().unwrap().execute().await.unwrap_err()
     }
 
     #[tokio::test]

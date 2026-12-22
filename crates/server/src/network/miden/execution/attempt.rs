@@ -578,6 +578,10 @@ fn execution_failure(
             ExecutionFailureCode::InsufficientFee,
             "the account cannot pay the transaction fee at the reference block",
         ),
+        Some(Abort::FeeExceedsMaxFee) => ExecutionFailure::new(
+            ExecutionFailureCode::InsufficientFee,
+            "the transaction fee at the reference block exceeds the max fee the signers signed",
+        ),
         None => ExecutionFailure::with_logged_cause(
             ExecutionFailureCode::BindingMismatch,
             "the stored request does not execute",
