@@ -84,7 +84,8 @@ use crate::keystore::{proposal_public_key_hex, word_from_hex};
 use crate::proposal::{Proposal, TransactionType, is_builtin_proposal_type};
 use crate::transaction::{
     ProposalBuilder, ProposalCheck, ProposalDraft, ProposalOptions,
-    deserialize_transaction_request, execute_for_summary_at_tip, proposal_auth_args, word_to_hex,
+    deserialize_transaction_request, ensure_max_fee_declared, execute_for_summary_at_tip,
+    proposal_auth_args, word_to_hex,
 };
 
 impl MultisigClient {
@@ -172,24 +173,11 @@ impl MultisigClient {
         Ok(())
     }
 
-    /// Whether the account has moved past a proposal: its nonce is at or below the account's,
-    /// unless the account is there because this client recorded the proposal's transaction as
-    /// pending, which is still in flight.
-    async fn is_superseded(&self, proposal: &Proposal, current_nonce: u64) -> bool {
-        proposal.nonce <= current_nonce
-            && !matches!(
-                self.pending_execution_transaction_id(&proposal.id).await,
-                Ok(Some(_))
-            )
-    }
-
     /// Lists pending proposals for the current account.
     ///
     /// Proposals whose nonce is not above the committed account nonce are
     /// skipped: they have already been executed or superseded, but GUARDIAN may
-    /// still report them pending until canonicalization prunes them. A proposal
-    /// whose transaction this client recorded as pending stays listed while it
-    /// is in flight.
+    /// still report them pending until canonicalization prunes them.
     ///
     /// Every listed proposal's metadata is checked against its signed summary
     /// and the outcome is recorded in [`Proposal::verification`]. One that
@@ -226,7 +214,7 @@ impl MultisigClient {
             Self::ensure_proposal_account_id(&delta.account_id, &account_id)?;
             let proposal = Proposal::from(delta)?;
 
-            if self.is_superseded(&proposal, current_nonce).await {
+            if proposal.nonce <= current_nonce {
                 continue;
             }
             proposals.push(proposal);
@@ -305,7 +293,7 @@ impl MultisigClient {
                 }
             };
 
-            if self.is_superseded(&proposal, current_nonce).await {
+            if proposal.nonce <= current_nonce {
                 continue;
             }
             parsed.push(proposal);
@@ -551,6 +539,10 @@ impl MultisigClient {
     /// `TransactionRequest`; `proposal_type` is a free-form, non-empty label
     /// that MUST NOT collide with a built-in type. The integration keeps its own
     /// recipe to execute later via `prepare_custom_execution`.
+    ///
+    /// The bytes are sent as given. A request Guardian is to execute must pin each input note
+    /// with the full code of its script, unless the script is from the standard library:
+    /// Guardian holds no code registry to read it from.
     pub async fn propose_custom_transaction(
         &mut self,
         transaction_request_bytes: &[u8],
@@ -616,7 +608,9 @@ impl MultisigClient {
 
         let tx_request = deserialize_transaction_request(transaction_request_bytes)?;
         let tx_summary =
-            execute_for_summary_at_tip(&mut self.miden_client, account_id, tx_request).await?;
+            execute_for_summary_at_tip(&mut self.miden_client, account_id, tx_request.clone())
+                .await?;
+        ensure_max_fee_declared(&tx_request, &tx_summary)?;
 
         let required_signatures = account.threshold()? as usize;
 
@@ -1109,7 +1103,8 @@ mod tests {
     use miden_protocol::account::AccountStoragePatch;
     use miden_protocol::account::delta::{AccountDelta, AccountVaultDelta};
     use miden_protocol::transaction::{
-        InputNotes, RawOutputNotes, TransactionSummary, TransactionSummaryUserParams,
+        InputNotes, RawOutputNotes, TransactionLogs, TransactionSummary,
+        TransactionSummaryUserParams,
     };
     use miden_protocol::{Felt, Word, ZERO};
 
@@ -1132,6 +1127,7 @@ mod tests {
             account_delta,
             InputNotes::new(Vec::new()).expect("empty input notes"),
             RawOutputNotes::new(Vec::new()).expect("empty output notes"),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             Word::default(),
             0,
@@ -1143,6 +1139,7 @@ mod tests {
                 ZERO,
                 ZERO,
             ]),
+            TransactionLogs::default(),
         )
     }
 

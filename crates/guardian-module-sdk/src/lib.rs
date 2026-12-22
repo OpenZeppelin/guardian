@@ -193,7 +193,7 @@ impl AccountStateProjection {
 }
 
 impl RawTransaction {
-    /// `encoding` of a Miden `TransactionSummary` in Miden's binary serialization.
+    /// `encoding` of a Miden `TransactionSummary` in the protobuf encoding of `miden-client-proto`.
     pub const MIDEN_TRANSACTION_SUMMARY: &str = "miden.transaction_summary";
 }
 

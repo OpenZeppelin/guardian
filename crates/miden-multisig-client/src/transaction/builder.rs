@@ -25,11 +25,13 @@ use crate::proposal::{P2ideHeights, Proposal, ProposalMetadata, TransactionType}
 use crate::signers::SignerSpec;
 use crate::utils::hex_body_eq;
 
+use super::note_script_code::NoteScriptCode;
+
 use super::{
     ProposalExecutionMode, build_p2id_transaction_request_with_expiration,
     build_update_guardian_transaction_request,
     build_update_procedure_threshold_transaction_request, build_update_signers_transaction_request,
-    execute_for_summary_at_tip, generate_salt, proposer_auth_args, word_to_hex,
+    generate_salt, proposer_auth_args, summary_with_max_fee, word_to_hex,
 };
 
 /// Builder for creating multisig transaction proposals.
@@ -363,9 +365,9 @@ impl ProposalBuilder {
             self.execution_mode.transaction_expiration_delta(),
         )?;
 
-        // Execute to get the TransactionSummary
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         // Build proposal metadata
         let signer_commitments_hex: Vec<String> = current_signers.iter().map(word_to_hex).collect();
@@ -465,8 +467,9 @@ impl ProposalBuilder {
             self.execution_mode.transaction_expiration_delta(),
         )?;
 
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         let signer_commitments_hex: Vec<String> = current_signers.iter().map(word_to_hex).collect();
 
@@ -573,9 +576,9 @@ impl ProposalBuilder {
             self.execution_mode.transaction_expiration_delta(),
         )?;
 
-        // Execute to get the TransactionSummary
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         // Build proposal metadata
         let signer_commitments_hex: Vec<String> = new_signers.iter().map(word_to_hex).collect();
@@ -663,9 +666,9 @@ impl ProposalBuilder {
             self.execution_mode.transaction_expiration_delta(),
         )?;
 
-        // Execute to get the TransactionSummary
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         // Build proposal metadata
         let metadata = ProposalMetadata {
@@ -746,6 +749,9 @@ impl ProposalBuilder {
         // reproduces, so the notes are authenticated here first.
         crate::transaction::ensure_notes_authenticated(miden_client, node_rpc, &fetched_notes)
             .await?;
+        if self.execution_mode == ProposalExecutionMode::GuardianExecutable {
+            NoteScriptCode::ensure_carried(&fetched_notes)?;
+        }
         let serialized_notes: Vec<crate::proposal::SerializedNote> = fetched_notes
             .iter()
             .map(crate::proposal::SerializedNote::from_note)
@@ -771,9 +777,9 @@ impl ProposalBuilder {
             }
         };
 
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         let note_ids_hex: Vec<String> = note_ids.iter().map(|id| id.to_hex()).collect();
         let metadata = ProposalMetadata {
@@ -872,9 +878,9 @@ impl ProposalBuilder {
             self.execution_mode.transaction_expiration_delta(),
         )?;
 
-        // Execute to get the TransactionSummary
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         // Build proposal metadata
         let metadata = ProposalMetadata {
@@ -948,8 +954,9 @@ impl ProposalBuilder {
             std::iter::empty(),
             self.execution_mode.transaction_expiration_delta(),
         )?;
+        let (tx_request, tx_summary) =
+            summary_with_max_fee(miden_client, account_id, tx_request, &auth_args).await?;
         let attachment = self.execution_mode.attachment(&tx_request);
-        let tx_summary = execute_for_summary_at_tip(miden_client, account_id, tx_request).await?;
 
         let metadata = ProposalMetadata {
             tx_summary_json: Some(tx_summary.to_json()),
@@ -1064,7 +1071,8 @@ mod tests {
     use miden_protocol::account::AccountStoragePatch;
     use miden_protocol::account::delta::{AccountDelta, AccountVaultDelta};
     use miden_protocol::transaction::{
-        InputNotes, RawOutputNotes, TransactionSummary, TransactionSummaryUserParams,
+        InputNotes, RawOutputNotes, TransactionLogs, TransactionSummary,
+        TransactionSummaryUserParams,
     };
     use miden_protocol::{Felt, ZERO};
 
@@ -1126,6 +1134,7 @@ mod tests {
             account_delta,
             InputNotes::new(Vec::new()).expect("empty input notes"),
             RawOutputNotes::new(Vec::new()).expect("empty output notes"),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             Word::default(),
             0,
@@ -1137,6 +1146,7 @@ mod tests {
                 ZERO,
                 ZERO,
             ]),
+            TransactionLogs::default(),
         );
 
         Proposal::new(
@@ -1184,7 +1194,7 @@ mod tests {
         use super::*;
         use crate::client::test_support::{guarded_multisig_account, p2id_note_for, test_wallet};
         use guardian_shared::SignatureScheme;
-        use miden_client::transaction::TransactionRequest;
+        use miden_client::transaction::{RequestAuthArgs, TransactionRequest};
         use miden_protocol::asset::FungibleAsset;
         use miden_protocol::block::BlockNumber;
         use miden_protocol::crypto::SequentialCommit;
@@ -1200,8 +1210,7 @@ mod tests {
         /// chain tip.
         fn assert_carries_auth_args(request: &TransactionRequest) {
             let commitment = auth_args().to_commitment();
-            assert_eq!(request.fee_conversion_salt(), None);
-            assert_eq!(*request.auth_arg(), Some(commitment));
+            assert_eq!(request.auth_args(), &RequestAuthArgs::Explicit(commitment));
             let preimage = request
                 .advice_map()
                 .get(&commitment)

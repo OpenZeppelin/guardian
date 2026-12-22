@@ -13,7 +13,6 @@ use miden_protocol::account::{Account, StoragePatchOperation, StorageSlotContent
 use miden_protocol::asset::Asset;
 use miden_protocol::note::{Note, NoteId, NoteType as MidenNoteType};
 use miden_protocol::transaction::{RawOutputNote, TransactionSummary};
-use miden_protocol::utils::serde::Serializable;
 use miden_standards::account::auth::AuthGuardedMultisig;
 use miden_standards::note::{P2idNoteStorage, P2ideNoteStorage, StandardNote, TxFeeNote};
 
@@ -240,6 +239,10 @@ impl ChainFee {
             max_amount: u64::from(verification_base_fee) * MAX_FEE_VERIFICATION_CYCLES,
         }
     }
+
+    pub fn faucet_id(&self) -> AccountId {
+        self.faucet
+    }
 }
 
 fn tx_fee_notes(summary: &TransactionSummary) -> impl Iterator<Item = &Note> {
@@ -363,7 +366,7 @@ pub fn module_transaction_of(
     };
     Ok(crate::network::ModuleTransaction {
         projection: projection_from_summary(summary, fee_note)?,
-        raw_tx_summary: summary.to_bytes(),
+        raw_tx_summary: guardian_shared::protobuf::ProtocolMessage::encode(summary),
     })
 }
 
@@ -691,10 +694,12 @@ mod tests {
             delta,
             InputNotes::new(vec![]).unwrap(),
             RawOutputNotes::new(vec![]).unwrap(),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(100u32),
             Word::default(),
             expiration_delta,
             Default::default(),
+            miden_protocol::transaction::TransactionLogs::default(),
         )
     }
 
@@ -750,10 +755,12 @@ mod tests {
             .unwrap(),
             InputNotes::new(vec![]).unwrap(),
             RawOutputNotes::new(notes).unwrap(),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(BLOCK),
             Word::default(),
             0,
             Default::default(),
+            miden_protocol::transaction::TransactionLogs::default(),
         )
     }
 
@@ -1017,10 +1024,12 @@ mod tests {
             open.account_delta().clone(),
             open.input_notes().clone(),
             open.output_notes().clone(),
+            open.code_patch().clone(),
             open.block_number(),
             Word::default(),
             0,
             TransactionSummaryUserParams::new(user_params),
+            miden_protocol::transaction::TransactionLogs::default(),
         );
         assert_eq!(
             projection_from_summary(&approved_until, None)

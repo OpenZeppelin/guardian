@@ -659,6 +659,36 @@ mod tests {
 
     #[async_trait::async_trait]
     impl miden_client::rpc::NodeRpcClient for PaginationCappedNode {
+        async fn get_code_witnesses(
+            &self,
+            code_tree_root: miden_client::rpc::CodeTreeRoot,
+            procedure_roots: &[miden_client::rpc::ProcedureRoot],
+        ) -> std::result::Result<Vec<miden_client::rpc::CodeWitness>, RpcError> {
+            self.inner
+                .get_code_witnesses(code_tree_root, procedure_roots)
+                .await
+        }
+
+        async fn subscribe_blocks(
+            &self,
+            block_from: BlockNumber,
+        ) -> std::result::Result<
+            miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedBlock>,
+            RpcError,
+        > {
+            self.inner.subscribe_blocks(block_from).await
+        }
+
+        async fn subscribe_proofs(
+            &self,
+            block_from: BlockNumber,
+        ) -> std::result::Result<
+            miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedProof>,
+            RpcError,
+        > {
+            self.inner.subscribe_proofs(block_from).await
+        }
+
         async fn sync_notes(
             &self,
             block_from: BlockNumber,
@@ -712,6 +742,14 @@ mod tests {
                 .await
         }
 
+        async fn sync_code_registry(
+            &self,
+            block_from: Option<BlockNumber>,
+            block_to: BlockNumber,
+        ) -> std::result::Result<miden_protocol::block::BlockCodePatch, RpcError> {
+            self.inner.sync_code_registry(block_from, block_to).await
+        }
+
         async fn sync_chain_mmr(
             &self,
             current_block_height: BlockNumber,
@@ -719,16 +757,6 @@ mod tests {
         ) -> std::result::Result<miden_client::rpc::domain::sync::ChainMmrInfo, RpcError> {
             self.inner
                 .sync_chain_mmr(current_block_height, upper_bound)
-                .await
-        }
-
-        async fn sync_chain_mmr_v2(
-            &self,
-            current_block_height: BlockNumber,
-            upper_bound: miden_client::rpc::domain::sync::SyncTarget,
-        ) -> std::result::Result<miden_client::rpc::domain::sync::ChainMmrInfo, RpcError> {
-            self.inner
-                .sync_chain_mmr_v2(current_block_height, upper_bound)
                 .await
         }
 
@@ -748,11 +776,19 @@ mod tests {
                 .await
         }
 
-        fn has_genesis_commitment(&self) -> Option<miden_protocol::Word> {
-            self.inner.has_genesis_commitment()
+        async fn get_genesis_block_header(
+            &self,
+        ) -> std::result::Result<
+            (
+                miden_protocol::block::BlockHeader,
+                miden_protocol::protocol_config::ProtocolConfig,
+            ),
+            RpcError,
+        > {
+            self.inner.get_genesis_block_header().await
         }
 
-        fn has_rpc_limits(&self) -> Option<miden_client::rpc::domain::limits::RpcLimits> {
+        fn has_rpc_limits(&self) -> Option<miden_client::rpc::RpcLimits> {
             self.inner.has_rpc_limits()
         }
 
@@ -764,11 +800,11 @@ mod tests {
 
         async fn get_rpc_limits(
             &self,
-        ) -> std::result::Result<miden_client::rpc::domain::limits::RpcLimits, RpcError> {
+        ) -> std::result::Result<miden_client::rpc::RpcLimits, RpcError> {
             self.inner.get_rpc_limits().await
         }
 
-        async fn set_rpc_limits(&self, limits: miden_client::rpc::domain::limits::RpcLimits) {
+        async fn set_rpc_limits(&self, limits: miden_client::rpc::RpcLimits) {
             self.inner.set_rpc_limits(limits).await;
         }
 
@@ -851,6 +887,17 @@ mod tests {
             &self,
             _root: miden_protocol::Word,
         ) -> std::result::Result<Option<miden_protocol::note::NoteScript>, RpcError> {
+            unimplemented!("not exercised by the backfill tests")
+        }
+
+        async fn get_transaction_logs(
+            &self,
+            _account_id: miden_protocol::account::AccountId,
+            _transaction_id: miden_protocol::transaction::TransactionId,
+        ) -> std::result::Result<
+            Option<miden_client::rpc::domain::transaction::TransactionLogsInfo>,
+            RpcError,
+        > {
             unimplemented!("not exercised by the backfill tests")
         }
 

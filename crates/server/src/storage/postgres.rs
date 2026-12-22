@@ -1121,6 +1121,7 @@ where
             deltas::status_kind.eq(status_kind),
             deltas::status_timestamp.eq(status_timestamp),
             deltas::new_commitment.eq(&delta.new_commitment),
+            deltas::delta_payload.eq(&delta.delta_payload),
         ))
         .execute(conn)
         .await?;

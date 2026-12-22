@@ -16,6 +16,7 @@ type AccountAuthBindingResult = StdResult<Option<crate::network::AuthBinding>, S
 type ExtractGuardianCommitmentResult = StdResult<Option<String>, String>;
 type OnChainGuardianBindingResult = StdResult<crate::network::OnChainGuardianBinding, String>;
 type TransactionSearchResult = StdResult<crate::network::TransactionSearch, String>;
+type SettleFeeFromChainResult = StdResult<Option<crate::network::SettledDelta>, String>;
 type AccountNonceResult = StdResult<Option<u64>, String>;
 type PullDeltasResult = StdResult<Vec<DeltaObject>, String>;
 type GetMetadataResult = StdResult<Option<crate::metadata::AccountMetadata>, String>;
@@ -50,6 +51,9 @@ pub struct MockNetworkClient {
     pub find_transaction_ending_at_responses: Arc<StdMutex<Vec<TransactionSearchResult>>>,
     /// `(account_id, final_state_commitment, from_block)` per search.
     pub find_transaction_ending_at_calls: Arc<StdMutex<Vec<(String, String, u32)>>>,
+    pub settle_fee_from_chain_responses: Arc<StdMutex<Vec<SettleFeeFromChainResult>>>,
+    /// `(account_id, prev_commitment, on_chain_commitment)` per settlement.
+    pub settle_fee_from_chain_calls: Arc<StdMutex<Vec<(String, String, String)>>>,
     pub account_nonce_responses: Arc<StdMutex<Vec<AccountNonceResult>>>,
     pub module_account_view: Arc<StdMutex<Option<guardian_module_sdk::AccountView>>>,
     pub module_projection: Arc<StdMutex<Option<guardian_module_sdk::MidenTransaction>>>,
@@ -176,6 +180,23 @@ impl MockNetworkClient {
             .unwrap()
             .push(response);
         self
+    }
+
+    /// Queue one `settle_fee_from_chain` answer (LIFO). The default with an
+    /// empty queue is the trait default: nothing settled.
+    pub fn with_settle_fee_from_chain(
+        self,
+        response: StdResult<Option<crate::network::SettledDelta>, String>,
+    ) -> Self {
+        self.settle_fee_from_chain_responses
+            .lock()
+            .unwrap()
+            .push(response);
+        self
+    }
+
+    pub fn get_settle_fee_from_chain_calls(&self) -> Vec<(String, String, String)> {
+        self.settle_fee_from_chain_calls.lock().unwrap().clone()
     }
 
     pub fn get_find_transaction_ending_at_calls(&self) -> Vec<(String, String, u32)> {
@@ -530,6 +551,27 @@ impl NetworkClient for MockNetworkClient {
                 found_in_block: None,
                 resume_from_block: from_block,
             }))
+    }
+
+    async fn settle_fee_from_chain(
+        &self,
+        account_id: &str,
+        prev_commitment: &str,
+        _prev_state_json: &serde_json::Value,
+        _delta_payload: &serde_json::Value,
+        on_chain_commitment: &str,
+        _read_mode: crate::network::RpcReadMode,
+    ) -> StdResult<Option<crate::network::SettledDelta>, String> {
+        self.settle_fee_from_chain_calls.lock().unwrap().push((
+            account_id.to_string(),
+            prev_commitment.to_string(),
+            on_chain_commitment.to_string(),
+        ));
+        self.settle_fee_from_chain_responses
+            .lock()
+            .unwrap()
+            .pop()
+            .unwrap_or(Ok(None))
     }
 
     fn account_nonce(&self, _state_json: &serde_json::Value) -> StdResult<Option<u64>, String> {

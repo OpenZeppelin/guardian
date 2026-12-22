@@ -405,7 +405,7 @@ and a freshly parsed or imported proposal is `Unchecked`.
 `Failed { retryable: true }` means the re-execution hit a transient node
 error and the proposal may verify on the next listing; `retryable: false`
 means it cannot be reproduced (tampered metadata, for example) and has to
-be re-proposed. A proposal whose GUARDIAN execution this client recorded counts as verified while its transaction is pending and its metadata is the one it was verified with when recorded; other metadata is rebuilt and fails. Verification is deliberately
+be re-proposed. Verification is deliberately
 not part of `ProposalStatus`: a fully signed proposal can be dead, so
 `Ready` keeps meaning "threshold met" and `proposal.is_actionable()`
 answers "verified and ready". `sign_proposal` and `execute_proposal`
@@ -495,42 +495,33 @@ if execution.state == ExecutionState::Failed {
 }
 ```
 
-Before the request, `request_guardian_execution` records the proposal's transaction as pending in
-the Miden client's store (`Client::insert_pending_transaction`),
-when the store holds the account at the proposal's base state. The account and its notes, private
-output notes included, then already show it, and a sync commits it once it lands. Its ID is kept
-in the store's settings under the proposal, and `pending_execution_transaction_id(&proposal_id)`
-returns it, or `None`. A failure to record, such as an unreachable Miden node, is logged and the
-request goes on without it.
+`request_guardian_execution` returns a `RequestedExecution { execution, tracking }`. Before it
+contacts Guardian it saves the transaction in the client's Miden store as expected, under the
+commitment of the signed summary (the proposal id). The store reserves the transaction's input
+notes and leaves the account unchanged; a later `sync` finds the transaction in a block, keeps
+it under its real ID and derives the account's new state from the summary and the fee the
+transaction logged. `tracking` says whether the store expects it:
 
-When the request fails, a request that never reached Guardian because the client could not connect,
-and a client-error refusal Guardian answered, other than a busy one, roll back the transaction this
-request recorded and return their error. Any other failure (a lost answer, a server error, a busy
-refusal) may have started the execution, and a pending transaction an earlier request left may still
-land: the pending transaction stays and the request fails with
-`MultisigError::GuardianExecutionInDoubt { proposal_id, pending_transaction_id, cause }`. Guardian
-reporting no execution of the proposal does not settle it, since a request still on its way can
-start one later. Guardian numbers the attempts of a proposal's execution, and the request keeps the
-attempt it was answered with; a retry that provably started nothing (it never reached Guardian, or
-was refused) keeps the previous one. A request that cannot read or clear the attempt an earlier
-request kept fails without contacting Guardian. `wait_for_guardian_execution` rolls the pending transaction
-back when it finds that attempt, or a later one, `failed`. An earlier attempt's failure, or one when
-no attempt is known (the request's answer never arrived, or the server does not report attempts),
-keeps it: request the execution again, which reports its attempt, or discard it once the app knows
-it cannot land. An app that polls `execution_status` itself passes a `failed`
-execution to `discard_failed_execution(&execution)`, which applies the same rule, and calls
-`discard_pending_execution(&proposal_id)` once it otherwise knows the transaction cannot land. Both
-return whether they rolled a pending transaction back and an error if the rollback fails, while a
-rollback the request or the wait makes is only logged.
+- `ExecutionTracking::Expected { transaction_id }`: the account awaits the transaction and
+  starts no other one until it commits, its approval expires, or the client stops expecting it.
+  A request for another proposal meanwhile fails with
+  `MultisigError::AccountAwaitsTransaction { account_id, transaction_id }` before Guardian is
+  contacted.
+- `ExecutionTracking::Untracked(UntrackedExecution::NoApprovalExpiration)`: the summary sets no
+  approval expiration, so nothing would bound the wait.
+- `ExecutionTracking::Untracked(UntrackedExecution::AccountNotAtProposalBase)`: the store's
+  account is not at the state Guardian pinned the proposal to.
 
-The pending transaction stays until it commits, is rolled back, or the proposal's approval window
-expires. `sync_from_guardian` settles a leftover one once the chain holds Guardian's canonical
-state at another commitment and a nonce at or above its own: at its nonce another transaction
-landed instead, so it is rolled back; past it, the chain is synced first, which commits it if it
-landed, and it is rolled back only if still pending.
+An untracked execution is still requested; the client learns its outcome from Guardian on a
+later `sync`. Only the client that requests the execution expects the transaction.
+`expected_execution_transaction_id(&proposal_id)` returns the ID while the store expects it, and
+`stop_expecting_execution(&proposal_id)` marks it stale, which frees the account and the notes
+and returns whether one was expected. A stale transaction that lands after all is still
+committed by a sync. The client stops expecting on its own when Guardian refuses the request
+and when `wait_for_guardian_execution` returns a `failed` execution.
 
 `execution_status(&proposal_id)` reads the latest execution once and `current_execution()` the
-account's in-flight one. `wait_for_guardian_execution` only reads: it polls until the execution
+account's in-flight one. `wait_for_guardian_execution` requests nothing: it polls until the execution
 is `committed` or `failed`, backing off from 1 s to 10 s, retries reads that fail with a
 retryable or transport error (honouring the server's retry-after hint), returns any other error,
 and gives up after 15 minutes with `MultisigError::GuardianExecutionWaitTimedOut`, which carries
@@ -644,7 +635,7 @@ use miden_protocol::note::NoteType;
 client.sync().await?;
 let salt = generate_salt();
 let auth_args = client.multisig_auth_args(salt, None, None).await?;
-let mut request = build_p2id_transaction_request(
+let request = build_p2id_transaction_request(
     account.inner(),
     recipient,
     vec![asset],
@@ -653,6 +644,9 @@ let mut request = build_p2id_transaction_request(
     &auth_args,
     std::iter::empty(),
 )?;
+// On a chain that charges a fee, the request has to bind the max fee the cosigners
+// sign; `propose_custom_transaction` refuses one that does not with `MaxFeeNotDeclared`.
+let request = client.bind_max_fee(request, &auth_args).await?;
 let proposal = client.propose_custom_transaction(&request.to_bytes(), "b2agg").await?;
 let bound_block_num = proposal.tx_summary.block_number();
 
@@ -664,8 +658,12 @@ let bound_block_num = proposal.tx_summary.block_number();
 // signed commitment *before* the GUARDIAN ack, re-executing at the chain tip;
 // `submit_transaction` executes at the tip too. Both work because the request
 // declares the block it binds (`TransactionRequestBuilderExt::multisig_auth_args`
-// does this), and refuse one that does not with `BoundBlockNotDeclared`.
-let auth_args = client.multisig_auth_args(salt, Some(bound_block_num), None).await?;
+// does this), and refuse one that does not with `BoundBlockNotDeclared`. The rebuild
+// binds the max fee the proposal's summary signed, not a new estimate.
+let auth_args = client
+    .multisig_auth_args(salt, Some(bound_block_num), None)
+    .await?
+    .with_max_fee_from_summary(&proposal.tx_summary)?;
 let mut request = build_p2id_transaction_request(
     account.inner(), recipient, vec![asset], NoteType::Public, P2ideHeights::default(),
     &auth_args, std::iter::empty(),
@@ -696,6 +694,17 @@ block) is opt-in through `ProposalOptions::approval_expiration_delta` on
 `propose_transaction_with_options`, or the third argument of
 `multisig_auth_args` for a custom request; a rebuild reads the expiration the
 summary binds back with `summary_approval_expiration_block_num`.
+
+On the Miden 1.0 line the node serves a public note with only the root of its
+script, and Guardian executes from the stored request alone, with no code
+registry to read the code from. Scripts from the standard library (P2ID and the
+like) need nothing; a note with any other script must reach Guardian with its
+code. The SDK refuses a Guardian-executable `consume_notes` proposal whose
+note carries only the root of such a script with
+`MultisigError::ConsumeNoteScriptCodeMissing`; the proposal can still be created
+self-executed, where the executing client reads the code from its own registry.
+A custom request is not checked: the bytes are sent as given, so the request
+must pin each input note with the full code of its script.
 
 ## Delta History
 
@@ -889,6 +898,7 @@ All five errors below carry a stable, cross-SDK string code via
 | `ConsumeNotesMetadataOversize { limit, actual }` | `consume_notes_metadata_oversize` | v2 metadata serialization exceeds 256 KiB at creation |
 | `LegacyConsumeNotesNoteMissing { note_id }` | `consume_notes_legacy_note_missing` | v1 path: local store does not contain the referenced note |
 | `ConsumeNoteNotAuthenticated { note_id, reason }` | `consume_notes_note_not_authenticated` | A note could not be authenticated: not committed on chain yet, the node served no proof, the import failed, or the store could not verify it after a sync |
+| `ConsumeNoteScriptCodeMissing { note_id, script_root }` | `consume_notes_note_script_code_missing` | Guardian-executable proposal: a note's script holds only its root and is not from the standard library, so Guardian could not run it |
 
 ### Cut-over policy
 

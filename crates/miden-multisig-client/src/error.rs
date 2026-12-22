@@ -1,10 +1,10 @@
 //! Error types for the multisig client SDK.
 
 use miden_client::rpc::{GrpcError, RpcError};
+use miden_protocol::Word;
 use miden_protocol::account::AccountId;
 use miden_protocol::block::BlockNumber;
 use miden_protocol::note::NoteId;
-use miden_protocol::transaction::TransactionId;
 use thiserror::Error;
 
 /// Result type alias for multisig operations.
@@ -94,6 +94,20 @@ pub enum MultisigError {
     )]
     ProposalNotHeldLocally { proposal_id: String },
 
+    /// The account already awaits the transaction of another GUARDIAN execution, so the
+    /// client's Miden store cannot expect a second one from the same account state. Wait for
+    /// that execution, or stop expecting its transaction with
+    /// [`stop_expecting_execution`](crate::MultisigClient::stop_expecting_execution).
+    /// `transaction_id` is the id of the proposal whose transaction is awaited.
+    #[error(
+        "account {account_id} awaits the transaction {transaction_id} of another GUARDIAN \
+         execution: wait for it, or stop expecting it before requesting this one"
+    )]
+    AccountAwaitsTransaction {
+        account_id: AccountId,
+        transaction_id: miden_client::transaction::TransactionId,
+    },
+
     /// [`wait_for_guardian_execution`](crate::MultisigClient::wait_for_guardian_execution)
     /// reached its deadline before the execution finished. `last_observed` is the last execution
     /// it read, if any read succeeded; the execution itself keeps running.
@@ -102,24 +116,6 @@ pub enum MultisigError {
         proposal_id: String,
         deadline: std::time::Duration,
         last_observed: Option<Box<guardian_client::ProposalExecution>>,
-    },
-
-    /// A GUARDIAN execution request failed in a way that may have started an execution: its
-    /// answer was lost, or GUARDIAN was busy. The proposal's transaction stays recorded as pending
-    /// in the Miden store: follow the execution with
-    /// [`execution_status`](crate::MultisigClient::execution_status), and roll the transaction back
-    /// with [`discard_pending_execution`](crate::MultisigClient::discard_pending_execution) once
-    /// the app decides it can no longer land. `cause` is the request's error, as the request would
-    /// report it. Mirrors the TypeScript SDK's `GuardianExecutionInDoubtError`.
-    #[error(
-        "GUARDIAN may be executing proposal {proposal_id}: the request failed, so transaction \
-         {pending_transaction_id} stays pending"
-    )]
-    GuardianExecutionInDoubt {
-        proposal_id: String,
-        pending_transaction_id: TransactionId,
-        #[source]
-        cause: Box<MultisigError>,
     },
 
     /// Miden client error.
@@ -167,6 +163,17 @@ pub enum MultisigError {
          .block_numbers([{bound_block_num}])"
     )]
     BoundBlockNotDeclared { bound_block_num: BlockNumber },
+
+    /// A custom transaction request sets no max fee in its multisig auth args on a chain
+    /// that charges one. The auth procedure would then estimate the fee on every
+    /// execution, so the summary would stop matching the one the cosigners signed as soon
+    /// as the chain's fee changes.
+    #[error(
+        "the transaction request sets no max fee in its multisig auth args, and the chain \
+         charges an estimated fee of {estimated_fee}; bind one with \
+         MultisigClient::bind_max_fee before serializing the request"
+    )]
+    MaxFeeNotDeclared { estimated_fee: u64 },
 
     /// The Miden client synced, and its node still has not produced the block
     /// a proposal binds, so the proposal cannot execute at this client's tip
@@ -351,6 +358,14 @@ pub enum MultisigError {
     /// an unauthenticated rebuild would never match it (issue #409).
     #[error("consume_notes: note {note_id} could not be authenticated: {reason}")]
     ConsumeNoteNotAuthenticated { note_id: NoteId, reason: String },
+
+    /// consume_notes: a note of a Guardian-executable proposal has a script that holds only
+    /// its root and is not from the standard library. Guardian executes from the stored
+    /// request alone and holds no code registry, so it could not run the script.
+    #[error(
+        "consume_notes: note {note_id} carries only the root {script_root} of its script, which Guardian cannot execute"
+    )]
+    ConsumeNoteScriptCodeMissing { note_id: NoteId, script_root: Word },
 }
 
 impl MultisigError {
@@ -368,7 +383,12 @@ impl MultisigError {
             Self::ConsumeNoteNotAuthenticated { .. } => {
                 Some("consume_notes_note_not_authenticated")
             }
+            Self::ConsumeNoteScriptCodeMissing { .. } => {
+                Some("consume_notes_note_script_code_missing")
+            }
+            Self::MaxFeeNotDeclared { .. } => Some("max_fee_not_declared"),
             Self::UnsupportedTransactionType(_) => Some("unsupported_transaction_type"),
+            Self::AccountAwaitsTransaction { .. } => Some("account_awaits_transaction"),
             _ => None,
         }
     }

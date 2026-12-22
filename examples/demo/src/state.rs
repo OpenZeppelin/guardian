@@ -7,6 +7,7 @@ use miden_multisig_client::{
 };
 use miden_protocol::account::AccountId;
 use miden_protocol::address::NetworkId;
+use miden_protocol::asset::AssetAmount;
 use miden_protocol::block::BlockNumber;
 use miden_protocol::note::NoteType;
 use miden_protocol::Word;
@@ -25,6 +26,8 @@ pub struct CustomProposalRecipe {
     pub salt: Word,
     /// The block the signed summary binds: the proposal's `bound_block_num`.
     pub bound_block_num: BlockNumber,
+    /// The max fee the signed summary binds.
+    pub max_fee: AssetAmount,
 }
 
 /// Simplified session state using the MultisigClient SDK.

@@ -260,12 +260,48 @@ pub async fn serve(node: ScriptedNode) -> String {
         .await
         .expect("an ephemeral local port must bind");
     let address = listener.local_addr().expect("bound socket has an address");
+    let node = Arc::new(node);
     tokio::spawn(
         tonic::transport::Server::builder()
-            .add_service(rpc::node_service_server::NodeServiceServer::new(node))
+            .add_service(rpc::node_service_server::NodeServiceServer::from_arc(
+                node.clone(),
+            ))
+            .add_service(ScriptedV2Service(node))
             .serve_with_incoming(tonic::transport::server::TcpIncoming::from(listener)),
     );
     format!("http://{address}")
+}
+
+/// The `miden.node.v2` service of a scripted node, which the Miden client calls. Every call
+/// follows the node's failure script, and is unimplemented once the script is spent.
+#[derive(Clone)]
+struct ScriptedV2Service(Arc<ScriptedNode>);
+
+impl tonic::server::NamedService for ScriptedV2Service {
+    const NAME: &'static str = "miden.node.v2.NodeService";
+}
+
+impl tonic::codegen::Service<tonic::codegen::http::Request<tonic::body::Body>>
+    for ScriptedV2Service
+{
+    type Response = tonic::codegen::http::Response<tonic::body::Body>;
+    type Error = std::convert::Infallible;
+    type Future = tonic::codegen::BoxFuture<Self::Response, Self::Error>;
+
+    fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, _: tonic::codegen::http::Request<tonic::body::Body>) -> Self::Future {
+        let node = self.0.clone();
+        Box::pin(async move {
+            let status = match node.scripted_failure().await {
+                Err(status) => status,
+                Ok(()) => tonic::Status::unimplemented("scripted node"),
+            };
+            Ok(status.into_http())
+        })
+    }
 }
 
 #[tonic::async_trait]
@@ -483,6 +519,13 @@ impl rpc::node_service_server::NodeService for ScriptedNode {
         _: tonic::Request<rpc::GetTransactionEncryptionKeyRequest>,
     ) -> std::result::Result<tonic::Response<rpc::GetTransactionEncryptionKeyResponse>, tonic::Status>
     {
+        Err(tonic::Status::unimplemented("scripted node"))
+    }
+
+    async fn get_transaction_logs(
+        &self,
+        _: tonic::Request<rpc::GetTransactionLogsRequest>,
+    ) -> std::result::Result<tonic::Response<rpc::GetTransactionLogsResponse>, tonic::Status> {
         Err(tonic::Status::unimplemented("scripted node"))
     }
 

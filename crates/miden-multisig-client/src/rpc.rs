@@ -12,23 +12,27 @@ use miden_client::note_transport::{
 };
 use miden_client::rpc::domain::account::{AccountProof, GetAccountRequest};
 use miden_client::rpc::domain::account_vault::AccountVaultInfo;
-use miden_client::rpc::domain::limits::RpcLimits;
+use miden_client::rpc::domain::block::{SubscribedBlock, SubscribedProof};
 use miden_client::rpc::domain::note::{FetchedNote, SyncNotesBlock};
 use miden_client::rpc::domain::nullifier::NullifierUpdate;
 use miden_client::rpc::domain::storage_map::StorageMapInfo;
 use miden_client::rpc::domain::sync::{ChainMmrInfo, SyncTarget};
-use miden_client::rpc::domain::transaction::TransactionRecord;
+use miden_client::rpc::domain::transaction::{TransactionLogsInfo, TransactionRecord};
 use miden_client::rpc::encryption::{AttestedTransactionEncryptionKey, SealedTransactionInputs};
-use miden_client::rpc::{GrpcError, NetworkNoteStatusInfo, NodeRpcClient, RpcError, RpcStatusInfo};
+use miden_client::rpc::{CodeTreeRoot, CodeWitness, ProcedureRoot, RpcStream};
+use miden_client::rpc::{
+    GrpcError, NetworkNoteStatusInfo, NodeRpcClient, RpcError, RpcLimits, RpcStatusInfo,
+};
 use miden_protocol::Word;
 use miden_protocol::account::AccountId;
 use miden_protocol::address::NetworkId;
 use miden_protocol::batch::{ProposedBatch, ProvenBatch};
-use miden_protocol::block::{BlockHeader, BlockNumber, SignedBlock};
+use miden_protocol::block::{BlockCodePatch, BlockHeader, BlockNumber, SignedBlock};
 use miden_protocol::crypto::merkle::mmr::MmrProof;
 use miden_protocol::note::NoteInclusionProof;
 use miden_protocol::note::{NoteId, NoteScript, NoteTag};
-use miden_protocol::transaction::ProvenTransaction;
+use miden_protocol::protocol_config::ProtocolConfig;
+use miden_protocol::transaction::{ProvenTransaction, TransactionId};
 use miden_protocol::vm::ExecutionProof;
 
 use crate::error::{MultisigError, Result, rpc_kind};
@@ -170,10 +174,7 @@ pub(crate) fn is_transient_multisig_error(error: &MultisigError) -> bool {
 
 /// `Connection` wraps endpoint parsing, TLS configuration, and actual
 /// connect failures indiscriminately; only the last class is worth another
-/// attempt, so the wrapped chain decides. The match stays exhaustive, so it
-/// still names `PaginationDidNotTerminate`, deprecated since miden-client
-/// 0.17.1.
-#[allow(deprecated)]
+/// attempt, so the wrapped chain decides.
 fn note_transport_link_evidence(cause: &(dyn Error + 'static)) -> StructuredEvidence {
     match cause.downcast_ref::<NoteTransportError>() {
         Some(NoteTransportError::Connection(inner)) => {
@@ -188,8 +189,7 @@ fn note_transport_link_evidence(cause: &(dyn Error + 'static)) -> StructuredEvid
             | NoteTransportError::Deserialization(_)
             | NoteTransportError::NoteDetailsMismatch { .. }
             | NoteTransportError::InvalidFetchedNote(_)
-            | NoteTransportError::UnrequestedTag(_)
-            | NoteTransportError::PaginationDidNotTerminate(_),
+            | NoteTransportError::UnrequestedTag(_),
         ) => StructuredEvidence::Permanent,
         Some(NoteTransportError::Network(_)) | None => StructuredEvidence::Indeterminate,
     }
@@ -252,8 +252,10 @@ impl NodeRpcClient for RetryingNodeRpcClient {
             .await
     }
 
-    fn has_genesis_commitment(&self) -> Option<Word> {
-        self.inner.has_genesis_commitment()
+    async fn get_genesis_block_header(
+        &self,
+    ) -> std::result::Result<(BlockHeader, ProtocolConfig), RpcError> {
+        self.execute(|| self.inner.get_genesis_block_header()).await
     }
 
     async fn get_transaction_encryption_key(
@@ -261,6 +263,35 @@ impl NodeRpcClient for RetryingNodeRpcClient {
     ) -> std::result::Result<AttestedTransactionEncryptionKey, RpcError> {
         self.execute(|| self.inner.get_transaction_encryption_key())
             .await
+    }
+
+    async fn get_code_witnesses(
+        &self,
+        code_tree_root: CodeTreeRoot,
+        procedure_roots: &[ProcedureRoot],
+    ) -> std::result::Result<Vec<CodeWitness>, RpcError> {
+        self.execute(|| {
+            self.inner
+                .get_code_witnesses(code_tree_root, procedure_roots)
+        })
+        .await
+    }
+
+    /// Never retried: a stream ends at its first error, and the caller resumes it from the
+    /// last block it read.
+    async fn subscribe_blocks(
+        &self,
+        block_from: BlockNumber,
+    ) -> std::result::Result<RpcStream<SubscribedBlock>, RpcError> {
+        self.inner.subscribe_blocks(block_from).await
+    }
+
+    /// Never retried, for the same reason as [`Self::subscribe_blocks`].
+    async fn subscribe_proofs(
+        &self,
+        block_from: BlockNumber,
+    ) -> std::result::Result<RpcStream<SubscribedProof>, RpcError> {
+        self.inner.subscribe_proofs(block_from).await
     }
 
     /// Never retried, regardless of the policy: re-sending a submission whose
@@ -344,6 +375,15 @@ impl NodeRpcClient for RetryingNodeRpcClient {
         self.execute(|| self.inner.get_notes_by_id(note_ids)).await
     }
 
+    async fn sync_code_registry(
+        &self,
+        block_from: Option<BlockNumber>,
+        block_to: BlockNumber,
+    ) -> std::result::Result<BlockCodePatch, RpcError> {
+        self.execute(|| self.inner.sync_code_registry(block_from, block_to))
+            .await
+    }
+
     async fn sync_chain_mmr(
         &self,
         current_block_height: BlockNumber,
@@ -351,18 +391,6 @@ impl NodeRpcClient for RetryingNodeRpcClient {
     ) -> std::result::Result<ChainMmrInfo, RpcError> {
         self.execute(|| self.inner.sync_chain_mmr(current_block_height, upper_bound))
             .await
-    }
-
-    async fn sync_chain_mmr_v2(
-        &self,
-        current_block_height: BlockNumber,
-        upper_bound: SyncTarget,
-    ) -> std::result::Result<ChainMmrInfo, RpcError> {
-        self.execute(|| {
-            self.inner
-                .sync_chain_mmr_v2(current_block_height, upper_bound)
-        })
-        .await
     }
 
     async fn sync_notes(
@@ -398,6 +426,15 @@ impl NodeRpcClient for RetryingNodeRpcClient {
         root: Word,
     ) -> std::result::Result<Option<NoteScript>, RpcError> {
         self.execute(|| self.inner.get_note_script_by_root(root))
+            .await
+    }
+
+    async fn get_transaction_logs(
+        &self,
+        account_id: AccountId,
+        transaction_id: TransactionId,
+    ) -> std::result::Result<Option<TransactionLogsInfo>, RpcError> {
+        self.execute(|| self.inner.get_transaction_logs(account_id, transaction_id))
             .await
     }
 
@@ -738,6 +775,37 @@ mod tests {
 
     #[async_trait::async_trait]
     impl NodeRpcClient for ScriptedNetworkIdInner {
+        async fn get_code_witnesses(
+            &self,
+            code_tree_root: miden_client::rpc::CodeTreeRoot,
+            procedure_roots: &[miden_client::rpc::ProcedureRoot],
+        ) -> std::result::Result<Vec<miden_client::rpc::CodeWitness>, RpcError> {
+            let _ = (code_tree_root, procedure_roots);
+            unimplemented!()
+        }
+
+        async fn subscribe_blocks(
+            &self,
+            block_from: BlockNumber,
+        ) -> std::result::Result<
+            miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedBlock>,
+            RpcError,
+        > {
+            let _ = block_from;
+            unimplemented!()
+        }
+
+        async fn subscribe_proofs(
+            &self,
+            block_from: BlockNumber,
+        ) -> std::result::Result<
+            miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedProof>,
+            RpcError,
+        > {
+            let _ = block_from;
+            unimplemented!()
+        }
+
         async fn get_network_id(&self) -> std::result::Result<NetworkId, RpcError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let remaining = self.failures_before_success.load(Ordering::SeqCst);
@@ -749,14 +817,16 @@ mod tests {
             Ok(NetworkId::Devnet)
         }
 
-        fn has_genesis_commitment(&self) -> Option<Word> {
-            None
-        }
         fn has_rpc_limits(&self) -> Option<RpcLimits> {
             None
         }
         async fn set_rpc_limits(&self, _: RpcLimits) {}
         async fn set_genesis_commitment(&self, _: Word) -> std::result::Result<(), RpcError> {
+            unimplemented!()
+        }
+        async fn get_genesis_block_header(
+            &self,
+        ) -> std::result::Result<(BlockHeader, ProtocolConfig), RpcError> {
             unimplemented!()
         }
         async fn get_transaction_encryption_key(
@@ -812,14 +882,14 @@ mod tests {
         ) -> std::result::Result<Vec<FetchedNote>, RpcError> {
             unimplemented!()
         }
-        async fn sync_chain_mmr(
+        async fn sync_code_registry(
             &self,
+            _: Option<BlockNumber>,
             _: BlockNumber,
-            _: SyncTarget,
-        ) -> std::result::Result<ChainMmrInfo, RpcError> {
+        ) -> std::result::Result<BlockCodePatch, RpcError> {
             unimplemented!()
         }
-        async fn sync_chain_mmr_v2(
+        async fn sync_chain_mmr(
             &self,
             _: BlockNumber,
             _: SyncTarget,
@@ -852,6 +922,13 @@ mod tests {
             &self,
             _: Word,
         ) -> std::result::Result<Option<NoteScript>, RpcError> {
+            unimplemented!()
+        }
+        async fn get_transaction_logs(
+            &self,
+            _: AccountId,
+            _: TransactionId,
+        ) -> std::result::Result<Option<TransactionLogsInfo>, RpcError> {
             unimplemented!()
         }
         async fn sync_storage_maps(

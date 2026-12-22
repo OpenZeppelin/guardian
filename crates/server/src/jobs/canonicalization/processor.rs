@@ -995,9 +995,10 @@ impl DeltasProcessorBase {
             return Ok(CandidateStep::Orphaned);
         }
 
+        let prev_state_json = Arc::new(current_state.state_json);
         let applied = {
             let client = self.state.network_client.clone();
-            let prev_state_json = current_state.state_json;
+            let prev_state_json = prev_state_json.clone();
             let delta_payload = Arc::new(delta.delta_payload.clone());
             crate::network::reconstructor()
                 .run_background(move || client.apply_delta(&prev_state_json, &delta_payload))
@@ -1101,20 +1102,40 @@ impl DeltasProcessorBase {
             // soon as the divergence is confirmed. The exception is a
             // Guardian-executed candidate whose transaction history shows it
             // landed before the account moved on: it is promoted instead.
+            // So is a candidate whose transaction landed paying a fee after
+            // the summary its signers signed: the chain's fee log settles it.
             Ok(StateVerification::Mismatch { on_chain }) if on_chain != delta.prev_commitment => {
                 if self
                     .executed_candidate_landed(&delta, &recomputed_commitment)
                     .await
                 {
-                    self.canonicalize_verified_delta(
-                        delta,
-                        applied,
-                        crate::storage::PromotableKind::Candidate,
-                        crate::metrics::labels::CandidateOutcome::Canonicalized,
-                    )
+                    return self
+                        .canonicalize_verified_delta(
+                            delta,
+                            applied,
+                            crate::storage::PromotableKind::Candidate,
+                            crate::metrics::labels::CandidateOutcome::Canonicalized,
+                        )
+                        .await
+                        .map(|()| CandidateStep::Processed);
+                }
+                match self
+                    .settle_fee_from_chain(&delta, &prev_state_json, &on_chain)
                     .await
-                } else {
-                    self.handle_diverged_candidate(delta, &on_chain).await
+                {
+                    Ok(Some(settled)) => {
+                        let mut delta = delta;
+                        delta.delta_payload = settled.delta_payload;
+                        self.canonicalize_verified_delta(
+                            delta,
+                            settled.applied,
+                            crate::storage::PromotableKind::Candidate,
+                            crate::metrics::labels::CandidateOutcome::Canonicalized,
+                        )
+                        .await
+                    }
+                    Ok(None) => self.handle_diverged_candidate(delta, &on_chain).await,
+                    Err(e) => self.handle_unverified_candidate(delta, &e).await,
                 }
             }
             // On-chain still shows the candidate's base state: the
@@ -1145,6 +1166,38 @@ impl DeltasProcessorBase {
             Err(e) => self.handle_unverified_candidate(delta, &e).await,
         };
         outcome.map(|()| CandidateStep::Processed)
+    }
+
+    /// The candidate settled with the fee its landed transaction paid, as the chain records it,
+    /// when the state it then leaves is `on_chain`. See
+    /// [`crate::network::NetworkClient::settle_fee_from_chain`].
+    async fn settle_fee_from_chain(
+        &self,
+        delta: &DeltaObject,
+        prev_state_json: &serde_json::Value,
+        on_chain: &str,
+    ) -> std::result::Result<Option<crate::network::SettledDelta>, String> {
+        let settled = self
+            .state
+            .network_client
+            .settle_fee_from_chain(
+                &delta.account_id,
+                &delta.prev_commitment,
+                prev_state_json,
+                &delta.delta_payload,
+                on_chain,
+                crate::network::RpcReadMode::SingleAttempt,
+            )
+            .await?;
+        if settled.is_some() {
+            tracing::info!(
+                account_id = %delta.account_id,
+                nonce = delta.nonce,
+                on_chain = %on_chain,
+                "Candidate settled with the fee its transaction logged on chain"
+            );
+        }
+        Ok(settled)
     }
 
     async fn process_recent_candidate(
@@ -3674,6 +3727,133 @@ mod tests {
                 .is_empty(),
             "only a Guardian-executed candidate is searched for in the account's history"
         );
+    }
+
+    #[tokio::test]
+    async fn a_candidate_whose_transaction_logged_its_fee_is_settled_and_canonicalized() {
+        // A client-executed transaction pays its fee after the summary its
+        // signers signed, so the chain holds neither the base nor the
+        // expected state. The fee the chain logged settles the candidate:
+        // it is promoted with the payload recording the fee, at the chain's
+        // commitment, instead of being counted as diverged.
+        let account_id = "0xtest_account";
+        let candidate = create_candidate_delta(account_id, 1);
+        let on_chain = "0xsettled_commitment";
+        let settled_payload = serde_json::json!({"paid_fee": {"amount": "126"}});
+
+        let storage = Arc::new(
+            MockStorageBackend::new()
+                .with_pull_candidate_deltas(Ok(vec![candidate.clone()]))
+                .with_pull_state(Ok(create_test_state(account_id)))
+                .with_pull_state(Ok(create_test_state(account_id)))
+                .with_pull_state(Ok(create_test_state(account_id)))
+                .with_submit_state(Ok(()))
+                .with_submit_delta(Ok(())),
+        );
+
+        let mock_network = Arc::new(
+            MockNetworkClient::new()
+                .with_apply_delta(Ok((
+                    serde_json::json!({"new": "state"}),
+                    "unsettled_commitment".to_string(),
+                )))
+                .with_verify_commitment(Ok(StateVerification::Mismatch {
+                    on_chain: on_chain.to_string(),
+                }))
+                .with_settle_fee_from_chain(Ok(Some(crate::network::SettledDelta {
+                    delta_payload: settled_payload.clone(),
+                    applied: AppliedState {
+                        state_json: serde_json::json!({"settled": "state"}),
+                        commitment: on_chain.to_string(),
+                        nonce: None,
+                        cosigners: Vec::new(),
+                        guardian_commitment: None,
+                    },
+                })))
+                .with_should_update_auth(Ok(None)),
+        );
+
+        let mock_metadata = MockMetadataStore::new()
+            .with_list_with_pending_candidates(Ok(vec![account_id.to_string()]))
+            .with_get(Ok(Some(create_test_metadata(account_id))))
+            .with_get(Ok(Some(create_test_metadata(account_id))))
+            .with_set(Ok(()));
+
+        let state = create_test_app_state_with_mocks(
+            storage.clone(),
+            mock_network.clone(),
+            Arc::new(mock_metadata),
+        );
+        let processor = DeltasProcessor::new(state, CanonicalizationConfig::default());
+
+        processor.process_all_accounts().await.unwrap();
+
+        assert_eq!(
+            mock_network.get_settle_fee_from_chain_calls(),
+            vec![(
+                account_id.to_string(),
+                candidate.prev_commitment.clone(),
+                on_chain.to_string()
+            )],
+        );
+        let states = storage.get_submit_state_calls();
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].commitment, on_chain);
+        let deltas = storage.get_submit_delta_calls();
+        let promoted = deltas.last().expect("the candidate is promoted");
+        assert!(promoted.status.is_canonical());
+        assert_eq!(promoted.delta_payload, settled_payload);
+        assert_eq!(promoted.new_commitment.as_deref(), Some(on_chain));
+    }
+
+    #[tokio::test]
+    async fn a_failed_fee_settlement_read_is_not_counted_as_divergence() {
+        // The chain could not be read to settle the fee: no observation
+        // was made, so the candidate is neither counted as diverged nor
+        // promoted.
+        let account_id = "0xtest_account";
+        let candidate = create_candidate_delta(account_id, 1);
+
+        let storage = Arc::new(
+            MockStorageBackend::new()
+                .with_pull_deltas_after(Ok(vec![candidate]))
+                .with_pull_state(Ok(create_test_state(account_id))),
+        );
+
+        let mock_network = MockNetworkClient::new()
+            .with_apply_delta(Ok((
+                serde_json::json!({"new": "state"}),
+                "new_commitment".to_string(),
+            )))
+            .with_verify_commitment(Ok(StateVerification::Mismatch {
+                on_chain: "0xsome_other_commitment".to_string(),
+            }))
+            .with_settle_fee_from_chain(Err("node unavailable".to_string()));
+
+        let mock_metadata = MockMetadataStore::new()
+            .with_list_with_pending_candidates(Ok(vec![account_id.to_string()]))
+            .with_get(Ok(Some(create_test_metadata(account_id))));
+        let metadata = Arc::new(mock_metadata);
+
+        let clock = Arc::new(MockClock::new(
+            Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 5).unwrap(),
+        ));
+        let state = create_test_app_state_with_clock(
+            storage.clone(),
+            Arc::new(mock_network),
+            metadata.clone(),
+            clock,
+        );
+        let config = CanonicalizationConfig::new(10, 18).with_submission_grace_period_seconds(600);
+        let processor = DeltasProcessor::new(state, config);
+
+        processor.process_all_accounts().await.unwrap();
+
+        assert!(storage.get_submit_state_calls().is_empty());
+        for (_, _, status) in storage.get_update_delta_status_calls() {
+            assert_eq!(status.divergence_count(), 0);
+            assert!(!status.is_retained());
+        }
     }
 
     #[tokio::test]

@@ -164,6 +164,24 @@ async fn a_node_behind_the_bound_block_is_reported_as_chain_behind() {
 }
 
 #[tokio::test]
+async fn the_data_store_offers_no_code_of_its_own_to_register() {
+    let f = fixture(3);
+    let view = build_chain_view(f.rpc.as_ref(), &tracked(&[]))
+        .await
+        .unwrap();
+    let store = ExecutionDataStore::new(f.wallet.clone(), view, f.rpc.clone(), &[]);
+    let absent_root =
+        miden_protocol::code::ProcedureRoot::from_raw(miden_protocol::Word::from([7u32; 4]));
+
+    let code = store
+        .get_code_to_register(BTreeSet::from([absent_root]))
+        .await
+        .unwrap();
+
+    assert!(code.is_empty());
+}
+
+#[tokio::test]
 async fn the_data_store_serves_only_the_attempt_reference_block_and_tracked_blocks() {
     let f = fixture(20);
     let view = build_chain_view(f.rpc.as_ref(), &tracked(&[2, 7]))
@@ -310,10 +328,10 @@ mod guarded_multisig {
     use miden_confidential_contracts::multisig_guardian::{
         MultisigGuardianBuilder, MultisigGuardianConfig,
     };
-    use miden_protocol::account::auth::AuthSecretKey;
+    use miden_protocol::account::auth::{AuthSecretKey, BoundSignature, SignatureKey};
     use miden_protocol::account::{Account, AccountType};
     use miden_protocol::crypto::SequentialCommit;
-    use miden_protocol::crypto::dsa::falcon512_poseidon2::SecretKey;
+    use miden_protocol::crypto::dsa::falcon512_eidos::SecretKey;
     use miden_protocol::transaction::{InputNotes, TransactionArgs, TransactionScript};
     use miden_protocol::{Felt, Word};
     use miden_standards::account::auth::{AuthGuardedMultisig, MultisigAuthArgs};
@@ -441,12 +459,13 @@ mod guarded_multisig {
         let signing = SigningInputs::TransactionSummary(Box::new(reproduced));
         let mut signed_args = tx_args(&proposal);
         for key in &proposal.cosigners {
-            let signature =
-                BasicAuthenticator::new(&[AuthSecretKey::Falcon512Poseidon2(key.clone())])
-                    .get_signature(key.public_key().to_commitment().into(), &signing)
-                    .await
-                    .expect("cosigner signs");
-            signed_args.add_signature(key.public_key().into(), message, signature);
+            let signature = BasicAuthenticator::new(&[AuthSecretKey::Falcon512Eidos(key.clone())])
+                .get_signature(key.public_key().to_commitment().into(), &signing)
+                .await
+                .expect("cosigner signs");
+            let key = SignatureKey::new(key.public_key().to_commitment().into(), message);
+            signed_args
+                .add_signature(BoundSignature::new(key, signature).expect("signature binds"));
         }
         let executor: TransactionExecutor<'_, '_, _, BasicAuthenticator> =
             TransactionExecutor::new(&store);
@@ -601,12 +620,13 @@ mod guarded_multisig {
         let signing = SigningInputs::TransactionSummary(Box::new(reproduced));
         let mut signed_args = tx_args(&proposal);
         for key in &proposal.cosigners {
-            let signature =
-                BasicAuthenticator::new(&[AuthSecretKey::Falcon512Poseidon2(key.clone())])
-                    .get_signature(key.public_key().to_commitment().into(), &signing)
-                    .await
-                    .expect("cosigner signs");
-            signed_args.add_signature(key.public_key().into(), message, signature);
+            let signature = BasicAuthenticator::new(&[AuthSecretKey::Falcon512Eidos(key.clone())])
+                .get_signature(key.public_key().to_commitment().into(), &signing)
+                .await
+                .expect("cosigner signs");
+            let key = SignatureKey::new(key.public_key().to_commitment().into(), message);
+            signed_args
+                .add_signature(BoundSignature::new(key, signature).expect("signature binds"));
         }
         let executor: TransactionExecutor<'_, '_, _, BasicAuthenticator> =
             TransactionExecutor::new(&store);
@@ -681,17 +701,19 @@ mod executor {
     };
     use miden_protocol::account::{Account, AccountType};
     use miden_protocol::crypto::SequentialCommit;
-    use miden_protocol::crypto::dsa::falcon512_poseidon2::SecretKey;
+    use miden_protocol::crypto::dsa::falcon512_eidos::SecretKey;
     use miden_protocol::note::Note;
     use miden_protocol::transaction::{TransactionScript, TransactionSummary};
-    use miden_protocol::utils::serde::{Deserializable, Serializable};
+    use miden_protocol::utils::serde::Serializable;
     use miden_protocol::{Felt, Word};
     use miden_standards::account::auth::{AuthGuardedMultisig, MultisigAuthArgs};
     use miden_standards::code_builder::CodeBuilder;
     use miden_tx::{LocalTransactionProver, TransactionExecutorError};
 
     use crate::delta_object::CosignerSignature;
-    use crate::network::miden::execution::aborts::{APPROVAL_EXPIRED, Abort, VAULT_SHORTFALL};
+    use crate::network::miden::execution::aborts::{
+        APPROVAL_EXPIRED, Abort, FEE_EXCEEDS_MAX_FEE, FEE_INSUFFICIENT_BALANCE,
+    };
     use crate::network::miden::execution::{MidenExecutor, StoredRequest};
     use crate::services::execute_proposal::{
         ExecutionAttempt, ExecutionInput, ProposalExecutor, SignatureSelection,
@@ -761,6 +783,165 @@ mod executor {
     }
 
     async fn proposal_expiring_after(declare_bound_block: bool, approval_blocks: u32) -> Proposal {
+        proposal_on_chain(declare_bound_block, approval_blocks, 0).await
+    }
+
+    /// A proposal on a chain that charges a fee, from an account that holds the fee asset.
+    async fn fee_paying_proposal() -> Proposal {
+        proposal_on_chain(true, 1_000, 50).await
+    }
+
+    /// The fee a network account's policy charges for a P2ID note sent to it.
+    const SPONSORED_FEE: u64 = 500;
+
+    /// A public network account that prices P2ID notes sent to it at [`SPONSORED_FEE`].
+    fn fee_charging_network_account() -> Account {
+        use miden_protocol::account::AccountBuilder;
+        use miden_standards::account::auth::AuthNetworkAccount;
+        use miden_standards::account::fees::{BasicConstantFeePolicy, FeePolicyManager};
+        use miden_standards::note::{FeeSponsorshipNote, P2idNote};
+
+        let policy = BasicConstantFeePolicy::new().with_fee(
+            P2idNote::script_root(),
+            miden_protocol::asset::AssetAmount::new(SPONSORED_FEE).unwrap(),
+        );
+        let fee_policy_manager = FeePolicyManager::builder()
+            .active_fee_policy(policy.into())
+            .fee_faucet_id(
+                miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET
+                    .try_into()
+                    .unwrap(),
+            )
+            .build();
+        let auth = AuthNetworkAccount::new(
+            BTreeSet::from([P2idNote::script_root(), FeeSponsorshipNote::script_root()]),
+            fee_policy_manager,
+        )
+        .unwrap();
+        AccountBuilder::new([2; 32])
+            .account_type(AccountType::Public)
+            .with_components(auth)
+            .build_existing()
+            .unwrap()
+    }
+
+    /// A proposal on a fee-charging chain whose transaction sends a P2ID note to a network
+    /// account, so paying the fee also funds a sponsorship note for that network note.
+    async fn sponsoring_proposal() -> Proposal {
+        use miden_protocol::asset::FungibleAsset;
+        use miden_protocol::note::{NoteType, PartialNote};
+        use miden_protocol::transaction::RawOutputNote;
+        use miden_standards::note::{NetworkAccountTarget, NoteExecutionHint, P2idNote};
+        use miden_standards::tx_script::SendNotesTransactionScript;
+
+        let cosigners: Vec<SecretKey> = (0..2).map(|_| SecretKey::new()).collect();
+        let commitments: Vec<Word> = cosigners
+            .iter()
+            .map(|key| key.public_key().to_commitment())
+            .collect();
+        let guardian = SecretKey::new();
+        let config =
+            MultisigGuardianConfig::new(2, commitments, guardian.public_key().to_commitment())
+                .with_account_type(AccountType::Public)
+                .with_signature_scheme(SignatureScheme::Falcon);
+        let (id, _vault, storage, code, nonce, _seed) = MultisigGuardianBuilder::new(config)
+            .build_existing()
+            .unwrap()
+            .into_parts();
+        let fee_faucet = miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET
+            .try_into()
+            .unwrap();
+        let payload = FungibleAsset::mock(50);
+        let vault = miden_protocol::asset::AssetVault::new(&[
+            FungibleAsset::new(fee_faucet, 1_000_000).unwrap().into(),
+            payload,
+        ])
+        .unwrap();
+        let account = Account::new_unchecked(id, vault, storage, code, nonce, None);
+
+        let target = fee_charging_network_account();
+        let network_note: Note = P2idNote::builder()
+            .sender(account.id())
+            .target(target.id())
+            .asset(payload)
+            .note_type(NoteType::Public)
+            .attachment(NetworkAccountTarget::new(target.id(), NoteExecutionHint::Always).unwrap())
+            .serial_number(Word::from([Felt::new_unchecked(3); 4]))
+            .build()
+            .unwrap()
+            .into();
+        let send = SendNotesTransactionScript::new(
+            &account.code().interface(account.id()),
+            &[PartialNote::from(network_note.clone())],
+        )
+        .unwrap();
+        let script = send.tx_script().clone();
+
+        let bound = BlockNumber::from(BOUND);
+        let auth_args = MultisigAuthArgs::new(bound, Word::from([Felt::new_unchecked(9); 4]))
+            .with_approval_expiration_delta(NonZeroU32::new(1_000).unwrap())
+            .unwrap()
+            .with_conversion_info(
+                miden_standards::account::auth::FeeConversionInfo::one_to_one(fee_faucet),
+            )
+            .with_max_fee(miden_protocol::asset::AssetAmount::new(100_000).unwrap());
+        let commitment = auth_args.to_commitment();
+
+        let mut chain = MockChainBuilder::with_accounts([account.clone(), target.clone()])
+            .unwrap()
+            .verification_base_fee(50)
+            .build()
+            .unwrap();
+        chain.prove_until_block(bound).unwrap();
+        let foreign_target = chain.get_foreign_account_inputs(target.clone()).unwrap();
+        let summary = match chain
+            .build_transaction(account.id())
+            .authenticator(None)
+            .foreign_accounts(vec![foreign_target])
+            .tx_script(script.clone())
+            .tx_script_args(send.tx_script_args())
+            .expected_output_note(RawOutputNote::Full(network_note.clone()))
+            .add_advice_map_entry(commitment, auth_args.to_elements())
+            .auth_args(commitment)
+            .build()
+            .unwrap()
+            .execute()
+            .await
+            .unwrap_err()
+        {
+            TransactionExecutorError::Unauthorized(summary) => *summary,
+            error => panic!("expected the unsigned abort: {error:?}"),
+        };
+
+        let request = TransactionRequestBuilder::new()
+            .custom_script(script.clone())
+            .script_arg(send.tx_script_args())
+            .expected_output_recipients(vec![network_note.recipient().clone()])
+            .block_numbers([bound])
+            .auth_args(&auth_args)
+            .build()
+            .unwrap();
+        let rpc = Arc::new(MockRpcApi::new(chain));
+        rpc.advance_blocks(60);
+        Proposal {
+            account,
+            cosigners,
+            guardian,
+            request_bytes: miden_client_proto::encode(&request),
+            summary,
+            rpc,
+            script,
+            auth_commitment: commitment,
+            auth_elements: auth_args.to_elements(),
+            auth_args,
+        }
+    }
+
+    async fn proposal_on_chain(
+        declare_bound_block: bool,
+        approval_blocks: u32,
+        base_fee: u32,
+    ) -> Proposal {
         let cosigners: Vec<SecretKey> = (0..2).map(|_| SecretKey::new()).collect();
         let commitments: Vec<Word> = cosigners
             .iter()
@@ -774,6 +955,21 @@ mod executor {
         let account = MultisigGuardianBuilder::new(config)
             .build_existing()
             .unwrap();
+        let fee_faucet = miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET
+            .try_into()
+            .unwrap();
+        let account = if base_fee == 0 {
+            account
+        } else {
+            let (id, _vault, storage, code, nonce, _seed) = account.into_parts();
+            let vault = miden_protocol::asset::AssetVault::new(&[
+                miden_protocol::asset::FungibleAsset::new(fee_faucet, 1_000_000)
+                    .unwrap()
+                    .into(),
+            ])
+            .unwrap();
+            Account::new_unchecked(id, vault, storage, code, nonce, None)
+        };
 
         let new_guardian = SecretKey::new().public_key().to_commitment();
         let scheme_id = SignatureScheme::Falcon.auth_scheme_id();
@@ -790,10 +986,18 @@ mod executor {
             Some(blocks) => auth_args.with_approval_expiration_delta(blocks).unwrap(),
             None => auth_args,
         };
+        let auth_args = if base_fee == 0 {
+            auth_args
+        } else {
+            auth_args.with_conversion_info(
+                miden_standards::account::auth::FeeConversionInfo::one_to_one(fee_faucet),
+            )
+        };
         let commitment = auth_args.to_commitment();
 
         let mut chain = MockChainBuilder::with_accounts([account.clone()])
             .unwrap()
+            .verification_base_fee(base_fee)
             .build()
             .unwrap();
         chain.prove_until_block(bound).unwrap();
@@ -819,7 +1023,7 @@ mod executor {
         if declare_bound_block {
             builder = builder.block_numbers([bound]);
         }
-        let request_bytes = builder.build().unwrap().to_bytes();
+        let request_bytes = miden_client_proto::encode(&builder.build().unwrap());
 
         let rpc = Arc::new(MockRpcApi::new(chain));
         rpc.advance_blocks(60);
@@ -849,9 +1053,17 @@ mod executor {
             request: TransactionRequestBuilder,
             signers: &[usize],
         ) -> ExecutionInput {
+            self.with_built_request(request.build().unwrap(), signers)
+        }
+
+        fn with_built_request(
+            &self,
+            request: TransactionRequest,
+            signers: &[usize],
+        ) -> ExecutionInput {
             let mut input = self.input(signers);
             input.proposal_payload["transaction_request"] = serde_json::json!(
-                TransactionRequestEnvelope::seal(&request.build().unwrap().to_bytes())
+                TransactionRequestEnvelope::seal(&miden_client_proto::encode(&request))
             );
             input
         }
@@ -902,16 +1114,10 @@ mod executor {
         }
     }
 
-    /// MAST deserialization is not canonical (two decodes of the same bytes re-encode
-    /// differently), so the mirror is held to semantic equality under the upstream decoder.
     #[tokio::test]
-    async fn the_stored_request_re_encodes_to_an_equal_upstream_request() {
+    async fn the_stored_request_decodes_and_passes_its_checks() {
         let proposal = proposal(true).await;
         let decoded = StoredRequest::decode(&proposal.request_bytes).unwrap();
-        assert_eq!(
-            TransactionRequest::read_from_bytes(&decoded.to_bytes()).unwrap(),
-            TransactionRequest::read_from_bytes(&proposal.request_bytes).unwrap()
-        );
         assert!(decoded.block_numbers().contains(&BlockNumber::from(BOUND)));
         decoded.check_against(&proposal.summary).unwrap();
     }
@@ -1042,21 +1248,37 @@ mod executor {
     }
 
     #[tokio::test]
-    #[allow(deprecated)]
-    async fn a_request_without_auth_args_or_their_preimage_is_refused() {
+    async fn a_request_without_auth_args_is_refused() {
         let proposal = proposal(true).await;
-        let without_auth_arg = proposal
+        let request = proposal
             .signed_request()
             .extend_advice_map([(proposal.auth_commitment, proposal.auth_elements.clone())]);
-        let without_preimage = proposal.signed_request().auth_arg(proposal.auth_commitment);
-        for request in [without_auth_arg, without_preimage] {
-            assert_eq!(
-                proposal
-                    .refusal(proposal.with_request(request, &[0, 1]))
-                    .await,
-                ExecutionFailureCode::RequestInvalid(RequestInvalidReason::AuthArgsMissing)
-            );
-        }
+        assert_eq!(
+            proposal
+                .refusal(proposal.with_request(request, &[0, 1]))
+                .await,
+            ExecutionFailureCode::RequestInvalid(RequestInvalidReason::AuthArgsMissing)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_without_the_auth_args_preimage_does_not_decode() {
+        let proposal = proposal(true).await;
+        let mut request = proposal
+            .signed_request()
+            .auth_args(&proposal.auth_args)
+            .build()
+            .unwrap();
+        request
+            .advice_map_mut()
+            .remove(&proposal.auth_commitment)
+            .unwrap();
+        assert_eq!(
+            proposal
+                .refusal(proposal.with_built_request(request, &[0, 1]))
+                .await,
+            ExecutionFailureCode::RequestCodec
+        );
     }
 
     #[tokio::test]
@@ -1251,9 +1473,12 @@ mod executor {
             miden_standards::errors::standards::ERR_MULTISIG_APPROVAL_EXPIRED.message()
         );
         assert_eq!(
-            VAULT_SHORTFALL,
-            miden_protocol::errors::tx_kernel::ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW
-                .message()
+            FEE_INSUFFICIENT_BALANCE,
+            miden_standards::errors::standards::ERR_FEE_INSUFFICIENT_BALANCE.message()
+        );
+        assert_eq!(
+            FEE_EXCEEDS_MAX_FEE,
+            miden_standards::errors::standards::ERR_FEE_EXCEEDS_MAX_FEE.message()
         );
     }
 
@@ -1263,7 +1488,7 @@ mod executor {
     impl miden_client::transaction::TransactionProver for UnreachableProver {
         async fn prove(
             &self,
-            _inputs: miden_protocol::transaction::TransactionInputs,
+            _witness: miden_protocol::transaction::TransactionWitness,
         ) -> Result<miden_protocol::transaction::ProvenTransaction, miden_tx::TransactionProverError>
         {
             Err(miden_tx::TransactionProverError::Other {
@@ -1322,17 +1547,102 @@ mod executor {
     impl miden_client::transaction::TransactionProver for RecoveringProver {
         async fn prove(
             &self,
-            inputs: miden_protocol::transaction::TransactionInputs,
+            witness: miden_protocol::transaction::TransactionWitness,
         ) -> Result<miden_protocol::transaction::ProvenTransaction, miden_tx::TransactionProverError>
         {
             let remaining = self.failures.load(std::sync::atomic::Ordering::SeqCst);
             if remaining > 0 {
                 self.failures
                     .store(remaining - 1, std::sync::atomic::Ordering::SeqCst);
-                return UnreachableProver.prove(inputs).await;
+                return UnreachableProver.prove(witness).await;
             }
-            miden_client::transaction::TransactionProver::prove(&self.local, inputs).await
+            miden_client::transaction::TransactionProver::prove(&self.local, witness).await
         }
+    }
+
+    #[tokio::test]
+    async fn a_fee_paying_execution_matches_the_signed_summary() {
+        let proposal = fee_paying_proposal().await;
+        assert_eq!(proposal.summary.output_notes().num_notes(), 0);
+        let executor = MidenExecutor::new(
+            proposal.rpc.clone(),
+            Arc::new(LocalTransactionProver::default()),
+        );
+        let mut attempt = executor.prepare(proposal.input(&[0, 1])).await.unwrap();
+        let executed = attempt.execute(None).await.unwrap();
+        attempt.prove().await.unwrap();
+
+        let payload = executed
+            .settled_payload
+            .expect("the fee paid after the summary is recorded");
+        let fee = crate::network::miden::paid_fee::paid_fee(&payload)
+            .unwrap()
+            .expect("a paid fee");
+        let fee_faucet: miden_protocol::account::AccountId =
+            miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET
+                .try_into()
+                .unwrap();
+        assert_eq!(fee.faucet_id(), fee_faucet);
+        let settled = crate::network::miden::MidenNetworkClient::applied_account(
+            Ok(proposal.account.clone()),
+            &proposal.summary,
+            &payload,
+        )
+        .unwrap();
+        assert_eq!(
+            settled.to_commitment().to_hex(),
+            executed.final_account_commitment,
+            "the fee from the multisig fee log settles the summary into the executed state"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sponsoring_execution_settles_the_fee_and_the_sponsorship() {
+        let proposal = sponsoring_proposal().await;
+        assert_eq!(proposal.summary.output_notes().num_notes(), 1);
+        let executor = MidenExecutor::new(
+            proposal.rpc.clone(),
+            Arc::new(LocalTransactionProver::default()),
+        );
+        let mut input = proposal.input(&[0, 1]);
+        input.proposal_payload["metadata"]["proposal_type"] = serde_json::json!("p2id");
+        let mut attempt = executor.prepare(input).await.unwrap();
+        assert!(attempt.requires_guardian_ack());
+        let guardian_key = proposal.guardian.public_key();
+        let ack = crate::services::execute_proposal::GuardianAck {
+            scheme: SignatureScheme::Falcon,
+            signature_hex: format!(
+                "0x{}",
+                hex::encode(
+                    proposal
+                        .guardian
+                        .sign(proposal.summary.to_commitment())
+                        .to_bytes()
+                )
+            ),
+            public_key_hex: String::new(),
+            commitment_hex: guardian_key.to_commitment().to_hex(),
+        };
+        let executed = attempt.execute(Some(ack)).await.unwrap();
+
+        let payload = executed
+            .settled_payload
+            .expect("the fee and sponsorship paid after the summary are recorded");
+        let paid = crate::network::miden::paid_fee::paid_fee(&payload)
+            .unwrap()
+            .expect("a paid fee");
+        assert!(paid.amount().as_u64() > SPONSORED_FEE);
+        let settled = crate::network::miden::MidenNetworkClient::applied_account(
+            Ok(proposal.account.clone()),
+            &proposal.summary,
+            &payload,
+        )
+        .unwrap();
+        assert_eq!(
+            settled.to_commitment().to_hex(),
+            executed.final_account_commitment,
+            "the recorded payment settles the summary into the executed state"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -1354,9 +1664,9 @@ mod executor {
         assert!(proven.expiration_block > proven.reference_block);
     }
 
-    /// Proves whatever it is given, and keeps a copy of the inputs.
+    /// Proves whatever it is given, and keeps a copy of the witness.
     struct CapturingProver {
-        captured: std::sync::Mutex<Option<miden_protocol::transaction::TransactionInputs>>,
+        captured: std::sync::Mutex<Option<guardian_shared::witness::ReplayableWitness>>,
         local: LocalTransactionProver,
     }
 
@@ -1364,17 +1674,19 @@ mod executor {
     impl miden_client::transaction::TransactionProver for CapturingProver {
         async fn prove(
             &self,
-            inputs: miden_protocol::transaction::TransactionInputs,
+            witness: miden_protocol::transaction::TransactionWitness,
         ) -> Result<miden_protocol::transaction::ProvenTransaction, miden_tx::TransactionProverError>
         {
-            *self.captured.lock().unwrap() = Some(inputs.clone());
-            miden_client::transaction::TransactionProver::prove(&self.local, inputs).await
+            let witness = guardian_shared::witness::ReplayableWitness::new(witness);
+            let attempt = witness.witness().unwrap();
+            *self.captured.lock().unwrap() = Some(witness);
+            miden_client::transaction::TransactionProver::prove(&self.local, attempt).await
         }
     }
 
     /// Answers every request with a valid proof of another transaction.
     struct ForeignProver {
-        inputs: miden_protocol::transaction::TransactionInputs,
+        witness: guardian_shared::witness::ReplayableWitness,
         local: LocalTransactionProver,
     }
 
@@ -1382,11 +1694,14 @@ mod executor {
     impl miden_client::transaction::TransactionProver for ForeignProver {
         async fn prove(
             &self,
-            _inputs: miden_protocol::transaction::TransactionInputs,
+            _witness: miden_protocol::transaction::TransactionWitness,
         ) -> Result<miden_protocol::transaction::ProvenTransaction, miden_tx::TransactionProverError>
         {
-            miden_client::transaction::TransactionProver::prove(&self.local, self.inputs.clone())
-                .await
+            miden_client::transaction::TransactionProver::prove(
+                &self.local,
+                self.witness.witness().unwrap(),
+            )
+            .await
         }
     }
 
@@ -1409,7 +1724,7 @@ mod executor {
         let executor = MidenExecutor::new(
             proposal.rpc.clone(),
             Arc::new(ForeignProver {
-                inputs: foreign,
+                witness: foreign,
                 local: LocalTransactionProver::default(),
             }),
         );
@@ -1485,13 +1800,14 @@ mod executor {
             TransactionExecutorError::Unauthorized(summary) => *summary,
             error => panic!("expected the unsigned abort: {error:?}"),
         };
-        let request_bytes = TransactionRequestBuilder::new()
-            .custom_script(script)
-            .auth_args(&auth_args)
-            .block_numbers([bound])
-            .build()
-            .unwrap()
-            .to_bytes();
+        let request_bytes = miden_client_proto::encode(
+            &TransactionRequestBuilder::new()
+                .custom_script(script)
+                .auth_args(&auth_args)
+                .block_numbers([bound])
+                .build()
+                .unwrap(),
+        );
         let rpc = Arc::new(MockRpcApi::new(chain));
         rpc.advance_blocks(60);
 
@@ -1583,28 +1899,59 @@ mod executor {
         );
     }
 
-    /// An unpayable fee aborts in `pay_fee`, which runs before the unauthorized abort, so an
-    /// unfunded account cannot even be proposed for. The abort is the one Guardian reads as a fee
-    /// shortfall when a fee grows between proposal and execution.
+    /// An unpayable fee aborts the signed execution in `pay_fee`. The abort is the one Guardian
+    /// reports as an insufficient fee when a fee grows between proposal and execution.
     #[tokio::test]
-    async fn an_unpayable_fee_aborts_as_the_shortfall_guardian_reports_as_insufficient_fee() {
+    async fn an_unpayable_fee_aborts_as_guardian_reports_insufficient_fee() {
+        let error = signed_execution_abort(0, None).await;
+        assert_eq!(
+            Abort::of(&error),
+            Some(Abort::FeeInsufficientBalance),
+            "{error}"
+        );
+    }
+
+    /// A fee the account can pay, but over the max fee its signers signed, aborts the signed
+    /// execution after `pay_fee`. Guardian reports it as an insufficient fee rather than as a
+    /// request that does not execute.
+    #[tokio::test]
+    async fn a_fee_over_the_signed_max_fee_aborts_as_guardian_reports_insufficient_fee() {
+        let error = signed_execution_abort(1_000_000, Some(1)).await;
+        assert_eq!(Abort::of(&error), Some(Abort::FeeExceedsMaxFee), "{error}");
+    }
+
+    /// The abort of a signed transaction on a chain that charges a fee, of an account that holds
+    /// `balance` of the fee asset, with `max_fee` as the max fee its signers signed when one is
+    /// given.
+    async fn signed_execution_abort(
+        balance: u64,
+        max_fee: Option<u64>,
+    ) -> TransactionExecutorError {
+        use miden_protocol::account::auth::AuthSecretKey;
+        use miden_tx::auth::{BasicAuthenticator, SigningInputs, TransactionAuthenticator};
+
         let cosigners: Vec<SecretKey> = (0..2).map(|_| SecretKey::new()).collect();
+        let guardian = SecretKey::new();
         let config = MultisigGuardianConfig::new(
             2,
             cosigners
                 .iter()
                 .map(|key| key.public_key().to_commitment())
                 .collect(),
-            SecretKey::new().public_key().to_commitment(),
+            guardian.public_key().to_commitment(),
         )
         .with_account_type(AccountType::Public)
         .with_signature_scheme(SignatureScheme::Falcon);
-        let account = MultisigGuardianBuilder::new(config)
+        let mut account = MultisigGuardianBuilder::new(config)
             .build_existing()
             .unwrap();
         let fee_faucet = miden_protocol::testing::account_id::ACCOUNT_ID_FEE_FAUCET
             .try_into()
             .unwrap();
+        if balance > 0 {
+            let funding = miden_protocol::asset::FungibleAsset::new(fee_faucet, balance).unwrap();
+            account.vault_mut().add_asset(funding.into()).unwrap();
+        }
         let mut chain = MockChainBuilder::with_accounts([account.clone()])
             .unwrap()
             .verification_base_fee(50)
@@ -1618,18 +1965,37 @@ mod executor {
         .with_conversion_info(
             miden_standards::account::auth::FeeConversionInfo::one_to_one(fee_faucet),
         );
+        let auth_args = match max_fee {
+            Some(max_fee) => auth_args.with_max_fee(
+                miden_protocol::asset::AssetAmount::new(max_fee).expect("a small amount is valid"),
+            ),
+            None => auth_args,
+        };
         let commitment = auth_args.to_commitment();
-        let error = chain
-            .build_transaction(account.id())
-            .authenticator(None)
-            .add_advice_map_entry(commitment, auth_args.to_elements())
-            .auth_args(commitment)
-            .build()
-            .unwrap()
-            .execute()
-            .await
-            .unwrap_err();
-        assert_eq!(Abort::of(&error), Some(Abort::VaultShortfall), "{error}");
+        let transaction = || {
+            chain
+                .build_transaction(account.id())
+                .authenticator(None)
+                .add_advice_map_entry(commitment, auth_args.to_elements())
+                .auth_args(commitment)
+        };
+        let summary = match transaction().build().unwrap().execute().await {
+            Err(TransactionExecutorError::Unauthorized(summary)) => summary,
+            other => panic!("the unsigned execution must abort as unauthorized: {other:?}"),
+        };
+
+        let message = summary.to_commitment();
+        let signing = SigningInputs::TransactionSummary(summary);
+        let mut signed = transaction();
+        for key in cosigners.iter().chain([&guardian]) {
+            let signature = BasicAuthenticator::new(&[AuthSecretKey::Falcon512Eidos(key.clone())])
+                .get_signature(key.public_key().to_commitment().into(), &signing)
+                .await
+                .unwrap();
+            signed =
+                signed.add_signature(key.public_key().to_commitment().into(), message, signature);
+        }
+        signed.build().unwrap().execute().await.unwrap_err()
     }
 
     #[tokio::test]
@@ -1650,7 +2016,7 @@ mod threshold {
         MultisigGuardianBuilder, MultisigGuardianConfig,
     };
     use miden_protocol::Word;
-    use miden_protocol::crypto::dsa::falcon512_poseidon2::SecretKey;
+    use miden_protocol::crypto::dsa::falcon512_eidos::SecretKey;
     use miden_standards::account::wallets::BasicWallet;
 
     use guardian_shared::multisig_threshold::{ThresholdProcedure, ThresholdedTransaction};
@@ -1758,7 +2124,7 @@ mod batched {
     use miden_protocol::crypto::SequentialCommit;
     use miden_protocol::crypto::dsa::ecdsa_k256_keccak::SigningKey;
     use miden_protocol::crypto::dsa::eddsa_25519_sha512::KeyExchangeKey;
-    use miden_protocol::crypto::dsa::falcon512_poseidon2::SecretKey;
+    use miden_protocol::crypto::dsa::falcon512_eidos::SecretKey;
     use miden_protocol::transaction::TransactionSummary;
     use miden_protocol::utils::serde::Serializable;
     use miden_protocol::{Felt, Word};
@@ -1863,13 +2229,14 @@ mod batched {
                 TransactionExecutorError::Unauthorized(summary) => *summary,
                 error => panic!("expected the unsigned abort: {error:?}"),
             };
-            let request = TransactionRequestBuilder::new()
-                .custom_script(script)
-                .auth_args(&auth_args)
-                .block_numbers([BlockNumber::from(BOUND)])
-                .build()
-                .unwrap()
-                .to_bytes();
+            let request = miden_client_proto::encode(
+                &TransactionRequestBuilder::new()
+                    .custom_script(script)
+                    .auth_args(&auth_args)
+                    .block_numbers([BlockNumber::from(BOUND)])
+                    .build()
+                    .unwrap(),
+            );
             let message = summary.to_commitment();
             let cosigner_signatures = cosigners
                 .iter()
