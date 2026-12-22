@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
-use guardian_client::{ClientError, ProposalExecution};
+use guardian_client::{ClientError, ExecutionState, ProposalExecution};
 use guardian_shared::execution::refusal_codes;
 use miden_protocol::account::AccountId;
 
 use super::MultisigClient;
+use super::expected_execution::{ExecutionTracking, RequestedExecution};
 use crate::error::{MultisigError, Result};
 use crate::export::ExportedProposal;
 use crate::local_execution::LocalExecutionReason;
@@ -271,12 +272,39 @@ impl MultisigClient {
     ///
     /// A P2ID that creates a private note is executed like any other; deliver the note to its
     /// recipient with [`export_p2id_note_to_file`](Self::export_p2id_note_to_file).
+    ///
+    /// Before GUARDIAN is contacted, the transaction is saved as expected in the client's Miden
+    /// store, and the returned [`ExecutionTracking`] says whether it was. An account that
+    /// already awaits the transaction of another proposal fails with
+    /// [`AccountAwaitsTransaction`](MultisigError::AccountAwaitsTransaction). When GUARDIAN
+    /// does not accept the request, the store stops expecting the transaction.
     pub async fn request_guardian_execution(
         &mut self,
         proposal_id: &str,
-    ) -> Result<ProposalExecution> {
+    ) -> Result<RequestedExecution> {
         let account_id = self.require_account()?.id();
-        self.known_proposals.admit(account_id, proposal_id)?;
+        let tx_summary = self.known_proposals.admit(account_id, proposal_id)?.clone();
+        let tracking = self.expect_execution(proposal_id, &tx_summary).await?;
+        let requested = self.execute_on_guardian(account_id, proposal_id).await;
+        match requested {
+            Ok(execution) => Ok(RequestedExecution {
+                execution,
+                tracking,
+            }),
+            Err(error) => {
+                if matches!(tracking, ExecutionTracking::Expected { .. }) {
+                    self.stop_expecting_execution_logged(proposal_id).await;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    async fn execute_on_guardian(
+        &mut self,
+        account_id: AccountId,
+        proposal_id: &str,
+    ) -> Result<ProposalExecution> {
         let mut guardian = self.create_authenticated_guardian_client().await?;
         guardian
             .execute_delta_proposal(&account_id, proposal_id)
@@ -301,7 +329,7 @@ impl MultisigClient {
     pub async fn request_imported_guardian_execution(
         &mut self,
         exported: &ExportedProposal,
-    ) -> Result<ProposalExecution> {
+    ) -> Result<RequestedExecution> {
         let account = self.require_account()?;
         let account_id = account.id();
         exported.validate(Some(account_id))?;
@@ -343,7 +371,9 @@ impl MultisigClient {
     /// other error is returned. Past `options.deadline` it returns
     /// [`GuardianExecutionWaitTimedOut`](MultisigError::GuardianExecutionWaitTimedOut). It never
     /// requests execution, so call
-    /// [`request_guardian_execution`](Self::request_guardian_execution) first.
+    /// [`request_guardian_execution`](Self::request_guardian_execution) first. On a `failed`
+    /// execution the client's Miden store stops expecting the transaction, as
+    /// [`stop_expecting_execution`](Self::stop_expecting_execution) does.
     pub async fn wait_for_guardian_execution(
         &mut self,
         proposal_id: &str,
@@ -360,7 +390,11 @@ impl MultisigClient {
             account_id,
             proposal_id,
         };
-        wait.run(&runtime, &mut source).await
+        let execution = wait.run(&runtime, &mut source).await?;
+        if execution.state == ExecutionState::Failed {
+            self.stop_expecting_execution_logged(proposal_id).await;
+        }
+        Ok(execution)
     }
 }
 

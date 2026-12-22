@@ -760,6 +760,7 @@ async fn a_default_cosigner_lists_verifies_signs_and_exports_a_guardian_executab
         cosigner
             .known_proposals
             .admit(proposed.account.id(), &proposals[0].id)
+            .map(drop)
     };
     assert!(
         matches!(
@@ -879,6 +880,39 @@ async fn a_listed_proposal_that_fails_verification_is_not_held() {
     );
 }
 
+/// A summary whose user params set no approval expiration, so the store expects nothing for
+/// it and the request goes straight to GUARDIAN.
+fn local_execution_summary(
+    account_id: miden_protocol::account::AccountId,
+) -> miden_protocol::transaction::TransactionSummary {
+    use miden_protocol::account::delta::{AccountDelta, AccountVaultDelta};
+    use miden_protocol::account::{AccountCodePatch, AccountStoragePatch};
+    use miden_protocol::transaction::{
+        InputNotes, RawOutputNotes, TransactionCodePatch, TransactionLogs, TransactionSummary,
+        TransactionSummaryUserParams,
+    };
+
+    let delta = AccountDelta::new(
+        account_id,
+        AccountStoragePatch::default(),
+        AccountVaultDelta::default(),
+        AccountCodePatch::default(),
+        miden_protocol::Felt::ONE,
+    )
+    .expect("a nonce-only delta is valid");
+    TransactionSummary::new(
+        delta,
+        InputNotes::new(Vec::new()).unwrap(),
+        RawOutputNotes::new(Vec::new()).unwrap(),
+        TransactionCodePatch::default(),
+        miden_protocol::block::BlockNumber::from(0u32),
+        Word::default(),
+        0,
+        TransactionSummaryUserParams::new([miden_protocol::Felt::ZERO; 6]),
+        TransactionLogs::default(),
+    )
+}
+
 mod local_execution {
     use guardian_client::ExecutionEnvelope;
     use miden_protocol::account::AccountId;
@@ -949,14 +983,20 @@ mod local_execution {
         }
 
         fn holding(mut self, transaction_type: TransactionType) -> Self {
-            self.client
-                .known_proposals
-                .insert(self.account_id, PROPOSAL_ID, &transaction_type);
+            self.client.known_proposals.insert(
+                self.account_id,
+                PROPOSAL_ID,
+                &transaction_type,
+                &local_execution_summary(self.account_id),
+            );
             self
         }
 
         async fn request(&mut self) -> crate::error::Result<guardian_client::ProposalExecution> {
-            self.client.request_guardian_execution(PROPOSAL_ID).await
+            self.client
+                .request_guardian_execution(PROPOSAL_ID)
+                .await
+                .map(|requested| requested.execution)
         }
 
         fn guardian_was_asked(&self) -> bool {
@@ -1133,10 +1173,12 @@ mod local_execution {
     async fn a_proposal_held_for_another_account_fails_closed() {
         let mut requester = Requester::start().await;
         let other = AccountId::from_hex("0x7b7b7b7a7b7b7b017b7b7b7b7b7b7b").unwrap();
-        requester
-            .client
-            .known_proposals
-            .insert(other, PROPOSAL_ID, &p2id(NoteType::Public));
+        requester.client.known_proposals.insert(
+            other,
+            PROPOSAL_ID,
+            &p2id(NoteType::Public),
+            &local_execution_summary(other),
+        );
         assert!(matches!(
             requester.request().await,
             Err(MultisigError::ProposalNotHeldLocally { .. })
@@ -1257,4 +1299,295 @@ async fn a_check_sends_the_payload_a_push_sends_without_the_signature() {
         .expect("a push carries the proposer's approval");
     assert_eq!(signatures.as_array().unwrap().len(), 1);
     assert_eq!(checked, pushed);
+}
+
+mod expected_execution {
+    use guardian_client::{ExecutionEnvelope, ExecutionError};
+    use miden_client::transaction::TransactionId;
+
+    use super::*;
+    use crate::client::{ExecutionTracking, ExecutionWaitOptions, UntrackedExecution};
+    use crate::error::MultisigError;
+
+    fn envelope(proposed: &PinnedProposal, state: &str) -> ExecutionEnvelope {
+        ExecutionEnvelope {
+            account_id: proposed.account.id().to_string(),
+            proposal_id: proposed.summary.to_commitment().to_hex(),
+            state: state.to_string(),
+            error: (state == "failed").then(|| ExecutionError {
+                code: "GUARDIAN_EXECUTION_EXPIRED".to_string(),
+                message: "scripted".to_string(),
+                meta_json: None,
+            }),
+            delta_nonce: None,
+            newly_accepted: true,
+            proposal_exists: true,
+            ignored_signatures: 0,
+            attempt: 1,
+            updated_at: "2026-10-07T12:00:00Z".to_string(),
+        }
+    }
+
+    /// A cosigner that listed `proposed`, with GUARDIAN answering execution calls in order.
+    async fn requester(
+        proposed: &PinnedProposal,
+        answers: Vec<Result<ExecutionEnvelope, tonic::Status>>,
+    ) -> (
+        MultisigClient,
+        String,
+        tempfile::TempDir,
+        MockGuardianHandle,
+    ) {
+        let guardian = answers
+            .into_iter()
+            .fold(MockGuardianService::default(), |guardian, answer| {
+                guardian.with_execution(answer)
+            });
+        let (mut cosigner, dir, _store, handle) =
+            cosigner_served_by(proposed, &proposed.payload, guardian).await;
+        let listed = cosigner.list_proposals().await.unwrap();
+        (cosigner, listed[0].id.clone(), dir, handle)
+    }
+
+    fn provisional_id(proposed: &PinnedProposal) -> TransactionId {
+        TransactionId::from_raw(proposed.summary.to_commitment())
+    }
+
+    #[tokio::test]
+    async fn a_requested_execution_is_expected_under_the_summary_commitment() {
+        let dir = tempfile::tempdir().unwrap();
+        let proposed = pinned_consume_proposal(dir.path()).await;
+        let (mut cosigner, proposal_id, _dir, _handle) =
+            requester(&proposed, vec![Ok(envelope(&proposed, "pending"))]).await;
+
+        let requested = cosigner
+            .request_guardian_execution(&proposal_id)
+            .await
+            .unwrap();
+
+        let transaction_id = provisional_id(&proposed);
+        assert_eq!(
+            requested.tracking,
+            ExecutionTracking::Expected { transaction_id }
+        );
+        assert_eq!(
+            cosigner
+                .expected_execution_transaction_id(&proposal_id)
+                .await
+                .unwrap(),
+            Some(transaction_id)
+        );
+        let stored = cosigner
+            .miden_client
+            .get_account(proposed.account.id())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.to_commitment(),
+            proposed.account.to_commitment(),
+            "the account does not hold the changes of an expected transaction"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_repeated_request_keeps_expecting_the_same_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let proposed = pinned_consume_proposal(dir.path()).await;
+        let answers = vec![
+            Ok(envelope(&proposed, "pending")),
+            Ok(envelope(&proposed, "pending")),
+        ];
+        let (mut cosigner, proposal_id, _dir, _handle) = requester(&proposed, answers).await;
+
+        cosigner
+            .request_guardian_execution(&proposal_id)
+            .await
+            .unwrap();
+        let repeated = cosigner
+            .request_guardian_execution(&proposal_id)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            repeated.tracking,
+            ExecutionTracking::Expected {
+                transaction_id: provisional_id(&proposed)
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn stopping_frees_the_account_and_reports_whether_a_transaction_was_expected() {
+        let dir = tempfile::tempdir().unwrap();
+        let proposed = pinned_consume_proposal(dir.path()).await;
+        let (mut cosigner, proposal_id, _dir, _handle) =
+            requester(&proposed, vec![Ok(envelope(&proposed, "pending"))]).await;
+        assert!(
+            !cosigner
+                .stop_expecting_execution(&proposal_id)
+                .await
+                .unwrap()
+        );
+        cosigner
+            .request_guardian_execution(&proposal_id)
+            .await
+            .unwrap();
+
+        assert!(
+            cosigner
+                .stop_expecting_execution(&proposal_id)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            cosigner
+                .expected_execution_transaction_id(&proposal_id)
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(
+            !cosigner
+                .stop_expecting_execution(&proposal_id)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_leaves_nothing_expected() {
+        let dir = tempfile::tempdir().unwrap();
+        let proposed = pinned_consume_proposal(dir.path()).await;
+        let refusal = tonic::Status::failed_precondition("refused");
+        let (mut cosigner, proposal_id, _dir, handle) =
+            requester(&proposed, vec![Err(refusal)]).await;
+
+        cosigner
+            .request_guardian_execution(&proposal_id)
+            .await
+            .expect_err("GUARDIAN refused the execution");
+
+        assert!(
+            handle
+                .calls()
+                .iter()
+                .any(|call| call == "execute_delta_proposal")
+        );
+        assert_eq!(
+            cosigner
+                .expected_execution_transaction_id(&proposal_id)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_execution_stops_the_wait_from_expecting_its_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let proposed = pinned_consume_proposal(dir.path()).await;
+        let answers = vec![
+            Ok(envelope(&proposed, "pending")),
+            Ok(envelope(&proposed, "failed")),
+        ];
+        let (mut cosigner, proposal_id, _dir, _handle) = requester(&proposed, answers).await;
+        cosigner
+            .request_guardian_execution(&proposal_id)
+            .await
+            .unwrap();
+
+        let finished = cosigner
+            .wait_for_guardian_execution(&proposal_id, ExecutionWaitOptions::default())
+            .await
+            .unwrap();
+
+        assert_eq!(finished.state, guardian_client::ExecutionState::Failed);
+        assert_eq!(
+            cosigner
+                .expected_execution_transaction_id(&proposal_id)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_proposal_pinned_to_another_state_is_requested_but_not_expected() {
+        let dir = tempfile::tempdir().unwrap();
+        let proposed = pinned_consume_proposal(dir.path()).await;
+        let (mut cosigner, proposal_id, _dir, handle) =
+            requester(&proposed, vec![Ok(envelope(&proposed, "pending"))]).await;
+        let mut elsewhere = crate::client::test_support::pending_proto_delta(
+            &proposed.account,
+            1,
+            proposed.payload.to_string(),
+            &crate::transaction::word_to_hex(&proposed.signer_commitment),
+        );
+        elsewhere.prev_commitment = crate::transaction::word_to_hex(&Word::from([7u32, 7, 7, 7]));
+        handle.set_persistent_get_delta_proposal(guardian_client::GetDeltaProposalResponse {
+            success: true,
+            message: String::new(),
+            proposal: Some(elsewhere),
+        });
+
+        let requested = cosigner
+            .request_guardian_execution(&proposal_id)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            requested.tracking,
+            ExecutionTracking::Untracked(UntrackedExecution::AccountNotAtProposalBase)
+        );
+        assert!(requested.execution.newly_accepted);
+    }
+
+    #[tokio::test]
+    async fn an_account_that_awaits_another_transaction_refuses_before_asking_guardian() {
+        use miden_client::transaction::DelegatedTransaction;
+        use miden_protocol::block::BlockNumber;
+
+        let dir = tempfile::tempdir().unwrap();
+        let proposed = pinned_consume_proposal(dir.path()).await;
+        let (mut cosigner, proposal_id, _dir, handle) =
+            requester(&proposed, vec![Ok(envelope(&proposed, "pending"))]).await;
+        let signed = &proposed.summary;
+        let competing = TransactionSummary::new(
+            signed.account_delta().clone(),
+            signed.input_notes().clone(),
+            signed.output_notes().clone(),
+            signed.code_patch().clone(),
+            signed.block_number(),
+            signed.block_commitment(),
+            signed.expiration_delta() + 1,
+            signed.user_params(),
+            signed.logs().clone(),
+        );
+        let other = DelegatedTransaction::new(competing, BlockNumber::from(1_000u32));
+        let awaited = cosigner
+            .miden_client
+            .save_delegated_transaction(&other)
+            .await
+            .unwrap();
+
+        let refused = cosigner.request_guardian_execution(&proposal_id).await;
+
+        match refused {
+            Err(MultisigError::AccountAwaitsTransaction {
+                account_id,
+                transaction_id,
+            }) => {
+                assert_eq!(account_id, proposed.account.id());
+                assert_eq!(transaction_id, awaited);
+            }
+            other => panic!("expected AccountAwaitsTransaction, got {other:?}"),
+        }
+        assert!(
+            !handle
+                .calls()
+                .iter()
+                .any(|call| call == "execute_delta_proposal")
+        );
+    }
 }

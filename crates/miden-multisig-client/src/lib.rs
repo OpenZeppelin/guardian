@@ -68,12 +68,13 @@ pub(crate) type MidenSdkClient = Client<FilesystemKeyStore>;
 pub use builder::MultisigClientBuilder;
 pub use client::{AbandonRequest, AbandonRequestState, AbandonStatus, Policy};
 pub use client::{
-    BlockRange, ConsumableNote, ExecutionWaitOptions, HistoryAssetKind, HistoryDecodeSection,
-    HistoryDecodeWarning, HistoryEntry, HistoryEntryStatus, HistoryNote, HistoryNoteAsset,
-    HistoryNoteTag, HistoryNoteVisibility, HistoryPage, MultisigClient, NoteFilter,
-    NoteImportOutcome, NoteImportSource, NoteImportStatus, NoteRecoveryOptions, NoteRecoveryReport,
-    ProposalResult, PublicBackfillOptions, PublicBackfillReport, RecoveredAccount, RecoveryStep,
-    RecoveryStepProblem, StateVerificationResult, TransportRecoveryReport, TransportRecoveryStatus,
+    BlockRange, ConsumableNote, ExecutionTracking, ExecutionWaitOptions, HistoryAssetKind,
+    HistoryDecodeSection, HistoryDecodeWarning, HistoryEntry, HistoryEntryStatus, HistoryNote,
+    HistoryNoteAsset, HistoryNoteTag, HistoryNoteVisibility, HistoryPage, MultisigClient,
+    NoteFilter, NoteImportOutcome, NoteImportSource, NoteImportStatus, NoteRecoveryOptions,
+    NoteRecoveryReport, ProposalResult, PublicBackfillOptions, PublicBackfillReport,
+    RecoveredAccount, RecoveryStep, RecoveryStepProblem, RequestedExecution,
+    StateVerificationResult, TransportRecoveryReport, TransportRecoveryStatus, UntrackedExecution,
 };
 
 // Procedures

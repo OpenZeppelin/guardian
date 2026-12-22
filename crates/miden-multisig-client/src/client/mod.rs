@@ -26,6 +26,7 @@ mod delta_history;
 mod endpoint_scheme_tests;
 #[cfg(test)]
 mod execution_mode_tests;
+mod expected_execution;
 mod guardian_execution;
 mod helpers;
 mod io;
@@ -51,6 +52,7 @@ pub use delta_history::{
     HistoryAssetKind, HistoryDecodeSection, HistoryDecodeWarning, HistoryEntry, HistoryEntryStatus,
     HistoryNote, HistoryNoteAsset, HistoryNoteTag, HistoryNoteVisibility, HistoryPage,
 };
+pub use expected_execution::{ExecutionTracking, RequestedExecution, UntrackedExecution};
 pub use guardian_execution::ExecutionWaitOptions;
 pub use note_recovery::{
     NoteRecoveryOptions, NoteRecoveryReport, RecoveryStep, RecoveryStepProblem,

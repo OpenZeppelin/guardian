@@ -7,10 +7,10 @@ use std::pin::Pin;
 
 use miden_multisig_client::{
     build_p2id_transaction_request, build_transfer_asset, ensure_hex_prefix, generate_salt,
-    word_from_hex, Asset, ExecutionFailureCode, ExecutionState, ExecutionWaitOptions,
-    ExpirationBound, ExportedProposal, ForeignAccountUnavailableReason, LocalExecutionReason,
-    MultisigError, NoteId, P2ideHeights, ProcedureName, Proposal, ProposalExecution,
-    ProposalVerification, TransactionType,
+    word_from_hex, Asset, ExecutionFailureCode, ExecutionState, ExecutionTracking,
+    ExecutionWaitOptions, ExpirationBound, ExportedProposal, ForeignAccountUnavailableReason,
+    LocalExecutionReason, MultisigError, NoteId, P2ideHeights, ProcedureName, Proposal,
+    ProposalExecution, ProposalVerification, TransactionType,
 };
 use miden_protocol::account::AccountId;
 use miden_protocol::address::NetworkId;
@@ -665,6 +665,15 @@ async fn execute_through_guardian(
         })
     })
     .await?;
+    match requested.tracking {
+        ExecutionTracking::Expected { transaction_id } => print_info(&format!(
+            "The local store expects the transaction as {transaction_id}"
+        )),
+        ExecutionTracking::Untracked(reason) => print_info(&format!(
+            "The local store does not expect the transaction ({reason:?}); it catches up on sync"
+        )),
+    }
+    let requested = requested.execution;
     if requested.newly_accepted {
         print_success("GUARDIAN accepted the execution");
     } else {

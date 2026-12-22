@@ -728,7 +728,7 @@ impl MidenRpcClient {
 
 /// The canonical wire form of an account ID: a versioned pair of felts rather
 /// than the serialized bytes the pre-0.17 schema carried.
-fn proto_account_id(account_id: &AccountId) -> account::AccountId {
+pub fn proto_account_id(account_id: &AccountId) -> account::AccountId {
     account::AccountId {
         version: Some(account::account_id::Version::V1(account::AccountIdV1 {
             suffix: Some(primitives::Felt {

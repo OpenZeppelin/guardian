@@ -58,14 +58,26 @@ pub(crate) fn paid_fee(payload: &Value) -> Result<Option<FungibleAsset>, String>
         .map_err(|e| format!("invalid paid fee: {e}"))
 }
 
-/// The total a multisig account paid after its signers signed the summary, as the fee log
+/// A log of a transaction: the account that emitted it, its topic and its content.
+pub(crate) type EmittedLog<'a> = (AccountId, LogTopic, &'a [Word]);
+
+/// The total a multisig account paid after its signers signed the summary, as its fee log
 /// records it: the fee plus the sponsorships of its network output notes. The multisig components
-/// publish it as the transaction's last log, under [`AuthMultisig::fee_paid_topic`], with a single
-/// `[total, 0, 0, 0]` word. `last_log` is the topic and content of the transaction's last log.
-pub(crate) fn fee_log_total(last_log: Option<(LogTopic, &[Word])>) -> Result<u64, String> {
-    let (_, content) = last_log
-        .filter(|(topic, _)| *topic == AuthMultisig::fee_paid_topic())
-        .ok_or("the transaction's last log is not the multisig fee log")?;
+/// publish it under [`AuthMultisig::fee_paid_topic`] with a single `[total, 0, 0, 0]` word. Other
+/// accounts and components can emit logs under that topic, so the fee log is the last one
+/// `account_id` itself emitted, as the Miden client reads it. `logs` are the transaction's logs
+/// in the order it emitted them.
+pub(crate) fn fee_log_total<'a>(
+    account_id: AccountId,
+    logs: impl IntoIterator<Item = EmittedLog<'a>>,
+) -> Result<u64, String> {
+    let fee_topic = AuthMultisig::fee_paid_topic();
+    let content = logs
+        .into_iter()
+        .filter(|(emitter, topic, _)| *emitter == account_id && *topic == fee_topic)
+        .last()
+        .map(|(_, _, content)| content)
+        .ok_or("the account emitted no multisig fee log in the transaction")?;
     match content {
         [word] if word[1..4].iter().all(|felt| *felt == Felt::ZERO) => {
             Ok(word[0].as_canonical_u64())

@@ -713,6 +713,33 @@ if (reason) {
 }
 ```
 
+On the Miden 1.0 line the Rust SDK's `request_guardian_execution` returns a
+`RequestedExecution { execution, tracking }` rather than the execution alone.
+`request_guardian_execution` returns a `RequestedExecution { execution, tracking }`. Before it
+contacts Guardian it saves the transaction in the client's Miden store as expected, under the
+commitment of the signed summary (the proposal id). The store reserves the transaction's input
+notes and leaves the account unchanged; a later `sync` finds the transaction in a block, keeps
+it under its real ID and derives the account's new state from the summary and the fee the
+transaction logged. `tracking` says whether the store expects it:
+
+- `ExecutionTracking::Expected { transaction_id }`: the account awaits the transaction and
+  starts no other one until it commits, its approval expires, or the client stops expecting it.
+  A request for another proposal meanwhile fails with
+  `MultisigError::AccountAwaitsTransaction { account_id, transaction_id }` before Guardian is
+  contacted.
+- `ExecutionTracking::Untracked(UntrackedExecution::NoApprovalExpiration)`: the summary sets no
+  approval expiration, so nothing would bound the wait.
+- `ExecutionTracking::Untracked(UntrackedExecution::AccountNotAtProposalBase)`: the store's
+  account is not at the state Guardian pinned the proposal to.
+
+An untracked execution is still requested; the client learns its outcome from Guardian on a
+later `sync`. Only the client that requests the execution expects the transaction.
+`expected_execution_transaction_id(&proposal_id)` returns the ID while the store expects it, and
+`stop_expecting_execution(&proposal_id)` marks it stale, which frees the account and the notes
+and returns whether one was expected. A stale transaction that lands after all is still
+committed by a sync. The client stops expecting on its own when Guardian refuses the request
+and when `wait_for_guardian_execution` returns a `failed` execution.
+
 `execution_status` / `executionStatus` reads the latest execution once and
 `current_execution` / `currentExecution` the account's in-flight one.
 `wait_for_guardian_execution(proposal_id, options)` / `waitForGuardianExecution(proposalId,
@@ -732,9 +759,10 @@ it, with identical semantics in both SDKs:
   `MultisigError::GuardianExecutionWaitTimedOut` (Rust) or `GuardianExecutionWaitTimeoutError`
   (TypeScript), carrying the last execution it read, if any. The execution keeps running on
   Guardian; waiting again picks it up.
-- **Read-only.** It never requests execution. Call `request_guardian_execution` /
+- **It requests nothing.** It never requests execution. Call `request_guardian_execution` /
   `requestGuardianExecution` first; repeating that request while an execution runs returns it
-  with `newly_accepted: false`.
+  with `newly_accepted: false`. In the Rust SDK, a `failed` execution also stops the client's
+  Miden store from expecting its transaction.
 
 What the mode changes, identically in both SDKs:
 

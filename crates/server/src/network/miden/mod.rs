@@ -560,7 +560,7 @@ impl MidenNetworkClient {
     }
 
     /// The total the multisig fee log of `logs` records. `None` when the node stored the
-    /// transaction without its logs, or the transaction's last log is not a multisig fee log.
+    /// transaction without its logs, or the account emitted no well-formed multisig fee log.
     fn logged_fee_total(
         account_id: &AccountId,
         logs: &rpc::GetTransactionLogsResponse,
@@ -572,9 +572,15 @@ impl MidenNetworkClient {
             );
             return Ok(None);
         };
-        let last = logs.logs.last().map(Self::protocol_log).transpose()?;
-        match paid_fee::fee_log_total(last.as_ref().map(|(topic, content)| (*topic, &content[..])))
-        {
+        let logs = logs
+            .logs
+            .iter()
+            .map(Self::protocol_log)
+            .collect::<Result<Vec<_>, _>>()?;
+        let emitted = logs
+            .iter()
+            .map(|(emitter, topic, content)| (*emitter, *topic, &content[..]));
+        match paid_fee::fee_log_total(*account_id, emitted) {
             Ok(total) => Ok(Some(total)),
             Err(reason) => {
                 tracing::debug!(
@@ -587,10 +593,15 @@ impl MidenNetworkClient {
         }
     }
 
-    /// The topic and content of a node-reported log.
+    /// The emitter, topic and content of a node-reported log.
     fn protocol_log(
         log: &miden_rpc_client::transaction::TransactionLog,
-    ) -> Result<(LogTopic, Vec<Word>), String> {
+    ) -> Result<(AccountId, LogTopic, Vec<Word>), String> {
+        let emitter = log
+            .emitter
+            .as_ref()
+            .and_then(miden_rpc_client::account_id_from_proto)
+            .ok_or("transaction log without a valid emitter")?;
         let topic = log
             .topic
             .as_ref()
@@ -610,7 +621,7 @@ impl MidenNetworkClient {
                     .map_err(|e| format!("malformed transaction log content: {e}"))
             })
             .collect::<Result<_, _>>()?;
-        Ok((topic, content))
+        Ok((emitter, topic, content))
     }
 
     /// The committed transaction of `account_id` whose final state commitment is `target`,
@@ -1915,8 +1926,16 @@ mod tests {
         topic: LogTopic,
         content: Vec<Word>,
     ) -> miden_rpc_client::transaction::TransactionLog {
+        log_emitted_by(&test_account(), topic, content)
+    }
+
+    fn log_emitted_by(
+        emitter: &AccountId,
+        topic: LogTopic,
+        content: Vec<Word>,
+    ) -> miden_rpc_client::transaction::TransactionLog {
         miden_rpc_client::transaction::TransactionLog {
-            emitter: None,
+            emitter: Some(miden_rpc_client::proto_account_id(emitter)),
             topic: Some(miden_rpc_client::transaction::LogTopic {
                 suffix: Some(primitives::Felt {
                     value: topic.suffix().as_canonical_u64(),
@@ -1952,12 +1971,15 @@ mod tests {
     }
 
     #[test]
-    fn the_logged_fee_is_the_last_logs_multisig_fee_total() {
+    fn the_logged_fee_is_the_last_fee_log_the_account_emitted() {
         let fee_topic = miden_standards::account::auth::AuthMultisig::fee_paid_topic();
         let other_topic = LogTopic::from_name("other::topic");
+        let other_account = AccountId::from_hex("0x7b7b7b7a7b7b7b017b7b7b7b7b7b7b").unwrap();
         let logs = public_logs(vec![
-            fee_log(other_topic, vec![fee_word(9)]),
+            fee_log(fee_topic, vec![fee_word(5)]),
             fee_log(fee_topic, vec![fee_word(126)]),
+            log_emitted_by(&other_account, fee_topic, vec![fee_word(9)]),
+            fee_log(other_topic, vec![fee_word(7)]),
         ]);
         assert_eq!(
             MidenNetworkClient::logged_fee_total(&test_account(), &logs).unwrap(),
@@ -1966,19 +1988,22 @@ mod tests {
     }
 
     #[test]
-    fn no_fee_is_logged_unless_the_last_log_is_a_well_formed_fee_log() {
+    fn no_fee_is_logged_unless_the_account_emitted_a_well_formed_fee_log() {
         let fee_topic = miden_standards::account::auth::AuthMultisig::fee_paid_topic();
         let other_topic = LogTopic::from_name("other::topic");
-        let not_last = public_logs(vec![
-            fee_log(fee_topic, vec![fee_word(126)]),
-            fee_log(other_topic, vec![fee_word(9)]),
-        ]);
+        let other_account = AccountId::from_hex("0x7b7b7b7a7b7b7b017b7b7b7b7b7b7b").unwrap();
+        let another_emitter = public_logs(vec![log_emitted_by(
+            &other_account,
+            fee_topic,
+            vec![fee_word(126)],
+        )]);
+        let another_topic = public_logs(vec![fee_log(other_topic, vec![fee_word(9)])]);
         let padded = public_logs(vec![fee_log(
             fee_topic,
             vec![Word::from([Felt::new_unchecked(126); 4])],
         )]);
         let none = public_logs(vec![]);
-        for logs in [not_last, padded, none] {
+        for logs in [another_emitter, another_topic, padded, none] {
             assert_eq!(
                 MidenNetworkClient::logged_fee_total(&test_account(), &logs).unwrap(),
                 None

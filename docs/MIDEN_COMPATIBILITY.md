@@ -484,6 +484,20 @@ state. Nothing on this line is compatible with the lines above:
   from the `tomasarrachea-protocol-rc2` branch. The node RPC gains code witnesses and
   block and proof subscriptions, and the SDK's RPC client calls its `miden.node.v2`
   service.
+- **A Guardian execution is expected in the client's Miden store.**
+  `MultisigClient::request_guardian_execution` and `request_imported_guardian_execution`
+  return `RequestedExecution { execution, tracking }` instead of `ProposalExecution`. The
+  requesting client saves the transaction as expected under the commitment of the signed
+  summary (rust-sdk `save_delegated_transaction`); a sync commits it under its real ID and
+  derives the account's state from the summary and the logged fee. The account does not
+  hold the transaction's changes while it is expected, and awaits one transaction at a
+  time: a second request fails with `MultisigError::AccountAwaitsTransaction`.
+  `expected_execution_transaction_id` and `stop_expecting_execution` are new. The
+  TypeScript SDK's `pendingExecutionTransactionId`, `discardPendingExecution` and
+  `discardFailedExecution` have no counterpart on this line.
+- **The fee log is the account's own.** Guardian reads the paid total from the last
+  multisig fee log the account itself emitted, as the Miden client does, instead of from
+  the transaction's last log whoever emitted it.
 - **Hashing moves to Eidos.** `miden_protocol::Hasher` is Eidos, which replaces RPO
   for the request auth message and payload digests, the session grant and
   revoke-all digests, the lookup auth message and every domain tag. A signer that

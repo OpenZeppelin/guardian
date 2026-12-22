@@ -94,6 +94,20 @@ pub enum MultisigError {
     )]
     ProposalNotHeldLocally { proposal_id: String },
 
+    /// The account already awaits the transaction of another GUARDIAN execution, so the
+    /// client's Miden store cannot expect a second one from the same account state. Wait for
+    /// that execution, or stop expecting its transaction with
+    /// [`stop_expecting_execution`](crate::MultisigClient::stop_expecting_execution).
+    /// `transaction_id` is the id of the proposal whose transaction is awaited.
+    #[error(
+        "account {account_id} awaits the transaction {transaction_id} of another GUARDIAN \
+         execution: wait for it, or stop expecting it before requesting this one"
+    )]
+    AccountAwaitsTransaction {
+        account_id: AccountId,
+        transaction_id: miden_client::transaction::TransactionId,
+    },
+
     /// [`wait_for_guardian_execution`](crate::MultisigClient::wait_for_guardian_execution)
     /// reached its deadline before the execution finished. `last_observed` is the last execution
     /// it read, if any read succeeded; the execution itself keeps running.
@@ -374,6 +388,7 @@ impl MultisigError {
             }
             Self::MaxFeeNotDeclared { .. } => Some("max_fee_not_declared"),
             Self::UnsupportedTransactionType(_) => Some("unsupported_transaction_type"),
+            Self::AccountAwaitsTransaction { .. } => Some("account_awaits_transaction"),
             _ => None,
         }
     }

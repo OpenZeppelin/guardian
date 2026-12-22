@@ -1091,7 +1091,11 @@ pub async fn guardian_execute(runner: &Runner) -> ActionOutcome {
         Err(reason) => return unbindable(reason),
     };
 
-    match client.request_guardian_execution(&proposal_id).await {
+    match client
+        .request_guardian_execution(&proposal_id)
+        .await
+        .map(|requested| requested.execution)
+    {
         Ok(execution) if execution.newly_accepted => {}
         Ok(execution) => {
             return ActionOutcome::failed_product(format!(
@@ -1104,7 +1108,12 @@ pub async fn guardian_execute(runner: &Runner) -> ActionOutcome {
             ));
         }
     }
-    let repeat = RepeatAnswer::from_sdk(client.request_guardian_execution(&proposal_id).await);
+    let repeat = RepeatAnswer::from_sdk(
+        client
+            .request_guardian_execution(&proposal_id)
+            .await
+            .map(|requested| requested.execution),
+    );
     if let Some(outcome) = repeat.verdict(&proposal_id) {
         return outcome;
     }

@@ -495,8 +495,33 @@ if execution.state == ExecutionState::Failed {
 }
 ```
 
+`request_guardian_execution` returns a `RequestedExecution { execution, tracking }`. Before it
+contacts Guardian it saves the transaction in the client's Miden store as expected, under the
+commitment of the signed summary (the proposal id). The store reserves the transaction's input
+notes and leaves the account unchanged; a later `sync` finds the transaction in a block, keeps
+it under its real ID and derives the account's new state from the summary and the fee the
+transaction logged. `tracking` says whether the store expects it:
+
+- `ExecutionTracking::Expected { transaction_id }`: the account awaits the transaction and
+  starts no other one until it commits, its approval expires, or the client stops expecting it.
+  A request for another proposal meanwhile fails with
+  `MultisigError::AccountAwaitsTransaction { account_id, transaction_id }` before Guardian is
+  contacted.
+- `ExecutionTracking::Untracked(UntrackedExecution::NoApprovalExpiration)`: the summary sets no
+  approval expiration, so nothing would bound the wait.
+- `ExecutionTracking::Untracked(UntrackedExecution::AccountNotAtProposalBase)`: the store's
+  account is not at the state Guardian pinned the proposal to.
+
+An untracked execution is still requested; the client learns its outcome from Guardian on a
+later `sync`. Only the client that requests the execution expects the transaction.
+`expected_execution_transaction_id(&proposal_id)` returns the ID while the store expects it, and
+`stop_expecting_execution(&proposal_id)` marks it stale, which frees the account and the notes
+and returns whether one was expected. A stale transaction that lands after all is still
+committed by a sync. The client stops expecting on its own when Guardian refuses the request
+and when `wait_for_guardian_execution` returns a `failed` execution.
+
 `execution_status(&proposal_id)` reads the latest execution once and `current_execution()` the
-account's in-flight one. `wait_for_guardian_execution` only reads: it polls until the execution
+account's in-flight one. `wait_for_guardian_execution` requests nothing: it polls until the execution
 is `committed` or `failed`, backing off from 1 s to 10 s, retries reads that fail with a
 retryable or transport error (honouring the server's retry-after hint), returns any other error,
 and gives up after 15 minutes with `MultisigError::GuardianExecutionWaitTimedOut`, which carries

@@ -1174,11 +1174,11 @@ fn payment_notes_amount(
 
 fn fee_paid_log_amount(executed: &ExecutedTransaction) -> Result<u64, String> {
     fee_log_total(
+        executed.account_id(),
         executed
             .logs()
             .iter()
-            .last()
-            .map(|log| (log.topic(), log.content())),
+            .map(|log| (log.emitter(), log.topic(), log.content())),
     )
 }
 
