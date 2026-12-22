@@ -187,7 +187,7 @@ rather than overriding them:
 | `GUARDIAN_MAX_REPLICAS` | The greater of desired count and autoscaling max (6 by default). Each replica enforces `global / GUARDIAN_MAX_REPLICAS`; an override is clamped up to that steady-state capacity. |
 | `GUARDIAN_RATE_BURST_PER_SEC` / `GUARDIAN_RATE_PER_MIN` | `200` / `5000`. `PER_MIN` is per IP across HTTP **and** gRPC, so size it for both transports ([checklist](../../PRODUCTION.md#production-checklist)). |
 | `GUARDIAN_DB_POOL_MAX_SIZE`, canonicalization concurrency | `32` and `50`. |
-| RDS | `db.r6g.large`, 50 GiB with autoscaling to 200 GiB, 7-day backup retention, deletion protection on, final snapshot on destroy, storage encrypted. Multi-AZ is **off**: set `TF_VAR_rds_multi_az=true` if you want standby failover ([`PRODUCTION.md` → Durability](../../PRODUCTION.md#durability-and-recovery)). Server tasks are 2 vCPU / 4 GiB. For more than about 10,000 active session users, or to choose the database class, see [Sizing for session reads](../../SERVER_AWS_DEPLOY.md#sizing-for-session-reads). |
+| RDS | `db.r6g.large`, 50 GiB with autoscaling to 200 GiB, 7-day backup retention, deletion protection on, final snapshot on destroy, storage encrypted. Multi-AZ is **on** (standby failover): set `TF_VAR_rds_multi_az=false` to run single-AZ ([`PRODUCTION.md` → Durability](../../PRODUCTION.md#durability-and-recovery)). Server tasks are 2 vCPU / 4 GiB. For more than about 10,000 active session users, or to choose the database class, see [Sizing for session reads](../../SERVER_AWS_DEPLOY.md#sizing-for-session-reads). |
 | RDS Proxy, autoscaling 2 to 6 tasks | Connection pooling and HA. |
 | Metrics | `GUARDIAN_METRICS_ENABLED=true` bound to loopback inside the task, scraped by the ADOT sidecar into CloudWatch (namespace `<Stack>/Server`) with a dashboard and alarms, plus an ERROR-log alarm that does not depend on the metrics pipeline. No bearer token is involved because nothing outside the task can reach the port. The alarms notify nobody until you route them (below). |
 | Release sweep | On, at the server defaults: a 6 h rotation target, at most 5 account visits per second (a fleet too large for that rate takes longer, and a visit to an account whose chain state moved costs more than one node read). Tune with `TF_VAR_guardian_release_sweep_*`. |
@@ -268,7 +268,7 @@ Then, outside the server:
   its OK message
   ([Verify metrics after a deploy](../../SERVER_AWS_DEPLOY.md#verify-metrics-after-a-deploy)).
   An alerting path that has never delivered a message is not an alerting path.
-- The RDS instance shows 7-day backups, deletion protection, and encryption;
+- The RDS instance shows 7-day backups, deletion protection, Multi-AZ, and encryption;
   do a restore drill before you need one ([`runbooks/backup-restore.md`](../../runbooks/backup-restore.md#verify-backups-do-this-now-not-during-an-incident)).
 - On a staging stack, verify rate-limit keying on the gRPC path as the
   [checklist](../../PRODUCTION.md#production-checklist) describes.

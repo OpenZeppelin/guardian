@@ -4,7 +4,7 @@ This guide covers the current AWS deployment for Guardian. The AWS stack now use
 
 The deployment surface supports two stage profiles:
 - `DEPLOY_STAGE=dev` keeps the current low-cost, fixed-capacity behavior
-- `DEPLOY_STAGE=prod` enables ECS autoscaling, RDS storage autoscaling, RDS Proxy, larger default RDS sizing, 2 vCPU / 4 GiB server tasks, RDS deletion protection with a final snapshot on destroy, and benchmark-oriented runtime defaults
+- `DEPLOY_STAGE=prod` enables ECS autoscaling, RDS storage autoscaling, RDS Proxy, larger default RDS sizing, 2 vCPU / 4 GiB server tasks, RDS deletion protection with a final snapshot on destroy, RDS Multi-AZ, and benchmark-oriented runtime defaults
 
 ## Published Docker images
 

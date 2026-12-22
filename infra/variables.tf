@@ -291,7 +291,7 @@ variable "rds_skip_final_snapshot" {
 }
 
 variable "rds_multi_az" {
-  description = "Optional override for Multi-AZ deployment. Defaults to true in prod workspaces."
+  description = "Optional override for Multi-AZ deployment. Defaults to true in the prod stage."
   type        = bool
   default     = null
 }

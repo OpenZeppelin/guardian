@@ -134,7 +134,7 @@ Mapping AWS resources to the Terraform files that own them:
 | HTTP listener `:80` | [`alb.tf:87`](../../infra/alb.tf#L87) | Forwards when no cert, redirects to HTTPS when cert is present. |
 | HTTPS listener `:443` | [`alb.tf:121`](../../infra/alb.tf#L121) | TLS 1.3-1.2 policy; default action → HTTP target group. A migration can temporarily attach a second certificate through [`alb.tf:138`](../../infra/alb.tf#L138). |
 | gRPC listener rule | [`alb.tf:151`](../../infra/alb.tf#L151) | Path `/guardian.Guardian/*` → gRPC target group, priority `10`. |
-| RDS Postgres instance | [`rds.tf:20`](../../infra/rds.tf#L20) | Storage encrypted, backups retained per `rds_backup_retention_days`; prod defaults enable deletion protection and a final snapshot on destroy. |
+| RDS Postgres instance | [`rds.tf:20`](../../infra/rds.tf#L20) | Storage encrypted, backups retained per `rds_backup_retention_days`; prod defaults enable deletion protection, a final snapshot on destroy and Multi-AZ (`rds_multi_az` overrides it). |
 | RDS subnet group | [`rds.tf:8`](../../infra/rds.tf#L8) | Requires ≥2 subnets. |
 | `DATABASE_URL` secret | [`rds.tf:45`](../../infra/rds.tf#L45) | Always created; consumed by the server task. |
 | RDS Proxy + credentials secret | [`rds.tf:50`](../../infra/rds.tf#L50), [`rds.tf:72`](../../infra/rds.tf#L72) | Prod-only via `effective_rds_proxy_enabled`. |
@@ -309,7 +309,7 @@ Tracing exporters remain an open gap.
   configured via `rds_backup_retention_days` (default 7) and the manual
   restore procedure is documented in
   [`runbooks/backup-restore.md`](../runbooks/backup-restore.md), but there
-  is no rehearsed, automated DR path. Multi-AZ standby failover is opt-in
-  via `rds_multi_az` (off by default).
+  is no rehearsed, automated DR path. Multi-AZ standby failover is on
+  by default in the prod stage only (override with `rds_multi_az`).
 - **No KMS-managed Secrets Manager keys.** Secrets use the default AWS-owned
   key. Rotation is manual.

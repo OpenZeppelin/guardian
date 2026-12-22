@@ -71,8 +71,8 @@ server_image_uri = "123456789012.dkr.ecr.us-east-1.amazonaws.com/guardian-server
 # Optional: Managed RDS durability overrides
 # Stage defaults:
 # - dev  -> deletion protection off, final snapshot skipped on destroy
-# - prod -> deletion protection on, final snapshot taken on destroy
-# Multi-AZ is off in every stage unless enabled here.
+# - prod -> deletion protection on, final snapshot taken on destroy, Multi-AZ on
+# Set rds_multi_az to override the stage default.
 # rds_backup_retention_days = 7
 # rds_deletion_protection = true
 # rds_skip_final_snapshot = false

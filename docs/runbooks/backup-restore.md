@@ -67,7 +67,8 @@ aws rds describe-db-snapshots \
   --query 'DBSnapshots[*].{Id:DBSnapshotIdentifier,Created:SnapshotCreateTime,Status:Status}'
 ```
 
-For a prod stack, expect `Retention >= 7`, `DeletionProtection: true`, a
+For a prod stack, expect `Retention >= 7`, `DeletionProtection: true`,
+`MultiAZ: true` (unless `rds_multi_az = false`), a
 recent `LatestRestorableTime`, and at least one `available` snapshot. If
 retention is `0`, backups are **off** — fix the stack before anything else.
 
