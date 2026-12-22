@@ -795,6 +795,7 @@ async fn an_imported_proposal_relays_its_approvals_before_requesting_execution()
         newly_accepted: true,
         proposal_exists: true,
         ignored_signatures: 0,
+        attempt: 1,
         updated_at: "2026-10-07T12:00:00Z".to_string(),
     };
     let (mut cosigner, _cosigner_dir, _store, handle) = cosigner_served_by(
@@ -929,6 +930,7 @@ mod local_execution {
                 newly_accepted: true,
                 proposal_exists: true,
                 ignored_signatures: 0,
+                attempt: 1,
                 updated_at: "2026-10-07T12:00:00Z".to_string(),
             };
             let guardian = MockGuardianService::default().with_execution(answer(accepted));

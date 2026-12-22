@@ -22,6 +22,9 @@ import {
   type Signer,
 } from '@openzeppelin/guardian-client';
 import { BoundBlockMismatchError } from './multisig/authArgErrors.js';
+import { GuardianExecutionInDoubtError } from './multisig/executionDoubt.js';
+import { UnkeptPendingTransactionError } from './multisig/pendingExecution.js';
+import { ApprovalConfig } from './multisig/approvalConfig.js';
 import {
   buildUpdateProcedureThresholdTransactionRequest,
   buildUpdateGuardianTransactionRequest,
@@ -511,6 +514,11 @@ describe('Multisig', () => {
         import: vi.fn(),
         export: vi.fn(),
       },
+      settings: {
+        get: vi.fn().mockResolvedValue(null),
+        set: vi.fn().mockResolvedValue(undefined),
+        remove: vi.fn().mockResolvedValue(undefined),
+      },
     };
     mockWebClient.transactions.executeRequest.mockImplementation(
       async (accountId: unknown, request: unknown) => {
@@ -792,6 +800,207 @@ describe('Multisig', () => {
         expect.objectContaining({ midenRpcEndpoint: MIDEN_RPC_ENDPOINT }),
       );
     });
+
+    it.each([
+      ['keeps', true],
+      ['drops', false],
+    ])('%s a listed proposal at the account nonce when its recorded transaction is pending: %s', async (_label, recorded) => {
+      const cachedId = '0x' + 'c'.repeat(64);
+      const multisig = new Multisig(
+        { ...mockAccount, nonce: () => ({ asInt: () => BigInt(1) }) },
+        config,
+        guardian,
+        mockSigner,
+        mockWebClient,
+        undefined,
+        MIDEN_RPC_ENDPOINT,
+      );
+      (multisig as any).proposals.set(cachedId, {
+        id: cachedId,
+        accountId: multisig.accountId,
+        nonce: 1,
+        status: 'ready',
+        txSummary: 'AQID',
+        signatures: [],
+        metadata: {
+          proposalType: 'switch_guardian',
+          boundBlockNum: MOCK_BOUND_BLOCK_NUM,
+          saltHex: MOCK_SALT_HEX,
+          newGuardianPubkey: '0x' + '1'.repeat(64),
+          newGuardianEndpoint: 'http://new-guardian.com',
+          description: '',
+        },
+      });
+      vi.spyOn(guardian, 'getDeltaProposals').mockResolvedValue([
+        {
+          accountId: multisig.accountId,
+          nonce: 1,
+          prevCommitment: '0x' + 'b'.repeat(64),
+          deltaPayload: { txSummary: { data: 'AQID' }, signatures: [], metadata: {} },
+          status: {
+            status: 'pending',
+            timestamp: '2024-01-01T00:00:00Z',
+            proposerId: '0x' + 'a'.repeat(64),
+            cosignerSigs: [],
+          },
+        },
+      ] as never);
+      const find = vi
+        .spyOn((multisig as any).pendingExecutions, 'find')
+        .mockResolvedValue(recorded ? ({ id: () => ({ toHex: () => '0x' }) } as never) : undefined);
+      mockImportNotesFromProposals.mockReset();
+      mockImportNotesFromProposals.mockResolvedValue([]);
+
+      await multisig.recoverNotes({ transportDrain: false, publicBackfill: false, syncAfter: false });
+
+      expect(find).toHaveBeenCalledWith(cachedId);
+      const imported = mockImportNotesFromProposals.mock.calls.at(-1)?.[1] as Proposal[];
+      expect(imported.map((proposal) => proposal.id)).toEqual(recorded ? [cachedId] : []);
+    });
+
+    it.each([
+      ['keeps', true],
+      ['skips', false],
+    ])(
+      '%s a recorded proposal approved by a signer its transaction removes when the signers before it are kept: %s',
+      async (_label, keptSigners) => {
+        const removedSigner = '0x' + 'd'.repeat(64);
+        const multisig = new Multisig(
+          { ...mockAccount, nonce: () => ({ asInt: () => BigInt(1) }) },
+          config,
+          guardian,
+          mockSigner,
+          mockWebClient,
+          undefined,
+          MIDEN_RPC_ENDPOINT,
+        );
+        vi.spyOn(guardian, 'getDeltaProposals').mockResolvedValue([
+          {
+            accountId: multisig.accountId,
+            nonce: 1,
+            prevCommitment: '0x' + 'b'.repeat(64),
+            deltaPayload: {
+              txSummary: { data: 'AQID' },
+              signatures: [],
+              metadata: {
+                proposalType: 'switch_guardian',
+                boundBlockNum: MOCK_BOUND_BLOCK_NUM,
+                salt: MOCK_SALT_HEX,
+                newGuardianPubkey: '0x' + '1'.repeat(64),
+                newGuardianEndpoint: 'http://new-guardian.com',
+              },
+            },
+            status: {
+              status: 'pending',
+              timestamp: '2024-01-01T00:00:00Z',
+              proposerId: removedSigner,
+              cosignerSigs: [
+                {
+                  signerId: removedSigner,
+                  signature: { scheme: 'falcon', signature: '0x' + 'f'.repeat(128) },
+                  timestamp: '2024-01-01T00:00:00Z',
+                },
+              ],
+            },
+          },
+        ] as never);
+        vi.spyOn((multisig as any).pendingExecutions, 'find').mockResolvedValue({
+          id: () => ({ toHex: () => '0x' }),
+        } as never);
+        const approvalConfigsAt = vi
+          .spyOn((multisig as any).pendingExecutions, 'approvalConfigsAt')
+          .mockResolvedValue(
+            new Map(
+              keptSigners
+                ? [[1, new ApprovalConfig([...config.signerCommitments, removedSigner], 2, new Map())]]
+                : [],
+            ),
+          );
+        mockImportNotesFromProposals.mockReset();
+        mockImportNotesFromProposals.mockResolvedValue([]);
+
+        const result = await multisig.recoverNotes({ transportDrain: false, publicBackfill: false, syncAfter: false });
+
+        expect(approvalConfigsAt).toHaveBeenCalledWith([{ id: expect.any(String), nonce: 1 }]);
+        const imported = mockImportNotesFromProposals.mock.calls.at(-1)?.[1] as Proposal[];
+        expect(imported).toHaveLength(keptSigners ? 1 : 0);
+        expect(result.proposalImport?.some((outcome) => outcome.status === 'invalid')).toBe(!keptSigners);
+      },
+    );
+
+    it.each([
+      ['lists', true],
+      ['fails', false],
+    ])(
+      'syncProposals %s a recorded proposal approved by a signer its transaction removes when the signers before it are kept: %s',
+      async (_label, keptSigners) => {
+        const removedSigner = '0x' + 'd'.repeat(64);
+        const multisig = new Multisig(
+          { ...mockAccount, nonce: () => ({ asInt: () => BigInt(1) }) },
+          config,
+          guardian,
+          mockSigner,
+          mockWebClient,
+          undefined,
+          MIDEN_RPC_ENDPOINT,
+        );
+        vi.spyOn(guardian, 'getDeltaProposals').mockResolvedValue([
+          {
+            accountId: multisig.accountId,
+            nonce: 1,
+            prevCommitment: '0x' + 'b'.repeat(64),
+            deltaPayload: {
+              txSummary: { data: 'AQID' },
+              signatures: [],
+              metadata: {
+                proposalType: 'switch_guardian',
+                boundBlockNum: MOCK_BOUND_BLOCK_NUM,
+                salt: MOCK_SALT_HEX,
+                newGuardianPubkey: '0x' + '1'.repeat(64),
+                newGuardianEndpoint: 'http://new-guardian.com',
+              },
+            },
+            status: {
+              status: 'pending',
+              timestamp: '2024-01-01T00:00:00Z',
+              proposerId: removedSigner,
+              cosignerSigs: [
+                {
+                  signerId: removedSigner,
+                  signature: { scheme: 'falcon', signature: '0x' + 'f'.repeat(128) },
+                  timestamp: '2024-01-01T00:00:00Z',
+                },
+              ],
+            },
+          },
+        ] as never);
+        vi.spyOn((multisig as any).pendingExecutions, 'find').mockResolvedValue({
+          id: () => ({ toHex: () => '0x' }),
+        } as never);
+        const approvalConfigsAt = vi
+          .spyOn((multisig as any).pendingExecutions, 'approvalConfigsAt')
+          .mockResolvedValue(
+            new Map(
+              keptSigners
+                ? [[1, new ApprovalConfig([...config.signerCommitments, removedSigner], 2, new Map())]]
+                : [],
+            ),
+          );
+        vi.spyOn(multisig as any, 'refreshConfigFromStore').mockResolvedValue(undefined);
+        vi.spyOn(multisig as any, 'verifyProposalMetadataBinding').mockResolvedValue(undefined);
+
+        const listing = multisig.syncProposals();
+
+        if (keptSigners) {
+          const listed = await listing;
+          expect(listed).toHaveLength(1);
+          expect(listed[0].status).toBe('pending');
+        } else {
+          await expect(listing).rejects.toThrow('Invalid server proposal signatures');
+        }
+        expect(approvalConfigsAt).toHaveBeenCalled();
+      },
+    );
 
     it('isolates a corrupt proposal as an invalid outcome instead of failing the step', async () => {
       const multisig = createTestMultisig(config);
@@ -1465,6 +1674,93 @@ describe('Multisig', () => {
       expect(multisig.threshold).toBe(2);
     });
 
+    it('settles a superseded pending transaction only after the pending-transaction changes queued before it', async () => {
+      const multisig = createTestMultisig({
+        threshold: 1,
+        signerCommitments: ['0x' + 'a'.repeat(64)],
+        guardianCommitment: '0x' + 'c'.repeat(64),
+      });
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue(mockedAccount('0x' + 'a'.repeat(64), 2));
+      vi.spyOn(guardian, 'getCanonicalNonce').mockResolvedValue({
+        accountId: multisig.accountId,
+        nonce: 3,
+        commitment: '0x' + 'b'.repeat(64),
+      });
+      const settle = vi.spyOn(multisig as any, 'settleSupersededAgainstChain').mockResolvedValue(false);
+      vi.spyOn(multisig as any, 'fetchState').mockRejectedValue(new Error('stop'));
+      let release: () => void = () => undefined;
+      const recording = (multisig as any).queuePendingChange(() => new Promise<void>((resolve) => (release = resolve)));
+
+      const sync = multisig.syncState();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(settle).not.toHaveBeenCalled();
+      release();
+      await recording;
+
+      await expect(sync).rejects.toThrow('stop');
+      expect(settle).toHaveBeenCalledTimes(1);
+    });
+
+    it('rolls back the pending transaction another transaction at its nonce superseded, then adopts GUARDIAN state', async () => {
+      const config = {
+        threshold: 1,
+        signerCommitments: ['0x' + 'a'.repeat(64)],
+        guardianCommitment: '0x' + 'c'.repeat(64),
+      };
+
+      const multisig = new Multisig(
+        mockAccount,
+        config,
+        guardian,
+        mockSigner,
+        mockWebClient,
+        undefined,
+        'https://rpc.devnet.miden.io'
+      );
+      const withState = (id: string, finalState: string) => ({
+        id: () => ({ toHex: () => id }),
+        finalAccountState: () => ({ toHex: () => finalState }),
+      });
+      const supersededId = { toHex: () => '0x' + '1'.repeat(64) };
+      const list = vi.fn().mockResolvedValue([
+        withState('0x' + '2'.repeat(64), '0x' + 'e'.repeat(64)),
+        { ...withState('', '0x' + 'a'.repeat(64)), id: () => supersededId },
+      ]);
+      const discardPending = vi.fn().mockResolvedValue(true);
+      Object.assign(mockWebClient.transactions, { list, discardPending });
+
+      mockWebClient.accounts.get
+        .mockResolvedValueOnce(mockedAccount('0x' + 'a'.repeat(64), 2))
+        .mockResolvedValueOnce(mockedAccount('0x' + 'a'.repeat(64), 2))
+        .mockResolvedValueOnce(mockedAccount('0x' + 'd'.repeat(64), 1));
+      mockAccountDeserialize.mockReturnValueOnce(mockedAccount('0x' + 'b'.repeat(64), 2));
+      mockRpcGetAccountDetails.mockResolvedValueOnce({
+        commitment: () => ({ toHex: () => '0x' + 'b'.repeat(64) }),
+      });
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ account_id: multisig.accountId, nonce: 2, commitment: '0x' + 'b'.repeat(64) }),
+      });
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          account_id: multisig.accountId,
+          commitment: '0x' + 'b'.repeat(64),
+          state_json: { data: 'AQID' },
+          created_at: '2024-01-01T00:00:00Z',
+          updated_at: '2024-01-02T00:00:00Z',
+        }),
+      });
+
+      const result = await multisig.syncState();
+
+      expect(list).toHaveBeenCalledWith({ account: multisig.accountId, status: 'pending' });
+      expect(discardPending).toHaveBeenCalledTimes(1);
+      expect(discardPending).toHaveBeenCalledWith(supersededId);
+      expect(result.source).toBe('guardian');
+      expect(mockWebClient.accounts.insert).toHaveBeenCalledTimes(1);
+    });
+
     it('should throw when incoming state nonce equals local nonce but commitment differs', async () => {
       const config = {
         threshold: 1,
@@ -1482,7 +1778,7 @@ describe('Multisig', () => {
         'https://rpc.devnet.miden.io'
       );
 
-      mockWebClient.accounts.get.mockResolvedValueOnce(mockedAccount('0x' + 'a'.repeat(64), 2));
+      mockWebClient.accounts.get.mockResolvedValue(mockedAccount('0x' + 'a'.repeat(64), 2));
       mockAccountDeserialize.mockReturnValueOnce(mockedAccount('0x' + 'b'.repeat(64), 2));
       mockFetch.mockResolvedValueOnce({
         ok: true,
@@ -2370,6 +2666,48 @@ describe('Multisig', () => {
       expect(signed?.status).toBe('pending');
     });
 
+    it('is each multisig\'s own, after one of two multisigs sharing a signer switches', async () => {
+      const signer: Signer = {
+        ...mockSigner,
+        signProposal: vi.fn().mockResolvedValue('0x' + 'b'.repeat(128)),
+      };
+      const config = {
+        threshold: 2,
+        signerCommitments: [signer.commitment, '0x' + 'a'.repeat(64)],
+        guardianCommitment: '0x' + 'c'.repeat(64),
+      };
+      const proposalId = '0x' + 'c'.repeat(64);
+      mockWebClient.accounts.get.mockResolvedValue(mockedAccount(LOCAL_ACCOUNT_COMMITMENT, 1));
+      mockDetectConfig.mockReturnValue({
+        threshold: 2,
+        numSigners: 2,
+        signerCommitments: config.signerCommitments,
+        guardianCommitment: config.guardianCommitment,
+        vaultBalances: [],
+        procedureThresholds: new Map(),
+      });
+
+      const switched = createTestMultisig(config, signer, '0x' + 'a'.repeat(30));
+      guardian = new GuardianHttpClient('http://kept-guardian:3000');
+      guardian.setSigner(signer);
+      const kept = createTestMultisig(config, signer, '0x' + 'a'.repeat(30));
+      switched.setGuardianClient(new GuardianHttpClient('http://new-guardian:3000'));
+
+      for (const multisig of [kept, switched]) {
+        mockFetch.mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ proposals: [pendingDeltaProposal('AQID')] }),
+        });
+        await multisig.syncProposals();
+        await multisig.signProposalOffline(proposalId);
+      }
+
+      expect(vi.mocked(signer.signProposal!).mock.calls.map(([proposal]) => proposal.guardianEndpoint)).toEqual([
+        'http://kept-guardian:3000',
+        'http://new-guardian:3000',
+      ]);
+    });
+
     it('checks offline signatures against the signer set after its chain sync', async () => {
       // Before the chain sync the store still holds a dropped signer change
       // that removed 0xaa..; the sync undoes it. The existing signature from
@@ -2881,6 +3219,47 @@ describe('Multisig', () => {
         retryable: false,
         message: expect.stringContaining('Invalid proposal: metadata does not match tx_summary'),
       });
+    });
+
+    it('verifies a proposal whose pending GUARDIAN execution this client recorded without rebuilding it', async () => {
+      const multisig = createTestMultisig({
+        threshold: 1,
+        signerCommitments: ['0x' + 'a'.repeat(64)],
+        guardianCommitment: '0x' + 'c'.repeat(64),
+      });
+      const holdsVerified = vi.spyOn((multisig as any).pendingExecutions, 'holdsVerified').mockResolvedValue(true);
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          proposals: [
+            {
+              account_id: '0x' + 'a'.repeat(30),
+              nonce: 1,
+              prev_commitment: '0x' + 'b'.repeat(64),
+              delta_payload: {
+                tx_summary: { data: 'AQID' },
+                signatures: [],
+                metadata: {
+                  proposal_type: 'add_signer',
+                  bound_block_num: MOCK_BOUND_BLOCK_NUM,
+                  salt: MOCK_SALT_HEX,
+                  target_threshold: 1,
+                  signer_commitments: ['0x' + 'a'.repeat(64)],
+                  description: '',
+                },
+              },
+              status: { status: 'pending', timestamp: '2024-01-01T00:00:00Z', proposer_id: '0x' + 'c'.repeat(64), cosigner_sigs: [] },
+            },
+          ],
+        }),
+      });
+      vi.mocked(executeForSummaryAtTip).mockClear();
+
+      const [listed] = await multisig.syncProposals();
+
+      expect(listed.verification).toEqual({ status: 'verified' });
+      expect(executeForSummaryAtTip).not.toHaveBeenCalled();
+      expect(holdsVerified).toHaveBeenCalledWith(listed.id, listed.metadata);
     });
 
     /// A proposal a 0.18.0 client made names no bound block; the summary does.
@@ -5789,6 +6168,23 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       expect(mockFetch.mock.calls.map(([, init]) => (init as RequestInit)?.method)).not.toContain('PUT');
     });
 
+    it("names its GUARDIAN to a proposer that approves from the summary", async () => {
+      const approval = { scheme: 'falcon', signature: '0x' + 'b'.repeat(128) };
+      mockFetch.mockResolvedValueOnce(
+        pushResponse([{ signer_id: PROPOSER, signature: approval, timestamp: '2024-01-01T00:00:00Z' }]),
+      );
+      const signer: Signer = { ...mockSigner, signProposal: vi.fn().mockResolvedValue('0x' + 'b'.repeat(128)) };
+      guardian.setSigner(signer);
+      const multisig = createTestMultisig(config, signer);
+
+      const proposal = await multisig.createChangeThresholdProposal(2, { nonce: 1, signOnCreate: true });
+
+      expect(signer.signProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ commitment: '0x' + 'c'.repeat(64), guardianEndpoint: 'http://localhost:3000' }),
+      );
+      expect(proposal.status).toBe('ready');
+    });
+
     it('pushes an ECDSA approval with its public key', async () => {
       const ecdsa: Signer = { ...mockSigner, publicKey: '0x' + '2'.repeat(66), scheme: 'ecdsa' };
       guardian.setSigner(ecdsa);
@@ -6889,6 +7285,92 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       const signedProposal = await multisig.signProposal(proposalId);
 
       expect(mockSigner.signCommitment).toHaveBeenCalledWith(proposalId);
+      expect(signedProposal.signatures.length).toBe(1);
+    });
+
+    it('names its GUARDIAN to a signer that approves from the summary', async () => {
+      const config = {
+        threshold: 1,
+        signerCommitments: [mockSigner.commitment],
+        guardianCommitment: '0x' + 'c'.repeat(64),
+      };
+
+      const signer: Signer = { ...mockSigner, signProposal: vi.fn().mockResolvedValue('0x' + 'b'.repeat(128)) };
+      guardian.setSigner(signer);
+      const multisig = createTestMultisig(config, signer);
+
+      // First create a proposal
+      const mockDelta = {
+        account_id: '0x' + 'a'.repeat(30),
+        nonce: 1,
+        prev_commitment: '0x' + 'b'.repeat(64),
+        delta_payload: {
+          tx_summary: { data: 'AQID' },
+          signatures: [],
+        },
+        status: {
+          status: 'pending',
+          timestamp: '2024-01-01T00:00:00Z',
+          proposer_id: '0x' + 'c'.repeat(64),
+          cosigner_sigs: [],
+        },
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          delta: mockDelta,
+          commitment: '0x' + 'c'.repeat(64),
+        }),
+      });
+
+      await multisig.createProposal(1, 'AQID', {
+        proposalType: 'add_signer',
+        boundBlockNum: MOCK_BOUND_BLOCK_NUM,
+        saltHex: MOCK_SALT_HEX,
+        targetThreshold: 1,
+        targetSignerCommitments: ['0x' + 'a'.repeat(64)],
+        description: '',
+      });
+
+      const signedDelta = {
+        ...mockDelta,
+        status: {
+          status: 'pending',
+          timestamp: '2024-01-01T00:00:00Z',
+          proposer_id: '0x' + 'c'.repeat(64),
+          cosigner_sigs: [
+            {
+              signer_id: mockSigner.commitment,
+              signature: { scheme: 'falcon', signature: '0x' + 'b'.repeat(128) },
+              timestamp: '2024-01-01T01:00:00Z',
+            },
+          ],
+        },
+        delta_payload: {
+          ...mockDelta.delta_payload,
+          metadata: {
+            proposal_type: 'add_signer',
+            bound_block_num: MOCK_BOUND_BLOCK_NUM,
+            salt: MOCK_SALT_HEX,
+            description: '',
+            target_threshold: 1,
+            signer_commitments: ['0x' + 'a'.repeat(64)],
+          },
+        },
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => signedDelta,
+      });
+
+      const proposalId = '0x' + 'c'.repeat(64);
+      const signedProposal = await multisig.signProposal(proposalId);
+
+      expect(signer.signProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ commitment: proposalId, guardianEndpoint: 'http://localhost:3000' }),
+      );
       expect(signedProposal.signatures.length).toBe(1);
     });
 
@@ -11102,6 +11584,7 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       proposalExists: true,
       ignoredSignatures: 0,
       updatedAt: '2026-10-07T00:00:00Z',
+      attempt: 1,
     } satisfies ProposalExecution;
 
     function holding(
@@ -11126,6 +11609,9 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
         } satisfies Proposal);
       }
       const execute = vi.spyOn(guardian, 'executeDeltaProposal').mockResolvedValue(accepted);
+      vi.spyOn(guardian, 'getDeltaProposalExecution').mockRejectedValue(
+        new GuardianHttpError(404, 'Not Found', JSON.stringify({ code: 'GUARDIAN_EXECUTION_NOT_FOUND', message: '' })),
+      );
       return { multisig, execute };
     }
 
@@ -11158,6 +11644,26 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       await expect(multisig.requestGuardianExecution(proposalId)).resolves.toBe(accepted);
       expect(sign).toHaveBeenCalledTimes(1);
       expect(sign.mock.invocationCallOrder[0]).toBeLessThan(execute.mock.invocationCallOrder[0]);
+    });
+
+    it('retries a recorded proposal without checking or relaying approvals from signers it changed', async () => {
+      // A recorded signer change already reflects in the account, so an approval from the
+      // removed signer is no longer one of its cosigners; it was relayed before the recording.
+      const { multisig, execute } = holding(publicP2id);
+      (multisig as any).proposals.get(proposalId).signatures = [
+        {
+          signerId: '0x' + 'd'.repeat(64),
+          signature: { scheme: 'falcon' as const, signature: '0x' + 'f'.repeat(128) },
+          timestamp: '2024-01-01T00:00:00Z',
+        },
+      ];
+      vi.spyOn((multisig as any).pendingExecutions, 'holdsVerified').mockResolvedValue(true);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue(null);
+      const sign = vi.spyOn(guardian, 'signDeltaProposal');
+
+      await expect(multisig.requestGuardianExecution(proposalId)).resolves.toBe(accepted);
+      expect(sign).not.toHaveBeenCalled();
+      expect(execute).toHaveBeenCalledTimes(1);
     });
 
     it('relays only approvals under the scheme the account stores for their signer', async () => {
@@ -11308,6 +11814,449 @@ it('completes a switch when the GUARDIAN it leaves cannot log the session out', 
       const error = await multisig.requestGuardianExecution(proposalId).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(GuardianExecutionRefusedError);
       expect((error as GuardianExecutionRefusedError).code).toBe('GUARDIAN_PROPOSAL_EXECUTES_LOCALLY');
+    });
+
+    it('records the pending transaction against the pinned base before asking GUARDIAN to execute', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      const base = '0x' + 'b'.repeat(64);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn(guardian, 'getDeltaProposal').mockResolvedValue({ prevCommitment: base } as never);
+      const record = vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue('0xrecorded');
+
+      await expect(multisig.requestGuardianExecution(proposalId)).resolves.toBe(accepted);
+
+      expect(record.mock.invocationCallOrder[0]).toBeLessThan(execute.mock.invocationCallOrder[0]);
+      expect(record.mock.calls[0][0]).toBe(proposalId);
+      const readPinnedBase = record.mock.calls[0][3] as () => Promise<string>;
+      await expect(readPinnedBase()).resolves.toBe(base);
+    });
+
+    it('records one at a time, so a concurrent recording reads the account the one before left', async () => {
+      const { multisig } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+      const events: string[] = [];
+      vi.spyOn(multisig as any, 'readStoreAccount').mockImplementation(async () => {
+        events.push('read');
+        return {};
+      });
+      let release: () => void = () => undefined;
+      const firstInsert = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.spyOn((multisig as any).pendingExecutions, 'record')
+        .mockImplementationOnce(async () => {
+          await firstInsert;
+          events.push('recorded');
+          return '0xrecorded';
+        })
+        .mockImplementationOnce(async () => {
+          events.push('skipped');
+          return null;
+        });
+
+      const pinned = async () => '0x' + 'b'.repeat(64);
+      const first = (multisig as any).recordPendingExecution(proposalId, publicP2id, pinned);
+      const second = (multisig as any).recordPendingExecution('0x' + 'c'.repeat(64), publicP2id, pinned);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(events).toEqual(['read']);
+      release();
+      await Promise.all([first, second]);
+
+      expect(events).toEqual(['read', 'recorded', 'read', 'skipped']);
+    });
+
+    it('keeps the transaction an unkept recording left pending and reloads the account', async () => {
+      const { multisig } = holding(publicP2id);
+      const refresh = vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockRejectedValue(
+        new UnkeptPendingTransactionError('0xleft', new Error('settings'), new Error('rollback')),
+      );
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      const recorded = await (multisig as any).recordPendingExecution(proposalId, publicP2id, async () => '0x');
+
+      expect(recorded).toBe('0xleft');
+      expect(refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it('shares one request among concurrent requests for the same proposal', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue('0xrecorded');
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+
+      const [first, second] = await Promise.all([
+        multisig.requestGuardianExecution(proposalId),
+        multisig.requestGuardianExecution(proposalId.slice(2).toUpperCase()),
+      ]);
+
+      expect(first).toBe(accepted);
+      expect(second).toBe(accepted);
+      expect(execute).toHaveBeenCalledTimes(1);
+      await expect(multisig.requestGuardianExecution(proposalId)).resolves.toBe(accepted);
+      expect(execute).toHaveBeenCalledTimes(2);
+    });
+
+    it('reloads the account and signer config after recording the pending transaction', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      const record = vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue('0xrecorded');
+      const refresh = vi.spyOn(multisig as any, 'refreshConfigFromStore').mockResolvedValue(undefined);
+
+      await expect(multisig.requestGuardianExecution(proposalId)).resolves.toBe(accepted);
+
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(record.mock.invocationCallOrder[0]).toBeLessThan(refresh.mock.invocationCallOrder[0]);
+      expect(refresh.mock.invocationCallOrder[0]).toBeLessThan(execute.mock.invocationCallOrder[0]);
+    });
+
+    it('reloads the account and signer config after discarding, even when the discard throws', async () => {
+      const { multisig } = holding(publicP2id);
+      const refresh = vi.spyOn(multisig as any, 'refreshConfigFromStore').mockResolvedValue(undefined);
+      vi.spyOn((multisig as any).pendingExecutions, 'discard')
+        .mockResolvedValueOnce(true)
+        .mockRejectedValueOnce(new Error('settings are unavailable'));
+
+      await expect(multisig.discardPendingExecution(proposalId)).resolves.toBe(true);
+      await expect(multisig.discardPendingExecution(proposalId)).rejects.toThrow('settings are unavailable');
+
+      expect(refresh).toHaveBeenCalledTimes(2);
+    });
+
+    it('runs a discard after a recording already under way', async () => {
+      const { multisig } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      const events: string[] = [];
+      let release: () => void = () => undefined;
+      const insert = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let recordingStarted: () => void = () => undefined;
+      const underWay = new Promise<void>((resolve) => {
+        recordingStarted = resolve;
+      });
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockImplementationOnce(async () => {
+        recordingStarted();
+        await insert;
+        events.push('recorded');
+        return '0xrecorded';
+      });
+      vi.spyOn((multisig as any).pendingExecutions, 'discard').mockImplementationOnce(async () => {
+        events.push('discarded');
+        return true;
+      });
+
+      const request = multisig.requestGuardianExecution(proposalId);
+      await underWay;
+      const discard = multisig.discardPendingExecution(proposalId);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(events).toEqual([]);
+      release();
+      await Promise.all([request, discard]);
+
+      expect(events).toEqual(['recorded', 'discarded']);
+    });
+
+    it('asks GUARDIAN to execute without a pending transaction when recording it fails', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockRejectedValue(new Error('the node is unreachable'));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      await expect(multisig.requestGuardianExecution(proposalId)).resolves.toBe(accepted);
+
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Recording the pending transaction'),
+        expect.objectContaining({
+          error: expect.objectContaining({ message: 'the node is unreachable' }),
+          pending: null,
+        }),
+      );
+    });
+
+    describe('a failed request', () => {
+      const guardianError = (status: number, code: string) =>
+        new GuardianHttpError(status, 'error', JSON.stringify({ code, message: code, meta: { retryable: false } }));
+      const RECORDED_TX = '0x' + 'a'.repeat(64);
+      const LEFTOVER_TX = '0x' + 'c'.repeat(64);
+
+      function recordedRequest(recorded = true) {
+        const held = holding(publicP2id);
+        vi.spyOn(held.multisig as any, 'readStoreAccount').mockResolvedValue({});
+        vi.spyOn((held.multisig as any).pendingExecutions, 'record').mockResolvedValue(recorded ? RECORDED_TX : null);
+        const discard = vi.spyOn((held.multisig as any).pendingExecutions, 'discard').mockResolvedValue(true);
+        const discardRecorded = vi
+          .spyOn((held.multisig as any).pendingExecutions, 'discardRecorded')
+          .mockResolvedValue(true);
+        vi.spyOn(held.multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+        const find = vi
+          .spyOn((held.multisig as any).pendingExecutions, 'find')
+          .mockResolvedValue({ id: () => ({ toHex: () => LEFTOVER_TX }) });
+        const status = vi.spyOn(guardian, 'getDeltaProposalExecution');
+        return { ...held, discard, discardRecorded, find, status };
+      }
+
+      it('rolls back and rethrows a refusal GUARDIAN answered, without reading the execution', async () => {
+        const { multisig, execute, discard, discardRecorded, status } = recordedRequest();
+        execute.mockRejectedValueOnce(guardianError(409, 'GUARDIAN_EXECUTION_CONFLICT'));
+
+        const error = await multisig.requestGuardianExecution(proposalId).catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(GuardianExecutionRefusedError);
+        expect((error as GuardianExecutionRefusedError).code).toBe('GUARDIAN_EXECUTION_CONFLICT');
+        expect(discardRecorded).toHaveBeenCalledWith(proposalId, RECORDED_TX);
+        expect(discard).not.toHaveBeenCalled();
+        expect(status).not.toHaveBeenCalled();
+      });
+
+      it('keeps a pending transaction an earlier request left and throws a refusal in doubt', async () => {
+        const { multisig, execute, discard } = recordedRequest(false);
+        execute.mockRejectedValueOnce(guardianError(404, 'GUARDIAN_PROPOSAL_NOT_FOUND'));
+
+        const error = await multisig.requestGuardianExecution(proposalId).catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(GuardianExecutionInDoubtError);
+        expect(error).toMatchObject({ proposalId, pendingTransactionId: LEFTOVER_TX });
+        expect(((error as Error).cause as GuardianExecutionRefusedError).code).toBe('GUARDIAN_PROPOSAL_NOT_FOUND');
+        expect(discard).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a lost answer', () => new TypeError('fetch failed')],
+        ['a server error', () => new GuardianHttpError(500, 'Internal Server Error', '')],
+        ['a server error carrying a GUARDIAN code', () => guardianError(500, 'storage_error')],
+      ])('keeps the pending transaction and throws in doubt after %s', async (_, failure) => {
+        const { multisig, execute, discard, status } = recordedRequest();
+        const lost = failure();
+        execute.mockRejectedValueOnce(lost);
+
+        const error = await multisig.requestGuardianExecution(proposalId).catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(GuardianExecutionInDoubtError);
+        expect(error).toMatchObject({ proposalId, pendingTransactionId: RECORDED_TX });
+        const cause = (error as Error).cause;
+        expect(cause === lost || (cause as Error).cause === lost).toBe(true);
+        expect(discard).not.toHaveBeenCalled();
+        expect(status).not.toHaveBeenCalled();
+      });
+
+      it('throws a busy refusal in doubt, since another request may hold the account', async () => {
+        const { multisig, execute, discard } = recordedRequest();
+        execute.mockRejectedValueOnce(guardianError(409, 'GUARDIAN_EXECUTION_BUSY'));
+
+        const error = await multisig.requestGuardianExecution(proposalId).catch((e: unknown) => e);
+
+        expect(error).toBeInstanceOf(GuardianExecutionInDoubtError);
+        expect((error as Error).cause).toBeInstanceOf(GuardianExecutionRefusedError);
+        expect(((error as Error).cause as GuardianExecutionRefusedError).code).toBe('GUARDIAN_EXECUTION_BUSY');
+        expect(discard).not.toHaveBeenCalled();
+      });
+
+      it('throws in doubt naming a pending transaction an earlier request left', async () => {
+        const { multisig, execute, find } = recordedRequest(false);
+        execute.mockRejectedValueOnce(new TypeError('fetch failed'));
+
+        const error = await multisig.requestGuardianExecution(proposalId).catch((e: unknown) => e);
+
+        expect(error).toMatchObject({ proposalId, pendingTransactionId: LEFTOVER_TX });
+        expect(find).toHaveBeenCalledWith(proposalId);
+      });
+
+      it('rethrows the request error when no pending transaction is held', async () => {
+        const { multisig, execute, find } = recordedRequest(false);
+        find.mockResolvedValue(undefined);
+        execute.mockRejectedValueOnce(new TypeError('fetch failed'));
+
+        await expect(multisig.requestGuardianExecution(proposalId)).rejects.toThrow('fetch failed');
+      });
+
+      it('keeps the refusal when rolling back the pending transaction fails', async () => {
+        const { multisig, execute, discardRecorded } = recordedRequest();
+        discardRecorded.mockRejectedValue(new Error('the store is closed'));
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        execute.mockRejectedValueOnce(guardianError(409, 'GUARDIAN_EXECUTION_CONFLICT'));
+
+        await expect(multisig.requestGuardianExecution(proposalId)).rejects.toBeInstanceOf(
+          GuardianExecutionRefusedError,
+        );
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('Rolling back the pending transaction'),
+          expect.objectContaining({ message: 'the store is closed' }),
+        );
+      });
+    });
+
+    it("rolls back the proposal's pending transaction on request and reports whether there was one", async () => {
+      const { multisig } = holding(publicP2id);
+      const discard = vi
+        .spyOn((multisig as any).pendingExecutions, 'discard')
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false);
+
+      await expect(multisig.discardPendingExecution(proposalId)).resolves.toBe(true);
+      await expect(multisig.discardPendingExecution(proposalId)).resolves.toBe(false);
+      expect(discard).toHaveBeenCalledWith(proposalId);
+    });
+
+    it('throws a failure to roll back the pending transaction on request', async () => {
+      const { multisig } = holding(publicP2id);
+      vi.spyOn((multisig as any).pendingExecutions, 'discard').mockRejectedValue(new Error('the store is closed'));
+
+      await expect(multisig.discardPendingExecution(proposalId)).rejects.toThrow('the store is closed');
+    });
+
+    it("reports the ID of the proposal's pending transaction, or null when the store holds none", async () => {
+      const { multisig } = holding(publicP2id);
+      const transactionId = '0x' + 'd'.repeat(64);
+      const find = vi
+        .spyOn((multisig as any).pendingExecutions, 'find')
+        .mockResolvedValueOnce({ id: () => ({ toHex: () => transactionId.toUpperCase().replace('0X', '0x') }) })
+        .mockResolvedValueOnce(undefined);
+
+      await expect(multisig.pendingExecutionTransactionId(proposalId)).resolves.toBe(transactionId);
+      await expect(multisig.pendingExecutionTransactionId(proposalId)).resolves.toBeNull();
+      expect(find).toHaveBeenCalledWith(proposalId);
+    });
+
+    it.each([
+      ['settles', 'failed', 1],
+      ['keeps', 'committed', 0],
+    ] as const)('%s the pending transaction of a %s execution the wait resolves with', async (_, state, settlements) => {
+      const { multisig } = holding(publicP2id);
+      const finished = { ...accepted, state, deltaNonce: 3 } as unknown as ProposalExecution;
+      vi.spyOn(guardian, 'getDeltaProposalExecution').mockResolvedValue(finished);
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+      const discardFailed = vi.spyOn((multisig as any).pendingExecutions, 'discardFailed').mockResolvedValue(true);
+
+      await expect(multisig.waitForGuardianExecution(proposalId)).resolves.toBe(finished);
+
+      expect(discardFailed).toHaveBeenCalledTimes(settlements);
+      if (settlements > 0) expect(discardFailed).toHaveBeenCalledWith(proposalId, finished);
+    });
+
+    it('keeps the pending transaction when a request still under way does not settle before the deadline', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue(null);
+      vi.spyOn((multisig as any).pendingExecutions, 'takeAttempt').mockResolvedValue(null);
+      execute.mockImplementationOnce(() => new Promise<ProposalExecution>(() => undefined));
+      const failed = { ...accepted, state: 'failed', attempt: 1 } as unknown as ProposalExecution;
+      vi.spyOn(guardian, 'getDeltaProposalExecution').mockResolvedValue(failed);
+      const discardFailed = vi.spyOn((multisig as any).pendingExecutions, 'discardFailed').mockResolvedValue(true);
+
+      void multisig.requestGuardianExecution(proposalId);
+      await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+
+      await expect(multisig.waitForGuardianExecution(proposalId, { deadlineMs: 50 })).resolves.toBe(failed);
+      expect(discardFailed).not.toHaveBeenCalled();
+    });
+
+    it('keeps the attempt GUARDIAN answered with, taking the previous one before asking', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue(null);
+      const calls: string[] = [];
+      const takeAttempt = vi.spyOn((multisig as any).pendingExecutions, 'takeAttempt').mockImplementation(async () => {
+        calls.push('take');
+        return 1;
+      });
+      const keepAttempt = vi
+        .spyOn((multisig as any).pendingExecutions, 'keepAttempt')
+        .mockImplementation(async () => void calls.push('keep'));
+      execute.mockImplementationOnce(async () => {
+        calls.push('execute');
+        return { ...accepted, attempt: 2 };
+      });
+
+      await multisig.requestGuardianExecution(proposalId);
+
+      expect(calls).toEqual(['take', 'execute', 'keep']);
+      expect(takeAttempt).toHaveBeenCalledWith(proposalId);
+      expect(keepAttempt).toHaveBeenCalledWith(proposalId, 2);
+    });
+
+    it('keeps no attempt for a request whose answer never arrived', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue(null);
+      vi.spyOn((multisig as any).pendingExecutions, 'find').mockResolvedValue(undefined);
+      const takeAttempt = vi.spyOn((multisig as any).pendingExecutions, 'takeAttempt').mockResolvedValue(1);
+      const keepAttempt = vi.spyOn((multisig as any).pendingExecutions, 'keepAttempt').mockResolvedValue(undefined);
+      execute.mockRejectedValueOnce(new TypeError('fetch failed'));
+
+      await expect(multisig.requestGuardianExecution(proposalId)).rejects.toThrow('fetch failed');
+
+      expect(takeAttempt).toHaveBeenCalledWith(proposalId);
+      expect(keepAttempt).not.toHaveBeenCalled();
+    });
+
+    it('keeps the previous attempt again after a refusal that started nothing', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue(null);
+      vi.spyOn((multisig as any).pendingExecutions, 'find').mockResolvedValue(undefined);
+      vi.spyOn((multisig as any).pendingExecutions, 'takeAttempt').mockResolvedValue(1);
+      const keepAttempt = vi.spyOn((multisig as any).pendingExecutions, 'keepAttempt').mockResolvedValue(undefined);
+      execute.mockRejectedValueOnce(
+        new GuardianHttpError(
+          404,
+          'error',
+          JSON.stringify({ code: 'GUARDIAN_PROPOSAL_NOT_FOUND', message: 'gone', meta: { retryable: false } }),
+        ),
+      );
+
+      await expect(multisig.requestGuardianExecution(proposalId)).rejects.toBeInstanceOf(GuardianExecutionRefusedError);
+
+      expect(keepAttempt).toHaveBeenCalledWith(proposalId, 1);
+    });
+
+    it('sends no request and rolls back what it recorded when the previous attempt cannot be forgotten', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue('0xrecorded');
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+      vi.spyOn((multisig as any).pendingExecutions, 'takeAttempt').mockRejectedValue(new Error('settings are unavailable'));
+      const discardRecorded = vi
+        .spyOn((multisig as any).pendingExecutions, 'discardRecorded')
+        .mockResolvedValue(true);
+
+      await expect(multisig.requestGuardianExecution(proposalId)).rejects.toThrow('settings are unavailable');
+
+      expect(execute).not.toHaveBeenCalled();
+      expect(discardRecorded).toHaveBeenCalledWith(proposalId, '0xrecorded');
+    });
+
+    it('settles a failed execution only after a request for the proposal still under way', async () => {
+      const { multisig, execute } = holding(publicP2id);
+      vi.spyOn(multisig as any, 'readStoreAccount').mockResolvedValue({});
+      vi.spyOn((multisig as any).pendingExecutions, 'record').mockResolvedValue(null);
+      vi.spyOn((multisig as any).pendingExecutions, 'takeAttempt').mockResolvedValue(null);
+      vi.spyOn(multisig as any, 'refreshConfigAfterPendingChange').mockResolvedValue(undefined);
+      const calls: string[] = [];
+      vi.spyOn((multisig as any).pendingExecutions, 'keepAttempt').mockImplementation(async () => void calls.push('keep'));
+      const discardFailed = vi
+        .spyOn((multisig as any).pendingExecutions, 'discardFailed')
+        .mockImplementation(async () => {
+          calls.push('discard');
+          return false;
+        });
+      let answer: (execution: ProposalExecution) => void = () => undefined;
+      execute.mockImplementationOnce(() => new Promise<ProposalExecution>((resolve) => (answer = resolve)));
+      const failed = { ...accepted, state: 'failed', attempt: 1 } as unknown as ProposalExecution;
+
+      const request = multisig.requestGuardianExecution(proposalId);
+      await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+      const discard = multisig.discardFailedExecution(failed);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(discardFailed).not.toHaveBeenCalled();
+      answer({ ...accepted, attempt: 2 });
+      await request;
+
+      await expect(discard).resolves.toBe(false);
+      expect(calls).toEqual(['keep', 'discard']);
     });
 
     it('sends a public-note p2id and other proposal types', async () => {

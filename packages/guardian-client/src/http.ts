@@ -34,6 +34,7 @@ import type {
   StateTail,
   StatusResponse,
   CanonicalNonce,
+  SignContext,
 } from './types.js';
 import { RequestAuthPayload } from './auth-request.js';
 import { fromServerExecution, fromServerExecutionCapability } from './execution.js';
@@ -396,6 +397,16 @@ export class GuardianHttpClient {
     this.baseUrl = baseUrl;
   }
 
+  /** The base URL of the GUARDIAN this client talks to, as it was given. */
+  get endpoint(): string {
+    return this.baseUrl;
+  }
+
+  /** What the signer is told about each request this client has it sign. */
+  signContext(): SignContext {
+    return { guardianEndpoint: this.baseUrl };
+  }
+
   /**
    * Monotonic timestamp for auth headers. Strictly increasing across calls
    * within a single client instance so concurrent or rapid-fire requests
@@ -508,7 +519,7 @@ export class GuardianHttpClient {
     }
     const revoking = this.session;
     const timestamp = this.nextTimestamp();
-    const signature = await signer.signSessionRevokeAll(signer.commitment, timestamp);
+    const signature = await signer.signSessionRevokeAll(signer.commitment, timestamp, this.signContext());
     const body: ServerRevokeAllSessionsRequest = { signer_commitment: signer.commitment };
     const response = await this.fetch('/session/revoke-all', {
       method: 'POST',
@@ -1003,7 +1014,7 @@ export class GuardianHttpClient {
     }
 
     const timestamp = this.nextTimestamp();
-    const signature = await this.signer.signLookupMessage(keyCommitmentHex, timestamp);
+    const signature = await this.signer.signLookupMessage(keyCommitmentHex, timestamp, this.signContext());
 
     return this.fetch(path, {
       ...init,
@@ -1128,8 +1139,8 @@ export class GuardianHttpClient {
       throw new Error('No signer configured. Call setSigner() first.');
     }
     const signature = this.signer.signRequest
-      ? await this.signer.signRequest(accountId, timestamp, authPayload)
-      : await this.signer.signAccountIdWithTimestamp(accountId, timestamp);
+      ? await this.signer.signRequest(accountId, timestamp, authPayload, this.signContext())
+      : await this.signer.signAccountIdWithTimestamp(accountId, timestamp, this.signContext());
     return authHeaders(this.signer.publicKey, signature, timestamp, this.signer.requestAuthFormat);
   }
 }

@@ -1,0 +1,22 @@
+{
+  "base": {
+    "proposal_type": "p2id",
+    "description": "Send 1000 of asset 0x7c7c7c7c... to 0x7b7b7b7a...",
+    "salt": "0x0101010101010101010101010101010101010101010101010101010101010101",
+    "required_signatures": 2,
+    "recipient_id": "0x7b7b7b7a7b7b7b017b7b7b7b7b7b7b",
+    "faucet_id": "0x7c7c7c7c7c7c7c017c7c7c7c7c7c7c",
+    "amount": "1000",
+    "note_type": "public"
+  },
+  "cases": [
+    { "name": "another description", "change": { "description": "Rebuilt from GUARDIAN" }, "sameTransaction": true },
+    { "name": "no description", "change": { "description": null }, "sameTransaction": true },
+    { "name": "uppercase hex", "change": { "recipient_id": "0x7B7B7B7A7B7B7B017B7B7B7B7B7B7B" }, "sameTransaction": true },
+    { "name": "another amount", "change": { "amount": "2000" }, "sameTransaction": false },
+    { "name": "another salt", "change": { "salt": "0x0202020202020202020202020202020202020202020202020202020202020202" }, "sameTransaction": false },
+    { "name": "another recipient", "change": { "recipient_id": "0x7d7d7d7d7d7d7d017d7d7d7d7d7d7d" }, "sameTransaction": false },
+    { "name": "a private note", "change": { "note_type": "private" }, "sameTransaction": false },
+    { "name": "another signature count", "change": { "required_signatures": 3 }, "sameTransaction": false }
+  ]
+}

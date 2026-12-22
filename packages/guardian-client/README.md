@@ -51,6 +51,11 @@ const signer: Signer = {
 client.setSigner(signer);
 ```
 
+Each wallet-signed request also passes the signer a last argument, a
+`SignContext` whose `guardianEndpoint` is this client's base URL (`client.endpoint`).
+It is not signed; a signer that shows what it signs (a wallet) can name the
+Guardian the request goes to, even when one signer serves several clients.
+
 ### Sessions
 
 When the Guardian advertises `sessions` on `getStatus()`, a wallet can sign one
@@ -354,6 +359,11 @@ while (!isTerminalExecutionState(execution.state)) {
 // The account's in-flight execution, or null
 const current = await client.getCurrentExecution(accountId);
 ```
+
+`execution.attempt` numbers the attempt an execution describes, from 1 per proposal: a request
+after a failed attempt starts the next one, and a repeat joins the running one. It is `null` from a
+Guardian that does not report attempts. Compare it with the attempt a request was answered with
+before acting on a `failed` execution, which may be an earlier attempt's.
 
 Guardian refuses a guardian switch with `proposal_executes_locally` (`meta.reason`
 `switch_guardian`): the client that executes a switch registers the account at the new Guardian.

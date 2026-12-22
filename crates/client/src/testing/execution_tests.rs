@@ -29,6 +29,7 @@ fn envelope(state: &str, error: Option<ExecutionError>) -> ExecutionEnvelope {
         proposal_exists: true,
         ignored_signatures: 0,
         updated_at: "2026-09-30T12:00:00Z".to_string(),
+        attempt: 1,
     }
 }
 
@@ -53,7 +54,20 @@ async fn an_accepted_request_reports_the_new_execution() {
     assert_eq!(execution.state, ExecutionState::Pending);
     assert!(execution.newly_accepted);
     assert_eq!(execution.ignored_signatures, 1);
+    assert_eq!(execution.attempt, Some(1));
     assert!(execution.error.is_none());
+}
+
+#[tokio::test]
+async fn an_execution_without_an_attempt_reports_none() {
+    let mut unnumbered = envelope("pending", None);
+    unnumbered.attempt = 0;
+    let mut client = client(MockGuardianService::default().with_execution(Ok(unnumbered))).await;
+    let execution = client
+        .execute_delta_proposal(&account(), PROPOSAL)
+        .await
+        .unwrap();
+    assert_eq!(execution.attempt, None);
 }
 
 #[tokio::test]

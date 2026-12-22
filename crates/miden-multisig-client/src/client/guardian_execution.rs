@@ -548,6 +548,7 @@ mod tests {
             delta_nonce: None,
             newly_accepted: false,
             proposal_exists: true,
+            attempt: Some(1),
             ignored_signatures: 0,
             updated_at: "2026-10-02T00:00:00Z".to_string(),
         }

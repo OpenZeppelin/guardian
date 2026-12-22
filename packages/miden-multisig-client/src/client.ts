@@ -16,6 +16,8 @@ import { requireConfigValue, requireMidenRpcEndpoint } from './config.js';
 import type { MultisigConfig, Signer } from './types.js';
 import { isSafeToAdoptGuardianState, readOnChainCommitment } from './state/adopt.js';
 import { normalizeHexWord } from './utils/encoding.js';
+import { PendingGuardianExecutions } from './multisig/pendingExecution.js';
+import { retryRpcRead } from './rpc/retry.js';
 import type { GuardianSession, SessionKeyStore } from './session/key.js';
 import {
   type StartSessionOptions,
@@ -361,6 +363,49 @@ export class MultisigClient {
   }
 
   /**
+   * The store's account once the pending transaction it reflects is settled against the GUARDIAN
+   * account being loaded, queued with the account's other pending-transaction changes.
+   */
+  private async settledLocalAccount(accountId: string, incomingAccount: Account): Promise<Account | null> {
+    const readLocalAccount = () => this.midenClient.accounts.get(AccountId.fromHex(accountId));
+    return new PendingGuardianExecutions(this.midenClient, accountId).queue(async () => {
+      const localAccount = await readLocalAccount();
+      if (localAccount && (await this.settleSupersededTransaction(accountId, localAccount, incomingAccount))) {
+        return readLocalAccount();
+      }
+      return localAccount;
+    });
+  }
+
+  /**
+   * Settles the pending transaction the local account reflects against the GUARDIAN account
+   * being loaded, as `syncState` does. A failure to read the chain or to roll back is logged and
+   * the local state kept.
+   */
+  private async settleSupersededTransaction(
+    accountId: string,
+    localAccount: Account,
+    incomingAccount: Account,
+  ): Promise<boolean> {
+    try {
+      return await new PendingGuardianExecutions(this.midenClient, accountId).settleSuperseded(
+        localAccount,
+        { nonce: incomingAccount.nonce().asInt(), commitment: incomingAccount.to_commitment().toHex() },
+        {
+          readCommitment: () =>
+            readOnChainCommitment(this.midenRpcEndpoint, AccountId.fromHex(accountId), this.rpcConfig),
+          sync: async () => {
+            await retryRpcRead(() => this.midenClient.syncChain(), this.rpcConfig);
+          },
+        },
+      );
+    } catch (error) {
+      console.warn('Settling a superseded pending transaction failed; keeping the local state', error);
+      return false;
+    }
+  }
+
+  /**
    * Reconcile the account GUARDIAN returned with the local store, and answer
    * with the one that is actually current.
    *
@@ -380,7 +425,7 @@ export class MultisigClient {
     accountId: string,
     incomingAccount: Account,
   ): Promise<Account> {
-    const localAccount = await this.midenClient.accounts.get(AccountId.fromHex(accountId));
+    const localAccount = await this.settledLocalAccount(accountId, incomingAccount);
     if (!localAccount) {
       // Still checked against chain, and through the same rule the other path
       // uses. An empty store is the ordinary shape for loading an account this

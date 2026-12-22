@@ -1288,6 +1288,7 @@ async fn test_execute_delta_proposal_uses_the_session() {
         proposal_exists: true,
         ignored_signatures: 0,
         updated_at: "2026-09-30T12:00:00Z".to_string(),
+        attempt: 1,
     };
     let service = MockGuardianService::default()
         .with_get_pubkey(Ok(TEST_GUARDIAN_COMMITMENT.to_string()))
@@ -1338,6 +1339,7 @@ async fn test_session_signs_the_grpc_envelope_of_the_operation() {
         proposal_exists: true,
         ignored_signatures: 0,
         updated_at: "2026-09-30T12:00:00Z".to_string(),
+        attempt: 1,
     };
     let service = MockGuardianService::default()
         .with_get_pubkey(Ok(TEST_GUARDIAN_COMMITMENT.to_string()))

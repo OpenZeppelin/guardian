@@ -63,6 +63,9 @@ pub struct ExecutionEnvelope {
     pub proposal_exists: bool,
     pub ignored_signatures: u32,
     pub updated_at: String,
+    /// The attempt this envelope describes, counted from 1 per proposal. A retry after a failed
+    /// attempt starts the next one; a repeated request joins the running one.
+    pub attempt: u32,
 }
 
 impl ExecutionEnvelope {
@@ -93,6 +96,7 @@ impl ExecutionEnvelope {
             proposal_exists,
             ignored_signatures: record.reservation.ignored_signatures,
             updated_at: updated_at.to_rfc3339(),
+            attempt: record.reservation.attempt,
         }
     }
 }

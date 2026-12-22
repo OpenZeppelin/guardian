@@ -159,6 +159,11 @@ while !execution.state.is_terminal() {
 let current = client.get_current_execution(&account_id).await?;
 ```
 
+`execution.attempt` numbers the attempt an execution describes, from 1 per proposal: a request
+after a failed attempt starts the next one, and a repeat joins the running one. It is `None` from a
+Guardian that does not report attempts. Compare it with the attempt a request was answered with
+before acting on a `failed` execution, which may be an earlier attempt's.
+
 Guardian executes a transaction that creates a private output note like any other; deliver the
 note to its recipient with the multisig SDK's `export_p2id_note_to_file`. A guardian switch is
 refused with `GUARDIAN_PROPOSAL_EXECUTES_LOCALLY` (`meta.reason` `switch_guardian`).

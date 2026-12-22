@@ -17,7 +17,7 @@ Miden multisig accounts store their authentication logic on-chain, but **their s
 ## Installation
 
 ```bash
-npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.0
+npm install @openzeppelin/miden-multisig-client@0.21.0 @miden-sdk/miden-sdk@0.19.2
 ```
 
 A browser store written by `@miden-sdk/miden-sdk` 0.17.8 (this package through
@@ -213,6 +213,107 @@ scheme, the signer throws before contacting Guardian, naming the scheme to
 select (for example `select falcon`). Through 0.18.3, `PublicKeyFormat.parse`
 labelled every 32-byte input `falcon`; callers that read its `scheme` must now
 handle `null`.
+
+#### Wallets that refuse raw words
+
+Bread 1.18.1 and later no longer signs `signBytes(data, 'word')` as a raw
+word: it refuses it for Guardian accounts, and signs a domain-separated
+commitment instead for single-key accounts. Neither gives a signature Guardian
+or the multisig account accepts. Such a wallet offers dedicated requests, and
+`MidenWalletSigner` uses them when the wallet object passed to it has them.
+
+The signer takes two plain functions that answer with hex strings. Bread's
+injected provider names the approval request `requestMultisigProposalApproval`
+and returns byte arrays, so an app maps it like this:
+
+```typescript
+const hex = (bytes: Uint8Array) =>
+  '0x' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+const toCosignature = (answer: {
+  signature: Uint8Array;
+  scheme: 'ecdsa' | 'falcon';
+  publicKey?: Uint8Array;
+  signedCommitment: Uint8Array;
+}) => ({
+  signature: hex(answer.signature),
+  scheme: answer.scheme,
+  ...(answer.publicKey ? { publicKey: hex(answer.publicKey) } : {}),
+  signedCommitment: hex(answer.signedCommitment),
+});
+
+const signer = new MidenWalletSigner(
+  {
+    signBytes: (data, kind) => wallet.signBytes(data, kind),
+    // Guardian authentication: an account request, a lookup, a session grant or a revoke-all.
+    requestGuardianAuth: async (request) => toCosignature(await wallet.requestGuardianAuth(request)),
+    // Proposal approval: the wallet receives the transaction summary and shows it.
+    requestProposalApproval: async (request) =>
+      toCosignature(await wallet.requestMultisigProposalApproval(request)),
+  },
+  commitment,
+  scheme,
+  undefined,
+  publicKeyHex,
+  { guardianEndpoint: 'https://guardian.example' },
+);
+```
+
+- `requestGuardianAuth` receives a `WalletGuardianAuthRequest`: its `kind`, the
+  fields that kind is made of, the signer's key commitment, the Guardian
+  endpoint (see below), and the `digest` the signer computed.
+  The request timestamps (`accountRequest.timestamp`, `lookup.timestampMs`,
+  `sessionRevokeAll.timestampMs`) are Unix milliseconds. A session grant's
+  `grant.issuedAt` and `grant.expiresAt` are Unix seconds, forwarded unchanged
+  from the grant.
+- `requestProposalApproval` receives a `WalletProposalApprovalRequest`: the
+  base64 transaction summary, its commitment, the multisig account id, and the
+  same key commitment and endpoint.
+- Both return a `WalletCosignature`: the raw signature in hex (no scheme tag
+  byte; 1524 bytes for Falcon, 64 or 65 bytes `r||s||v` for ECDSA), the
+  scheme, the commitment the wallet signed, and for ECDSA the compressed public
+  key.
+
+The signer sends commitments as `0x` + lowercase 32-byte hex and hex account
+ids as `0x` + lowercase hex. It rejects an answer whose `signedCommitment` is
+not the one it requested, whose scheme is not the signer's, whose signature is
+not hex of the scheme's length or still starts with the scheme tag byte, or
+whose ECDSA public key does not match the signer's commitment (or the
+`publicKey` the signer was given, or the key an earlier answer carried). The
+key is checked against the commitment before it is kept, so the Miden SDK must
+be initialized when the wallet answers.
+
+Guardian reads an ECDSA signature only as 65 bytes `r||s||v` with `v` 0 or 1
+that recovers to the signer's key, and verifies only low-S signatures. The
+signer returns that form: it turns an Ethereum-style `v` of 27/28 into 0/1 and
+a high S into `n - s` with the other `v`. When it knows its key (the answer's
+`publicKey`, the constructor's, its `localAuthSigner`'s, or one kept before),
+every signature must recover to that key: a missing recovery byte is added, a
+wrong one flipped, and a signature that recovers to another key is refused.
+When it knows none, a 64-byte signature is refused, so an ECDSA answer without
+a public key must carry the 65-byte form with its recovery byte; the key is
+then recovered from it as on the `signBytes` path.
+
+Each request names the Guardian it goes to: the base URL of the
+`GuardianHttpClient` (or multisig) that asked for the signature, passed with the
+request (`SignContext`, `ProposalToSign.guardianEndpoint`). One signer can serve
+several multisigs and clients, and after a Guardian switch the requests of the
+switched multisig name the new Guardian. A relative base URL (a proxy path) is
+resolved against the page, and the trailing slash is dropped. The signer
+forwards it only in the form described below (`https://`, or `http://` on
+localhost, 127.0.0.1 or [::1], with no credentials, query or fragment); for any
+other base URL, and for a request that comes without one, it names the
+`guardianEndpoint` option, or no Guardian when that is not set.
+
+With `requestProposalApproval` present, the multisig client approves proposals
+through `Signer.signProposal`, which carries the summary, and `signCommitment`
+throws: the wallet has nothing to show for a bare commitment. A wallet without
+these functions is used as before.
+
+Bread also checks what it is given: `guardianEndpoint` must be `https://` (or
+`http://` on localhost) without credentials, query or fragment, and a session
+grant's `origin` must be exactly the calling page's origin. `startGuardianSession`
+still asks for `confirm` for such a signer; since the wallet shows the grant
+itself, an app can pass `confirm: () => true`.
 
 The nested `prover` configuration is optional. Without it, the injected Miden
 client's prover is preserved. By default, cloneable remote provers get two total
@@ -758,7 +859,7 @@ others; only the check itself writes `verified`, and a freshly parsed,
 imported or created proposal is `unchecked`. `retryable: true` means the
 re-execution hit a transient node error and the proposal may verify on
 the next sync; `retryable: false` means it cannot be reproduced (tampered
-metadata, for example) and has to be re-proposed. Verification is deliberately not part of `status`: a fully
+metadata, for example) and has to be re-proposed. A proposal whose GUARDIAN execution this client recorded counts as verified while its transaction is pending and its metadata is the one it was verified with when recorded; other metadata is rebuilt and fails. Verification is deliberately not part of `status`: a fully
 signed proposal can be dead, so `'ready'` keeps meaning "threshold met"
 and `isProposalActionable(proposal)` answers "verified and ready".
 `signProposal` and `executeProposal` re-verify the one proposal they act
@@ -836,6 +937,43 @@ if (execution.state === 'failed') {
   console.error(execution.error?.code, execution.error?.message);
 }
 ```
+
+Before the request, `requestGuardianExecution` records the proposal's transaction as pending in
+the Miden store (`transactions.insertPending` in `@miden-sdk/miden-sdk`), when the store holds the
+account at the proposal's base state. The account and its notes, private output notes included,
+then already show it, and a sync commits it once it lands. Its ID is kept in the store's settings
+under the proposal, and `pendingExecutionTransactionId(proposalId)` returns it, or `null`. The
+signers and thresholds the account had before it are kept too: while it is pending, the proposal
+listings check the proposals at its nonce against them, since a signer change it makes would
+otherwise refuse approvals from a removed signer. A failure to record, such as an unreachable
+Miden node, is logged and the request goes on without it.
+
+When the request fails, a client-error (4xx) refusal Guardian answered, other than a busy one, rolls
+back the transaction this request recorded and is thrown. Any other failure (a lost answer, a server
+error, a busy refusal) may have started the execution, and a pending transaction an earlier request
+left may still land: the pending transaction stays and the request throws
+`GuardianExecutionInDoubtError` with `proposalId`, `pendingTransactionId` and the request's error as
+`cause`. Guardian reporting no execution of the proposal does not settle it, since a request still
+on its way can start one later. A request for a proposal whose request is still under way shares
+that request's outcome. Guardian numbers the attempts of a proposal's execution, and the request
+keeps the attempt it was answered with; a retry Guardian refused, which started nothing, keeps the
+previous one. A request that cannot read or clear the attempt an earlier request kept throws
+without contacting Guardian. `waitForGuardianExecution` rolls the pending transaction back when it finds that
+attempt, or a later one, `failed`. An earlier attempt's failure, or one when no attempt is known
+(the request's answer never arrived, or the server does not report attempts), keeps it: request the
+execution again, which reports its attempt, or discard it once the app knows it cannot land. A
+request for the proposal still under way may start a later attempt, so the rollback waits for it,
+and keeps the transaction when it is still under way at the wait's deadline. An app that polls `executionStatus` itself passes a `failed`
+execution to `discardFailedExecution(execution)`, which applies the same rule, and calls
+`discardPendingExecution(proposalId)` once it otherwise knows the transaction cannot land. Both
+resolve with whether they rolled a pending transaction back and throw if the rollback fails, while
+a rollback the request or the wait makes is only logged.
+
+The pending transaction stays until it commits, is rolled back, or the proposal's approval window
+expires. `syncState` and `MultisigClient.load` settle a leftover one once the chain holds
+Guardian's canonical state at another commitment and a nonce at or above its own: at its nonce
+another transaction landed instead, so it is rolled back; past it, the chain is synced first,
+which commits it if it landed, and it is rolled back only if still pending.
 
 `executionStatus(proposalId)` reads the latest execution once and `currentExecution()` the
 account's in-flight one. `waitForGuardianExecution(proposalId, options)` only reads: it polls

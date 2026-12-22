@@ -60,6 +60,7 @@ function fakeGuardian(maxTtlSeconds = 28800) {
     getSession: vi.fn().mockReturnValue(null),
     revokeSession: vi.fn().mockResolvedValue(true),
     revokeAllSessions: vi.fn().mockResolvedValue(2),
+    signContext: vi.fn().mockReturnValue({ guardianEndpoint: 'https://guardian.example' }),
   };
 }
 
@@ -256,6 +257,14 @@ describe('startGuardianSession', () => {
     const eip712 = fakeSigner({ requestAuthFormat: 'eip712' });
     await startGuardianSession(guardian as unknown as GuardianHttpClient, eip712);
     expect(eip712.signSessionGrant).toHaveBeenCalledOnce();
+  });
+
+  it('tells the signer which GUARDIAN the grant goes to', async () => {
+    const signer = fakeSigner({ requestAuthFormat: 'eip712' });
+    await startGuardianSession(fakeGuardian() as unknown as GuardianHttpClient, signer);
+    expect(signer.signSessionGrant).toHaveBeenCalledWith(expect.anything(), {
+      guardianEndpoint: 'https://guardian.example',
+    });
   });
 
   it('dates the grant after the user confirms it and keeps the confirmed expiry', async () => {

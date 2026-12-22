@@ -486,7 +486,7 @@ above:
   keeps a Guardian execution's proposal as not processed so it can be retried; any
   other `FailedPrecondition` on submission now marks it rejected.
 - **TypeScript.** No web SDK is built on this line yet. The TypeScript multisig
-  SDK stays on `@miden-sdk/miden-sdk` 0.19.0 and cannot authenticate to, or decode
+  SDK stays on `@miden-sdk/miden-sdk` 0.19.2 and cannot authenticate to, or decode
   state from, a server built on this line. The Rust determinism vectors that the
   TypeScript SDK shares are ignored until it catches up.
 

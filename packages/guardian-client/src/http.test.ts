@@ -43,6 +43,69 @@ describe('GuardianHttpClient', () => {
     });
   });
 
+  describe('endpoint', () => {
+    it('is the base URL the client was created with', () => {
+      expect(new GuardianHttpClient('https://guardian.example').endpoint).toBe('https://guardian.example');
+    });
+  });
+
+  describe('signer context', () => {
+    it('tells the signer which GUARDIAN each wallet-signed request goes to', async () => {
+      const signer: Signer = {
+        ...mockSigner,
+        signRequest: vi.fn().mockResolvedValue('0x' + 'a'.repeat(128)),
+        signLookupMessage: vi.fn().mockResolvedValue('0x' + 'a'.repeat(128)),
+        signSessionRevokeAll: vi.fn().mockResolvedValue('0x' + 'a'.repeat(128)),
+      };
+      const other = new GuardianHttpClient('https://other.example');
+      client.setSigner(signer);
+      other.setSigner(signer);
+      const state = {
+        account_id: '0x' + 'a'.repeat(30),
+        commitment: '0x' + 'b'.repeat(64),
+        state_json: { data: 'state' },
+        created_at: '2024-01-01T00:00:00Z',
+        updated_at: '2024-01-01T00:00:00Z',
+      };
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => state });
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => state });
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ accounts: [] }) });
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ revoked: 0 }) });
+
+      await client.getState('0x' + 'a'.repeat(30));
+      await other.getState('0x' + 'a'.repeat(30));
+      await other.lookupAccountByKeyCommitment('0x' + 'd'.repeat(64));
+      await other.revokeAllSessions();
+
+      const context = (calls: unknown[][]) => calls.map((call) => call[call.length - 1]);
+      expect(context(vi.mocked(signer.signRequest!).mock.calls)).toEqual([
+        { guardianEndpoint: 'http://localhost:3000' },
+        { guardianEndpoint: 'https://other.example' },
+      ]);
+      expect(context(vi.mocked(signer.signLookupMessage!).mock.calls)).toEqual([{ guardianEndpoint: 'https://other.example' }]);
+      expect(context(vi.mocked(signer.signSessionRevokeAll!).mock.calls)).toEqual([{ guardianEndpoint: 'https://other.example' }]);
+    });
+
+    it('tells a signer without signRequest which GUARDIAN the request goes to', async () => {
+      const signer: Signer = { ...mockSigner, signRequest: undefined };
+      client.setSigner(signer);
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          account_id: '0x' + 'a'.repeat(30),
+          commitment: '0x' + 'b'.repeat(64),
+          state_json: { data: 'state' },
+          created_at: '2024-01-01T00:00:00Z',
+          updated_at: '2024-01-01T00:00:00Z',
+        }),
+      });
+      await client.getState('0x' + 'a'.repeat(30));
+      expect(signer.signAccountIdWithTimestamp).toHaveBeenCalledWith('0x' + 'a'.repeat(30), expect.any(Number), {
+        guardianEndpoint: 'http://localhost:3000',
+      });
+    });
+  });
+
   describe('getPubkey', () => {
     it('should return server public key', async () => {
       const expectedPubkey = '0x' + 'abc123'.repeat(10);
@@ -505,6 +568,7 @@ describe('GuardianHttpClient', () => {
         accountId,
         expect.any(Number),
         expect.objectContaining({ canonicalJson: JSON.stringify({ account_id: accountId }), tag: '' }),
+        { guardianEndpoint: 'http://localhost:3000' },
       );
     });
 
@@ -1071,6 +1135,7 @@ describe('GuardianHttpClient', () => {
       proposal_exists: true,
       ignored_signatures: 1,
       updated_at: '2026-09-30T12:00:00Z',
+      attempt: 1,
     };
 
     it('requests execution with a snake_case body and maps the envelope', async () => {
@@ -1089,6 +1154,7 @@ describe('GuardianHttpClient', () => {
         proposalExists: true,
         ignoredSignatures: 1,
         updatedAt: '2026-09-30T12:00:00Z',
+        attempt: 1,
       });
       expect(mockFetch).toHaveBeenCalledWith(
         'http://localhost:3000/delta/proposal/execution',
@@ -1767,7 +1833,8 @@ describe('GuardianHttpClient', () => {
       expect(signer.signLookupMessage).toHaveBeenCalledTimes(1);
       expect(signer.signLookupMessage).toHaveBeenCalledWith(
         keyCommitmentHex,
-        expect.any(Number)
+        expect.any(Number),
+        { guardianEndpoint: 'http://localhost:3000' }
       );
     });
 
@@ -2682,7 +2749,9 @@ describe('GuardianHttpClient sessions', () => {
     });
     expect(init.headers['x-auth-format']).toBeUndefined();
     const timestamp = Number(init.headers['x-timestamp']);
-    expect(wallet.signSessionRevokeAll).toHaveBeenCalledWith(mockSigner.commitment, timestamp);
+    expect(wallet.signSessionRevokeAll).toHaveBeenCalledWith(mockSigner.commitment, timestamp, {
+      guardianEndpoint: 'http://localhost:3000',
+    });
     expect(client.getSession()).toBeNull();
     expect(session.onEnded).toHaveBeenCalledExactlyOnceWith('logout');
     expect(session.signRequest).not.toHaveBeenCalled();
