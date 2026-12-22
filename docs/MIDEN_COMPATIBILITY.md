@@ -540,13 +540,12 @@ state. Nothing on this line is compatible with the lines above:
   Settlement only covers a transaction that started at the candidate's base and
   whose state the chain still shows; one already followed by another transaction
   is not settled.
-- **The Rust SDK does not record a Guardian execution.** `miden-client` 1.0.0-rc.1 has
-  no call to insert a pending transaction, so the requester's store does not show the
-  transaction or its output notes until the client syncs after it lands.
+- **The 0.22 pending-execution API of the Rust SDK is removed.**
   `pending_execution_transaction_id`, `discard_failed_execution`,
-  `discard_pending_execution` and `MultisigError::GuardianExecutionInDoubt` are
-  removed; a lost or busy answer to the request returns the plain request error. The
-  TypeScript SDK, on Miden 0.19, still records.
+  `discard_pending_execution` and `MultisigError::GuardianExecutionInDoubt` are gone;
+  the expected transaction above replaces them, and a lost or busy answer to the
+  request returns the plain request error. The TypeScript SDK, on Miden 0.19, still
+  records the execution as pending.
 - **Public note scripts arrive as a root.** The node serves a public note with only
   the root of its script, and Guardian holds no code registry to read the code from.
   Scripts from the standard library are unaffected. The Rust SDK refuses a

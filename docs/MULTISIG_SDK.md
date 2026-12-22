@@ -627,9 +627,9 @@ transaction: `syncState` skips the chain when the account already matches Guardi
 after a recorded execution. Its README describes the recording, the failure handling,
 `pendingExecutionTransactionId`, `discardFailedExecution` and `discardPendingExecution`.
 
-The Rust SDK, on the Miden 1.0 pre-releases, does not record the transaction: `miden-client`
-1.0.0-rc.1 has no call to insert a pending transaction. The local account is behind until the
-client syncs, and `pending_execution_transaction_id`, `discard_failed_execution`,
+The Rust SDK, on the Miden 1.0 pre-releases, saves the transaction in its Miden store as
+expected instead, as described below. The local account does not change until a sync resolves
+it, and `pending_execution_transaction_id`, `discard_failed_execution`,
 `discard_pending_execution` and `MultisigError::GuardianExecutionInDoubt` are removed.
 
 Guardian executes a proposal only once its stored copy carries a threshold of approvals, so
