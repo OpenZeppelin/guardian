@@ -18,19 +18,22 @@ use guardian_shared::{
 use miden_client::rpc::NodeRpcClient;
 use miden_client::rpc::encryption::SealedTransactionInputs;
 use miden_client::transaction::TransactionProver;
-use miden_protocol::account::Account;
 use miden_protocol::account::auth::Signature as AccountSignature;
+use miden_protocol::account::{Account, AccountId};
+use miden_protocol::asset::FungibleAsset;
 use miden_protocol::block::{BlockHeader, BlockNumber};
 use miden_protocol::transaction::{
-    ExecutedTransaction, ProvenTransaction, TransactionInputs, TransactionSummary,
-    TransactionVerifier,
+    ExecutedTransaction, InputNote, InputNotes, ProvableTransaction, ProvenTransaction,
+    RawOutputNote, RawOutputNotes, TransactionArgs, TransactionSummary, TransactionVerifier,
 };
 use miden_protocol::{Felt, Word};
 use miden_standards::account::auth::Eip712TransactionSummary;
+use miden_standards::note::{FeeSponsorshipNote, TxFeeNote};
 use miden_tx::auth::UnreachableAuth;
 use miden_tx::{TransactionExecutor, TransactionExecutorError};
 use serde::Deserialize;
 
+use super::super::paid_fee::with_paid_fee;
 use super::aborts::Abort;
 use super::batch::{BatchSettings, Batcher, Member};
 use super::chain::{ChainViewError, build_chain_view_from, fetch_genesis};
@@ -51,9 +54,12 @@ use crate::services::proposal_signature::{proposal_tx_summary, verify_proposal_s
 use crate::storage::execution::{ExpirationBound, ForeignAccountUnavailableReason};
 use crate::storage::{ExecutionFailure, ExecutionFailureCode};
 use guardian_shared::multisig_threshold::ThresholdedTransaction;
+use guardian_shared::witness::ReplayableWitness;
 
 const PROVER_BACKOFF_START: Duration = Duration::from_secs(1);
 const PROVER_BACKOFF_CAP: Duration = Duration::from_secs(30);
+/// The multisig auth binds the max fee its signers accept as the summary's second user parameter.
+const MAX_FEE_USER_PARAM: usize = 1;
 /// Fewer blocks than this between the reference block and the tip measure the chain's pace too
 /// coarsely against one-second timestamps, so the pace is taken over the chain since genesis.
 const MIN_MEASURED_BLOCKS: u32 = 4;
@@ -116,9 +122,7 @@ impl MidenExecutor {
             .get_or_try_init(|| async {
                 let genesis = fetch_genesis(self.rpc.as_ref()).await?;
                 for rpc in [&self.rpc, &self.submission_rpc] {
-                    if rpc.has_genesis_commitment().is_none() {
-                        rpc.set_genesis_commitment(genesis.commitment()).await?;
-                    }
+                    rpc.set_genesis_commitment(genesis.commitment()).await?;
                 }
                 Ok(genesis)
             })
@@ -461,17 +465,15 @@ impl SelectedProposal for MidenSelected {
         let store = ExecutionDataStore::new(account.clone(), view, node.rpc.clone(), &notes);
 
         let reference = store.chain().reference_block();
-        let executor: TransactionExecutor<'_, '_, _, UnreachableAuth> =
-            TransactionExecutor::new(&store);
         let reproducing = std::time::Instant::now();
-        let reproduced = match executor
-            .execute_transaction(
-                account.id(),
-                reference,
-                unsigned.input_notes,
-                unsigned.tx_args,
-            )
-            .await
+        let reproduced = match execute_unsigned(
+            &store,
+            account.id(),
+            reference,
+            unsigned.input_notes,
+            unsigned.tx_args,
+        )
+        .await
         {
             Err(TransactionExecutorError::Unauthorized(summary)) => *summary,
             Err(error) => return Err(execution_failure(&store, &error)),
@@ -528,9 +530,9 @@ impl SelectedProposal for MidenSelected {
 }
 
 /// Maps an execution error onto a stable cause. The foreign-account cause is read from the data
-/// store because the executor reports it only as an opaque data-store error. A vault shortfall
-/// is a fee shortfall: the base state is the one the proposer executed against and every input
-/// note is pinned, so only the fee, computed at the new reference block, can have grown.
+/// store because the executor reports it only as an opaque data-store error. The base state is
+/// the one the proposer executed against and every input note is pinned, so a fee the vault can't
+/// cover means the fee, computed at the new reference block, has grown.
 fn execution_failure(
     store: &ExecutionDataStore,
     error: &TransactionExecutorError,
@@ -572,9 +574,13 @@ fn execution_failure(
             ExecutionFailureCode::ExpirationReached(ExpirationBound::Approval),
             "the multisig approval expired at or before the reference block",
         ),
-        Some(Abort::VaultShortfall) => ExecutionFailure::new(
+        Some(Abort::FeeInsufficientBalance) => ExecutionFailure::new(
             ExecutionFailureCode::InsufficientFee,
             "the account cannot pay the transaction fee at the reference block",
+        ),
+        Some(Abort::FeeExceedsMaxFee) => ExecutionFailure::new(
+            ExecutionFailureCode::InsufficientFee,
+            "the transaction fee at the reference block exceeds the max fee the signers signed",
         ),
         None => ExecutionFailure::with_logged_cause(
             ExecutionFailureCode::BindingMismatch,
@@ -616,7 +622,7 @@ struct MidenAttempt {
     signature_advice: Vec<(Word, Vec<Felt>)>,
     requires_ack: bool,
     store: ExecutionDataStore,
-    executed: Option<ExecutedTransaction>,
+    executed: Option<ProvableTransaction>,
     proven: Option<Arc<ProvenTransaction>>,
     sealed: Option<SealedTransactionInputs>,
 }
@@ -681,9 +687,36 @@ impl MidenAttempt {
     }
 
     fn executed(&self) -> &ExecutedTransaction {
+        self.provable().executed_transaction()
+    }
+
+    fn provable(&self) -> &ProvableTransaction {
         self.executed
             .as_ref()
             .expect("the attempt executes before it proves, seals or submits")
+    }
+
+    /// The summary payload with the fee `executed` paid after its signers signed the summary,
+    /// when it paid one. The fee may not exceed the max fee the summary binds.
+    fn settled_payload(
+        &self,
+        executed: &ExecutedTransaction,
+    ) -> Result<Option<serde_json::Value>, ExecutionFailure> {
+        let Some(fee) = paid_fee(executed, &self.summary)? else {
+            return Ok(None);
+        };
+        let max_fee =
+            self.summary.user_params().as_elements()[MAX_FEE_USER_PARAM].as_canonical_u64();
+        let paid = fee.amount().as_u64();
+        if paid > max_fee {
+            return Err(ExecutionFailure::new(
+                ExecutionFailureCode::BindingMismatch,
+                format!(
+                    "the transaction paid a fee of {paid}, over the signed max fee of {max_fee}"
+                ),
+            ));
+        }
+        Ok(Some(with_paid_fee(&self.summary_payload, &fee)))
     }
 }
 
@@ -753,56 +786,62 @@ impl ExecutionAttempt for MidenAttempt {
             })?;
         let reference = self.store.chain().reference_block();
         self.store.begin_execution();
-        let executor: TransactionExecutor<'_, '_, _, UnreachableAuth> =
-            TransactionExecutor::new(&self.store);
         let signatures = self.signature_advice.len();
-        let executed = executor
-            .execute_transaction(
-                self.account.id(),
-                reference,
-                inputs.input_notes,
-                inputs.tx_args,
-            )
-            .await
-            .map_err(|error| match error {
-                TransactionExecutorError::Unauthorized(_) => ExecutionFailure::new(
-                    ExecutionFailureCode::InsufficientSignatures,
-                    format!(
-                        "the {signatures} valid signatures do not meet the threshold of every \
+        let provable = execute_provable(
+            &self.store,
+            self.account.id(),
+            reference,
+            inputs.input_notes,
+            inputs.tx_args,
+        )
+        .await
+        .map_err(|error| match error {
+            TransactionExecutorError::Unauthorized(_) => ExecutionFailure::new(
+                ExecutionFailureCode::InsufficientSignatures,
+                format!(
+                    "the {signatures} valid signatures do not meet the threshold of every \
                          procedure this transaction calls; collect more and request execution \
                          again"
-                    ),
                 ),
-                error => execution_failure(&self.store, &error),
-            })?;
+            ),
+            error => execution_failure(&self.store, &error),
+        })?;
+        let executed = provable.executed_transaction();
 
         if executed.input_notes().commitment() != self.summary.input_notes().commitment()
-            || executed.output_notes().commitment() != self.summary.output_notes().commitment()
+            || signed_output_notes_commitment(executed, &self.summary)
+                != Some(self.summary.output_notes().commitment())
         {
             return Err(ExecutionFailure::new(
                 ExecutionFailureCode::BindingMismatch,
                 "the executed transaction's notes differ from the signed summary",
             ));
         }
+        let settled_payload = self.settled_payload(executed)?;
         self.ensure_not_expired(executed.expiration_block_num())
             .await?;
         let info = ExecutedTransactionInfo {
             final_account_commitment: executed.final_account().to_commitment().into_hex(),
             reference_block: self.reference_block(),
             expiration_block: executed.expiration_block_num().as_u32(),
+            settled_payload,
         };
-        self.executed = Some(executed);
+        self.executed = Some(provable);
         Ok(info)
     }
 
     async fn prove(&mut self) -> Result<ProvenTransactionInfo, ExecutionFailure> {
         let expiration = self.executed().expiration_block_num();
-        let inputs: TransactionInputs = self.executed().tx_inputs().clone();
+        let witness = ReplayableWitness::of(self.provable());
         let mut backoff = PROVER_BACKOFF_START;
         let proving = std::time::Instant::now();
         let record_duration = || record_proving(proving.elapsed());
         let proven = loop {
-            match self.prover.prove(inputs.clone()).await {
+            let attempt = witness.witness().map_err(|e| {
+                record_duration();
+                ExecutionFailure::new(ExecutionFailureCode::ProvingFailed, e)
+            })?;
+            match self.prover.prove(attempt).await {
                 Ok(proven) => {
                     record_duration();
                     break proven;
@@ -1003,6 +1042,104 @@ pub(super) async fn send_batch(
             reason: format!("the node did not answer within {}s", deadline.as_secs()),
         },
     }
+}
+
+type SendFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// Runs a transaction without signatures to obtain the summary it aborts with. It takes the
+/// provable path because only that executor future is `Send`; the run aborts, so no witness is
+/// kept.
+fn execute_unsigned(
+    store: &ExecutionDataStore,
+    account_id: AccountId,
+    reference: BlockNumber,
+    input_notes: InputNotes<InputNote>,
+    tx_args: TransactionArgs,
+) -> SendFuture<'_, Result<ProvableTransaction, TransactionExecutorError>> {
+    execute_provable(store, account_id, reference, input_notes, tx_args)
+}
+
+/// Runs a signed transaction and records the witness that proves it. The future is boxed as
+/// `Send` here, where its lifetimes are concrete: rustc cannot prove the executor's future `Send`
+/// inside an `async_trait` method (rust-lang/rust#100013).
+fn execute_provable(
+    store: &ExecutionDataStore,
+    account_id: AccountId,
+    reference: BlockNumber,
+    input_notes: InputNotes<InputNote>,
+    tx_args: TransactionArgs,
+) -> SendFuture<'_, Result<ProvableTransaction, TransactionExecutorError>> {
+    Box::pin(async move {
+        TransactionExecutor::<'_, '_, _, UnreachableAuth>::new(store)
+            .execute_provable_transaction(account_id, reference, input_notes, tx_args)
+            .await
+    })
+}
+
+/// The executed output notes the cosigners signed, then the notes the auth procedure created
+/// after it built the signed summary, or `None` when fewer notes were executed than signed.
+fn split_at_summary<'a>(
+    executed: &'a ExecutedTransaction,
+    summary: &TransactionSummary,
+) -> Option<(Vec<RawOutputNote>, Vec<&'a RawOutputNote>)> {
+    let signed = summary.output_notes().num_notes();
+    let notes: Vec<&RawOutputNote> = executed.output_notes().iter().collect();
+    (notes.len() >= signed).then(|| {
+        let (signed, paid) = notes.split_at(signed);
+        (
+            signed.iter().map(|note| (*note).clone()).collect(),
+            paid.to_vec(),
+        )
+    })
+}
+
+/// The commitment of the executed output notes the cosigners signed. The auth procedure funds
+/// the fee note and the network-note sponsorships after it builds the signed summary, so the
+/// summary never holds them.
+fn signed_output_notes_commitment(
+    executed: &ExecutedTransaction,
+    summary: &TransactionSummary,
+) -> Option<Word> {
+    let (signed, _) = split_at_summary(executed, summary)?;
+    RawOutputNotes::new(signed)
+        .ok()
+        .map(|notes| notes.commitment())
+}
+
+fn is_payment_note(note: &RawOutputNote) -> bool {
+    note.recipient().is_some_and(|recipient| {
+        let root = recipient.script().root();
+        root == TxFeeNote::script_root() || root == FeeSponsorshipNote::script_root()
+    })
+}
+
+/// The total the auth procedure withdrew from the vault after the signers signed the summary:
+/// the fee note plus the sponsorship notes of the network output notes, each carrying a single
+/// asset of the same fungible fee asset.
+fn paid_fee(
+    executed: &ExecutedTransaction,
+    summary: &TransactionSummary,
+) -> Result<Option<FungibleAsset>, ExecutionFailure> {
+    let malformed = || {
+        ExecutionFailure::new(
+            ExecutionFailureCode::BindingMismatch,
+            "the notes created after the signed summary are not fee and sponsorship notes each \
+             carrying one asset of the fee asset",
+        )
+    };
+    let (_, paid) = split_at_summary(executed, summary).ok_or_else(malformed)?;
+    paid.into_iter()
+        .try_fold(None, |total: Option<FungibleAsset>, note| {
+            let mut assets = note.assets().iter();
+            let asset = match (is_payment_note(note), assets.next(), assets.next()) {
+                (true, Some(asset), None) => asset.as_fungible().ok_or_else(malformed)?,
+                _ => return Err(malformed()),
+            };
+            match total {
+                None => Ok(Some(asset)),
+                Some(total) => total.add(asset).map(Some).map_err(|_| malformed()),
+            }
+        })
 }
 
 /// The chain's time per block, measured over the blocks since the attempt's reference block, or
@@ -1257,7 +1394,6 @@ mod submission_classification_tests {
             GrpcError::Unauthenticated,
             GrpcError::PermissionDenied,
             GrpcError::Unimplemented,
-            GrpcError::FailedPrecondition,
         ] {
             let label = format!("{kind:?}");
             assert!(
@@ -1268,7 +1404,20 @@ mod submission_classification_tests {
                 "{label}"
             );
         }
+        let stale_key = RpcError::RequestError {
+            endpoint: RpcEndpoint::SubmitProvenTx,
+            error_kind: GrpcError::FailedPrecondition,
+            endpoint_error: Some(miden_client::rpc::EndpointError::AddTransaction(
+                miden_client::rpc::AddTransactionError::EncryptionKeyUnavailable,
+            )),
+            source: None,
+        };
+        assert!(matches!(
+            classify_submission_error(&stale_key),
+            SubmissionOutcome::NotProcessed { .. }
+        ));
         for kind in [
+            GrpcError::FailedPrecondition,
             GrpcError::InvalidArgument,
             GrpcError::NotFound,
             GrpcError::OutOfRange,

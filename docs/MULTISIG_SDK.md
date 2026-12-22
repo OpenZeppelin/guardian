@@ -34,8 +34,12 @@ npm install @openzeppelin/miden-multisig-client@0.22.0 @miden-sdk/miden-sdk@0.19
 ```toml
 [dependencies]
 miden-multisig-client = "=0.22.0"
-miden-client = "=0.19.2"
+miden-client = "=1.0.0-rc.1"
 ```
+
+The workspace tracks the unreleased Miden 1.0 pre-releases, which the TypeScript SDK
+does not support yet; see
+[Miden compatibility](./MIDEN_COMPATIBILITY.md#rust-on-the-miden-10-pre-releases-unreleased).
 
 ### 5-Minute Example
 
@@ -455,6 +459,17 @@ itself still accepts any non-empty string.)
 
 Custom proposals can be listed, displayed, signed, and exported/imported.
 
+On the Miden 1.0 line the node serves a public note with only the root of its
+script, and Guardian executes from the stored request alone, with no code
+registry to read the code from. Scripts from the standard library (P2ID and the
+like) need nothing; a note with any other script must reach Guardian with its
+code. The Rust SDK refuses a Guardian-executable `consume_notes` proposal whose
+note carries only the root of such a script with
+`MultisigError::ConsumeNoteScriptCodeMissing`; the proposal can still be created
+self-executed, where the executing client reads the code from its own registry.
+A custom request is not checked: the bytes are sent as given, so the request
+must pin each input note with the full code of its script.
+
 **Producer API (issue #266).** The integration that owns a custom type builds
 its own transaction and drives the create + execute ends; the SDK never
 executes a transaction it does not understand. The model is **symmetric across
@@ -492,6 +507,19 @@ Rust and TypeScript**:
   `BoundBlockNotDeclaredError` / `MultisigError::BoundBlockNotDeclared`.
   Serialize the request with a client on the SDK's `miden-client` pin
   (see [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md)).
+
+  On the Miden 1.0 line the Rust typed builders and the offline flow also bind a max
+  fee into the auth args: they execute the request once to estimate its fee and bind
+  the estimate plus half (`PROPOSAL_FEE_MARGIN_PERCENT`). A custom request has to
+  bind its own: one that sets no max fee would let the auth procedure estimate the
+  fee again on every execution, so its summary would stop matching the one the
+  cosigners signed as soon as the chain's fee changes. On a chain that charges a fee,
+  `propose_custom_transaction` and `check_custom_transaction` refuse such a request
+  with `MultisigError::MaxFeeNotDeclared`. Bind it with `client.bind_max_fee(request,
+  &auth_args)` before serializing the request, and rebuild for execution with
+  `auth_args.with_max_fee_from_summary(&proposal.tx_summary)`. If the fee rises past the bound
+  before execution, the transaction fails and the proposal has to be created again.
+  The TypeScript SDK, still on Miden 0.19, has no max fee.
 - **Execute** — `prepare_custom_execution(proposal_id, transaction_request_bytes)` (Rust) /
   `prepareCustomExecution(proposalId, transactionRequestBytes)` (TS). The SDK verifies the
   proposal is ready, binding-checks the request against the signed commitment
@@ -590,14 +618,19 @@ await multisig.syncState();
 ```
 
 Guardian commits the transaction and pushes its delta: sync once the execution is `committed`, as
-the snippets do, before reading the account or proposing again. The TypeScript snippet syncs the
-chain first, which commits the recorded transaction: `syncState` skips the chain when the account
-already matches Guardian, as it does after a recorded execution. Before the request, the client
-records the proposal's transaction as pending in its Miden store, so the account and its notes
-show it before it lands, and rolls it back once the attempt it requested fails. Each SDK's
-README describes the recording, the failure handling, `pending_execution_transaction_id` /
-`pendingExecutionTransactionId`, `discard_failed_execution` / `discardFailedExecution` and
-`discard_pending_execution` / `discardPendingExecution`.
+the snippets do, before reading the account or proposing again.
+
+The TypeScript SDK, on Miden 0.19, records the proposal's transaction as pending in its Miden
+store before the request, so the account and its notes show it before it lands, and rolls it back
+once the attempt it requested fails. Its snippet syncs the chain first, which commits the recorded
+transaction: `syncState` skips the chain when the account already matches Guardian, as it does
+after a recorded execution. Its README describes the recording, the failure handling,
+`pendingExecutionTransactionId`, `discardFailedExecution` and `discardPendingExecution`.
+
+The Rust SDK, on the Miden 1.0 pre-releases, does not record the transaction: `miden-client`
+1.0.0-rc.1 has no call to insert a pending transaction. The local account is behind until the
+client syncs, and `pending_execution_transaction_id`, `discard_failed_execution`,
+`discard_pending_execution` and `MultisigError::GuardianExecutionInDoubt` are removed.
 
 Guardian executes a proposal only once its stored copy carries a threshold of approvals, so
 approvals collected off channel are relayed to it before the request, as local execution relays
@@ -2605,9 +2638,10 @@ The exact versions for each Guardian release are in
 [`MIDEN_COMPATIBILITY.md`](./MIDEN_COMPATIBILITY.md#support-matrix); they are not
 repeated here so there is one place to update.
 
-The pins are deliberate. From Guardian 0.21.0 the Rust pin and the npm pin are both
-on Miden 0.19.0; in 0.19.0 and 0.20.0 the Rust pin was on Miden 0.18 and the npm pin on
-Miden 0.17, two lines whose guarded-multisig component is the same.
+The pins are deliberate. The Rust pin is on the unreleased Miden 1.0 pre-releases and
+the npm pin on Miden 0.19, two lines whose guarded-multisig components differ: the
+procedure roots, hashing and account encoding changed (see
+[Miden compatibility](./MIDEN_COMPATIBILITY.md#rust-on-the-miden-10-pre-releases-unreleased)).
 Nothing at build time verifies the npm SDK's embedded miden-standards builds the same
 account as the Rust pin, so the CI parity gates
 (`procedure_roots_match_upstream_component`, the vitest `procedure-roots` test, and

@@ -13,7 +13,7 @@ use miden_protocol::account::{
 };
 use miden_protocol::block::BlockNumber;
 use miden_protocol::transaction::{
-    InputNotes, RawOutputNotes, TransactionSummary, TransactionSummaryUserParams,
+    InputNotes, RawOutputNotes, TransactionLogs, TransactionSummary, TransactionSummaryUserParams,
 };
 use miden_protocol::{Felt, Word};
 
@@ -59,10 +59,12 @@ fn canonical_delta(
         delta,
         InputNotes::new(Vec::new()).unwrap(),
         RawOutputNotes::new(Vec::new()).unwrap(),
+        miden_protocol::transaction::TransactionCodePatch::default(),
         BlockNumber::from(0),
         Word::default(),
         0,
         TransactionSummaryUserParams::new([Felt::ZERO; 6]),
+        TransactionLogs::default(),
     )
     .to_json();
     let applied = network.apply_delta(base_state, &payload).unwrap();

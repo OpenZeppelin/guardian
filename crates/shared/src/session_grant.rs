@@ -4,14 +4,13 @@
 //! client-held P-256 key, the delegated signer. The grant states every value
 //! it binds in the clear: EIP-712 wallets display them field by field (see
 //! [`crate::auth_request_eip712::session_digest`]) and Falcon or raw ECDSA
-//! wallets sign a domain-separated RPO digest of the same fields.
+//! wallets sign a domain-separated Eidos digest of the same fields.
 
 use chrono::DateTime;
-use miden_protocol::crypto::hash::rpo::Rpo256;
-use miden_protocol::{Felt, Word};
+use miden_protocol::{Felt, Hasher, Word};
 use std::sync::OnceLock;
 
-/// Domain-tag byte string. The 4-felt RPO digest of these bytes is the first
+/// Domain-tag byte string. The 4-felt Eidos digest of these bytes is the first
 /// word of every [`SessionGrant`] digest, so a grant signature cannot validate
 /// as an `AuthRequestMessage` (7-felt layout) or `LookupAuthMessage` (9-felt
 /// layout) signature, or the other way round.
@@ -71,7 +70,7 @@ fn felts_from_bytes(bytes: &[u8]) -> Vec<Felt> {
 }
 
 fn hash_bytes(bytes: &[u8]) -> Word {
-    Rpo256::hash_elements(&felts_from_bytes(bytes))
+    Hasher::hash_elements(&felts_from_bytes(bytes))
 }
 
 /// The canonical readable expiry, `YYYY-MM-DD HH:MM:SS UTC`, derived from
@@ -213,7 +212,7 @@ impl SessionGrant {
     ///   H(network)_W0..W3,
     /// ])
     /// ```
-    /// where `H(s)` is the RPO hash of `[len, u32_le_chunks...]` of the UTF-8
+    /// where `H(s)` is the Eidos hash of `[len, u32_le_chunks...]` of the UTF-8
     /// bytes. EIP-712 wallets sign the same fields as typed data instead, see
     /// [`crate::auth_request_eip712::session_digest`].
     pub fn to_word(&self) -> Word {
@@ -228,7 +227,7 @@ impl SessionGrant {
         elements.extend_from_slice(hash_bytes(SESSION_GRANT_SCOPE.as_bytes()).as_elements());
         elements.extend_from_slice(self.guardian_commitment.as_elements());
         elements.extend_from_slice(hash_bytes(self.network.as_bytes()).as_elements());
-        Rpo256::hash_elements(&elements)
+        Hasher::hash_elements(&elements)
     }
 }
 
@@ -261,7 +260,7 @@ impl SessionLogoutMessage {
         elements.extend_from_slice(session_logout_domain_tag().as_elements());
         elements.push(crate::felt::felt_from_u64_reduced(self.timestamp_ms as u64));
         elements.extend(felts_from_bytes(&self.session_public_key));
-        Rpo256::hash_elements(&elements)
+        Hasher::hash_elements(&elements)
     }
 }
 
@@ -304,7 +303,7 @@ impl SessionRevokeAllMessage {
         elements.extend_from_slice(session_revoke_all_domain_tag().as_elements());
         elements.push(crate::felt::felt_from_u64_reduced(self.timestamp_ms as u64));
         elements.extend_from_slice(self.signer_commitment.as_elements());
-        Rpo256::hash_elements(&elements)
+        Hasher::hash_elements(&elements)
     }
 }
 

@@ -20,6 +20,7 @@ elsewhere and link here:
 
 | Guardian | Miden protocol | `miden-protocol` / `miden-standards` | `miden-client` (Rust) | `@miden-sdk/miden-sdk` (npm) |
 |---|---|---|---|---|
+| unreleased | 1.0 pre-release (Rust), 0.19 (TypeScript, not interoperable) | `=1.0.0-rc.1` | `=1.0.0-rc.1` | `0.19.2` (exact) |
 | 0.22.0 | 0.19 | `=0.19.0` | `=0.19.2` | `0.19.2` (exact) |
 | 0.21.0 | 0.19 | `=0.19.0` | `=0.19.0` | `0.19.0` (exact) |
 | 0.20.0 | 0.18 (Rust), 0.17 (TypeScript) | `=0.18.0` | `=0.18.0` | `0.17.8` (exact) |
@@ -462,6 +463,70 @@ empty storage and metadata directories, preserving the keystore directory.
 
 A deployment upgrading across more than one line runs every pending reset in the
 same startup; the newer reset subsumes the older ones.
+
+## Rust on the Miden 1.0 pre-releases (unreleased)
+
+The server and the Rust crates build on the Miden 1.0 pre-releases: `miden-protocol`,
+`miden-standards`, `miden-tx`, `miden-tx-batch`, `miden-testing` and `miden-objects`
+`=1.0.0-rc.1`, `miden-processor` `=1.0.0-rc.2`, `miden-node-proto-build`
+`=1.0.0-alpha.3`, and `miden-client`, `miden-client-sqlite-store` and
+`miden-client-proto` `=1.0.0-rc.1`. Nothing on this line is compatible with the lines
+above:
+
+- **It needs a node on `1.0.0-alpha`.** The node RPC gains code witnesses and block
+  and proof subscriptions, which the SDK's RPC client implements.
+- **Hashing moves to Eidos.** `miden_protocol::Hasher` is Eidos, which replaces RPO
+  for the request auth message and payload digests, the session grant and
+  revoke-all digests, the lookup auth message and every domain tag. A signer that
+  still hashes with RPO is rejected.
+- **Falcon moves to Falcon over Eidos** (`falcon512_eidos`,
+  `AuthScheme::Falcon512Eidos`). A Falcon secret key written on an earlier line
+  still loads, but its public key commitment differs, so it no longer matches the
+  commitment an existing account or allowlist stores. Generate new ACK keys
+  (`ack-keygen`) rather than reusing the old ones.
+- **Encoding moves to protobuf.** Account state, transaction summaries and stored
+  Guardian-executable requests are encoded with the protocol's protobuf messages
+  (`miden-objects`). A transaction summary also carries the code patch of the
+  transaction. Stored states, delta payloads and requests written on an earlier line,
+  or on this line before rc.1, do not decode; there is no fallback to the earlier
+  encoding.
+- **Procedure roots and the kernel commitment change**, so accounts are recreated.
+  The `auth_tx` root is
+  `0xa12f1557fbbbe91441c53502f2a1497d33cb58adb3803e4ede98ea0122823944`.
+- **Signers sign a max fee.** A new proposal executes once to estimate its fee and
+  binds the estimate plus half (`PROPOSAL_FEE_MARGIN_PERCENT`, 150) as the max fee
+  the cosigners sign. If the chain's fee rises past it before execution, the
+  transaction fails and the proposal has to be created again.
+- **The fee is paid after the signed summary**, so the summary's account delta does
+  not withdraw it. A Guardian execution takes the total the account paid from the
+  fee and sponsorship notes the transaction creates after the summary's output notes:
+  the transaction fee plus the fees of the network notes it sponsored. It records the
+  total in the delta payload (`paid_fee`) and rebuilds the account state with it. A pushed delta that already carries `paid_fee`
+  is refused. A transaction a client executes itself pays a fee Guardian does not
+  learn, so Guardian cannot rebuild its state; see
+  [0xMiden/protocol#4266](https://github.com/0xMiden/protocol/issues/4266).
+- **The Rust SDK does not record a Guardian execution.** `miden-client` 1.0.0-rc.1 has
+  no call to insert a pending transaction, so the requester's store does not show the
+  transaction or its output notes until the client syncs after it lands.
+  `pending_execution_transaction_id`, `discard_failed_execution`,
+  `discard_pending_execution` and `MultisigError::GuardianExecutionInDoubt` are
+  removed; a lost or busy answer to the request returns the plain request error. The
+  TypeScript SDK, on Miden 0.19, still records.
+- **Public note scripts arrive as a root.** The node serves a public note with only
+  the root of its script, and Guardian holds no code registry to read the code from.
+  Scripts from the standard library are unaffected. The Rust SDK refuses a
+  Guardian-executable `consume_notes` proposal whose note carries only the root of any
+  other script with `MultisigError::ConsumeNoteScriptCodeMissing`; self-executed, it
+  works. A custom request must pin its input notes with their script code itself.
+- **Submission refusals.** Only the node's typed `EncryptionKeyUnavailable` refusal
+  keeps a Guardian execution's proposal as not processed so it can be retried; any
+  other `FailedPrecondition` on submission now marks it rejected.
+- **TypeScript.** No web SDK is built on this line yet. The TypeScript multisig
+  SDK stays on `@miden-sdk/miden-sdk` 0.19.2 and cannot authenticate to, or decode
+  state from, a server built on this line. The Rust determinism vectors that the
+  TypeScript SDK shares are ignored until it catches up.
+
+No data reset migration exists for this line yet. Deploy it only on empty storage.
 
 ## Guardian 0.18.x and 0.19.x on Miden 0.17
 

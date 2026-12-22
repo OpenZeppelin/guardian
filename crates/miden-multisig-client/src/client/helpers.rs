@@ -331,12 +331,6 @@ impl MultisigClient {
                 proposal.id
             )));
         }
-        if self
-            .holds_verified_execution(&proposal.id, &proposal.metadata.fingerprint())
-            .await
-        {
-            return Ok(());
-        }
         let target_signers = proposal.target_signers(&account)?;
         // The rebuild reads the chain's fee faucet from the synced protocol
         // configuration and executes at the tip, so the store has to have
@@ -762,7 +756,8 @@ mod tests {
     use miden_protocol::account::AccountStoragePatch;
     use miden_protocol::account::delta::{AccountDelta, AccountVaultDelta};
     use miden_protocol::transaction::{
-        InputNotes, RawOutputNotes, TransactionSummary, TransactionSummaryUserParams,
+        InputNotes, RawOutputNotes, TransactionLogs, TransactionSummary,
+        TransactionSummaryUserParams,
     };
     use miden_protocol::{Felt, Word};
 
@@ -782,10 +777,12 @@ mod tests {
             delta,
             InputNotes::new(Vec::new()).unwrap(),
             RawOutputNotes::new(Vec::new()).unwrap(),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             Word::default(),
             0,
             TransactionSummaryUserParams::new([Felt::ZERO; 6]),
+            TransactionLogs::default(),
         )
         .to_json()
     }

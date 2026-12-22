@@ -6,14 +6,13 @@ use std::time::Duration;
 
 use miden_client::rpc::domain::account::{AccountProof, GetAccountRequest};
 use miden_client::rpc::domain::account_vault::AccountVaultInfo;
-use miden_client::rpc::domain::limits::RpcLimits;
 use miden_client::rpc::domain::note::{FetchedNote, SyncNotesBlock};
 use miden_client::rpc::domain::nullifier::NullifierUpdate;
 use miden_client::rpc::domain::storage_map::StorageMapInfo;
 use miden_client::rpc::domain::sync::{ChainMmrInfo, SyncTarget};
-use miden_client::rpc::domain::transaction::TransactionRecord;
+use miden_client::rpc::domain::transaction::{TransactionLogsInfo, TransactionRecord};
 use miden_client::rpc::encryption::{AttestedTransactionEncryptionKey, SealedTransactionInputs};
-use miden_client::rpc::{NetworkNoteStatusInfo, NodeRpcClient, RpcError, RpcStatusInfo};
+use miden_client::rpc::{NetworkNoteStatusInfo, NodeRpcClient, RpcError, RpcLimits, RpcStatusInfo};
 use miden_client::testing::mock::MockRpcApi;
 use miden_protocol::Word;
 use miden_protocol::account::AccountId;
@@ -22,7 +21,8 @@ use miden_protocol::batch::{ProposedBatch, ProvenBatch};
 use miden_protocol::block::{BlockHeader, BlockNumber, SignedBlock};
 use miden_protocol::crypto::merkle::mmr::MmrProof;
 use miden_protocol::note::{NoteId, NoteScript, NoteTag};
-use miden_protocol::transaction::ProvenTransaction;
+use miden_protocol::protocol_config::ProtocolConfig;
+use miden_protocol::transaction::{ProvenTransaction, TransactionId};
 use miden_protocol::vm::ExecutionProof;
 use tokio::time::Instant;
 
@@ -84,11 +84,47 @@ impl TestNode {
 
 #[async_trait::async_trait]
 impl NodeRpcClient for TestNode {
+    async fn get_code_witnesses(
+        &self,
+        code_tree_root: miden_client::rpc::CodeTreeRoot,
+        procedure_roots: &[miden_client::rpc::ProcedureRoot],
+    ) -> Result<Vec<miden_client::rpc::CodeWitness>, RpcError> {
+        self.inner
+            .get_code_witnesses(code_tree_root, procedure_roots)
+            .await
+    }
+    async fn subscribe_blocks(
+        &self,
+        block_from: BlockNumber,
+    ) -> Result<
+        miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedBlock>,
+        RpcError,
+    > {
+        self.inner.subscribe_blocks(block_from).await
+    }
+    async fn subscribe_proofs(
+        &self,
+        block_from: BlockNumber,
+    ) -> Result<
+        miden_client::rpc::RpcStream<miden_client::rpc::domain::block::SubscribedProof>,
+        RpcError,
+    > {
+        self.inner.subscribe_proofs(block_from).await
+    }
     async fn set_genesis_commitment(&self, commitment: Word) -> Result<(), RpcError> {
         self.inner.set_genesis_commitment(commitment).await
     }
-    fn has_genesis_commitment(&self) -> Option<Word> {
-        self.inner.has_genesis_commitment()
+    async fn get_genesis_block_header(&self) -> Result<(BlockHeader, ProtocolConfig), RpcError> {
+        self.inner.get_genesis_block_header().await
+    }
+    async fn get_transaction_logs(
+        &self,
+        account_id: AccountId,
+        transaction_id: TransactionId,
+    ) -> Result<Option<TransactionLogsInfo>, RpcError> {
+        self.inner
+            .get_transaction_logs(account_id, transaction_id)
+            .await
     }
     async fn get_transaction_encryption_key(
         &self,
@@ -162,6 +198,13 @@ impl NodeRpcClient for TestNode {
     async fn get_notes_by_id(&self, note_ids: &[NoteId]) -> Result<Vec<FetchedNote>, RpcError> {
         self.inner.get_notes_by_id(note_ids).await
     }
+    async fn sync_code_registry(
+        &self,
+        block_from: Option<BlockNumber>,
+        block_to: BlockNumber,
+    ) -> Result<miden_protocol::block::BlockCodePatch, RpcError> {
+        self.inner.sync_code_registry(block_from, block_to).await
+    }
     async fn sync_chain_mmr(
         &self,
         current_block_height: BlockNumber,
@@ -174,20 +217,6 @@ impl NodeRpcClient for TestNode {
         tokio::time::sleep(latency).await;
         self.inner
             .sync_chain_mmr(current_block_height, upper_bound)
-            .await
-    }
-    async fn sync_chain_mmr_v2(
-        &self,
-        current_block_height: BlockNumber,
-        upper_bound: SyncTarget,
-    ) -> Result<ChainMmrInfo, RpcError> {
-        let latency = *self
-            .sync_latency
-            .lock()
-            .expect("the test node's lock is never poisoned");
-        tokio::time::sleep(latency).await;
-        self.inner
-            .sync_chain_mmr_v2(current_block_height, upper_bound)
             .await
     }
     async fn sync_notes(

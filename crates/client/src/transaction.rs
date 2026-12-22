@@ -44,7 +44,9 @@ mod tests {
     use miden_protocol::account::AccountCodePatch;
     use miden_protocol::account::delta::AccountVaultDelta;
     use miden_protocol::account::{AccountDelta, AccountId, AccountStoragePatch};
-    use miden_protocol::transaction::{InputNotes, RawOutputNotes, TransactionSummaryUserParams};
+    use miden_protocol::transaction::{
+        InputNotes, RawOutputNotes, TransactionLogs, TransactionSummaryUserParams,
+    };
     use miden_protocol::{Felt, Word, ZERO};
 
     fn create_test_tx_summary() -> TransactionSummary {
@@ -65,10 +67,12 @@ mod tests {
             account_delta,
             InputNotes::new(Vec::new()).expect("empty input notes"),
             RawOutputNotes::new(Vec::new()).expect("empty output notes"),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             Word::from([ZERO; 4]),
             0,
             TransactionSummaryUserParams::new([ZERO; 6]),
+            TransactionLogs::default(),
         )
     }
 

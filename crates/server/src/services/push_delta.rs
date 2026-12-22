@@ -49,6 +49,8 @@ pub async fn push_delta(state: &AppState, params: PushDeltaParams) -> Result<Pus
             operation: "push_delta".to_string(),
         });
     }
+    crate::network::miden::paid_fee::ensure_unsettled(&params.delta.delta_payload)
+        .map_err(GuardianError::InvalidDelta)?;
 
     let mut current_state = resolved
         .storage
@@ -389,6 +391,46 @@ mod tests {
             storage.get_submit_delta_calls().is_empty(),
             "no delta should be submitted when the account is paused"
         );
+    }
+
+    #[tokio::test]
+    async fn a_client_recorded_paid_fee_is_refused_before_side_effects() {
+        let account_id = "0x7b7b7b7a7b7b7b017b7b7b7b7b7b7b".to_string();
+        let (signer_pubkey, signer_commitment, signer_signature, signer_timestamp) =
+            crate::testing::helpers::generate_falcon_signature(&account_id);
+        let mut metadata_record = paused_metadata(&account_id, signer_commitment);
+        metadata_record.paused_at = None;
+        metadata_record.paused_reason = None;
+
+        let storage = MockStorageBackend::new();
+        let state = create_test_app_state_with_mocks(
+            Arc::new(storage.clone()),
+            Arc::new(MockNetworkClient::new()),
+            Arc::new(MockMetadataStore::new().with_get(Ok(Some(metadata_record)))),
+        );
+
+        let mut delta_payload = crate::testing::helpers::create_test_delta_payload(&account_id);
+        delta_payload["paid_fee"] = serde_json::json!({
+            "faucet_id": "0x0000000000000000000000000000",
+            "amount": "999",
+        });
+        let params = PushDeltaParams {
+            delta: DeltaObject {
+                account_id: account_id.clone(),
+                delta_payload,
+                ..Default::default()
+            },
+            credentials: Credentials::signature(signer_pubkey, signer_signature, signer_timestamp),
+        };
+
+        let err = push_delta(&state, params)
+            .await
+            .expect_err("a client-recorded paid fee must be refused");
+        assert!(
+            matches!(&err, GuardianError::InvalidDelta(message) if message.contains("paid_fee")),
+            "unexpected error: {err:?}"
+        );
+        assert!(storage.get_submit_delta_calls().is_empty());
     }
 
     /// Push-time metadata pipeline: decode TransactionSummary, look up
@@ -2186,7 +2228,8 @@ mod tests {
             AccountCodePatch, AccountDelta, AccountId, AccountVaultDelta,
         };
         use miden_protocol::transaction::{
-            InputNotes, RawOutputNotes, TransactionSummary, TransactionSummaryUserParams,
+            InputNotes, RawOutputNotes, TransactionLogs, TransactionSummary,
+            TransactionSummaryUserParams,
         };
         use miden_protocol::{Felt, Word, ZERO};
 
@@ -2204,10 +2247,12 @@ mod tests {
             delta,
             InputNotes::new(Vec::new()).unwrap(),
             RawOutputNotes::new(Vec::new()).unwrap(),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(1),
             Word::from([ZERO; 4]),
             0,
             TransactionSummaryUserParams::new([ZERO; 6]),
+            TransactionLogs::default(),
         );
         let (result, storage) = push_on_multisig(
             std::slice::from_ref(&approver.commitment_hex),

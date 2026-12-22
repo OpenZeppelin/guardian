@@ -13,9 +13,10 @@ mod fixtures {
         AccountStoragePatch, StorageMapPatch, StorageSlotPatch, StorageValuePatch,
     };
     use miden_protocol::account::{StorageMapKey, StorageSlotName};
-    use miden_protocol::crypto::dsa::falcon512_poseidon2::SecretKey;
+    use miden_protocol::crypto::dsa::falcon512_eidos::SecretKey;
     use miden_protocol::transaction::{
-        InputNotes, RawOutputNotes, TransactionSummary, TransactionSummaryUserParams,
+        InputNotes, RawOutputNotes, TransactionLogs, TransactionSummary,
+        TransactionSummaryUserParams,
     };
     use miden_protocol::{Felt, Word as MidenWord, ZERO};
     use std::fs;
@@ -195,10 +196,12 @@ mod fixtures {
             delta_1,
             InputNotes::new(Vec::new()).unwrap(),
             RawOutputNotes::new(Vec::new()).unwrap(),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             MidenWord::from([ZERO; 4]),
             0,
             TransactionSummaryUserParams::new([ZERO; 6]),
+            TransactionLogs::default(),
         );
 
         let mut account_state: Account =
@@ -304,10 +307,12 @@ mod fixtures {
             delta_2,
             InputNotes::new(Vec::new()).unwrap(),
             RawOutputNotes::new(Vec::new()).unwrap(),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             MidenWord::from([ZERO; 4]),
             0,
             TransactionSummaryUserParams::new([ZERO; 6]),
+            TransactionLogs::default(),
         );
 
         let prev_commitment_2 = current_commitment;
@@ -388,10 +393,12 @@ mod fixtures {
             delta_3,
             InputNotes::new(Vec::new()).unwrap(),
             RawOutputNotes::new(Vec::new()).unwrap(),
+            miden_protocol::transaction::TransactionCodePatch::default(),
             miden_protocol::block::BlockNumber::from(0),
             MidenWord::from([ZERO; 4]),
             0,
             TransactionSummaryUserParams::new([ZERO; 6]),
+            TransactionLogs::default(),
         );
 
         let prev_commitment_3 = current_commitment;
@@ -615,10 +622,12 @@ mod fixtures {
                 delta,
                 InputNotes::new(Vec::new()).unwrap(),
                 RawOutputNotes::new(Vec::new()).unwrap(),
+                miden_protocol::transaction::TransactionCodePatch::default(),
                 miden_protocol::block::BlockNumber::from(0),
                 MidenWord::from([ZERO; 4]),
                 0,
                 TransactionSummaryUserParams::new([ZERO; 6]),
+                TransactionLogs::default(),
             )
             .to_json();
 

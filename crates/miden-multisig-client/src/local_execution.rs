@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::fmt;
 
 use miden_protocol::account::AccountId;
-use miden_protocol::transaction::TransactionSummary;
 
 use crate::error::{MultisigError, Result};
 use crate::proposal::{Proposal, TransactionType};
@@ -63,30 +62,12 @@ impl fmt::Display for LocalExecutionReason {
     }
 }
 
-/// The transaction of a proposal this client holds, which it records as pending in its Miden
-/// store while GUARDIAN executes it.
-#[derive(Clone, Debug)]
-pub(crate) struct HeldTransaction {
-    pub(crate) nonce: u64,
-    pub(crate) tx_summary: TransactionSummary,
-    /// The [`fingerprint`](crate::proposal::ProposalMetadata::fingerprint) of the metadata the
-    /// proposal was verified or built with.
-    pub(crate) metadata_fingerprint: String,
-}
-
-#[derive(Debug)]
-struct HeldProposal {
-    local_execution_reason: Option<LocalExecutionReason>,
-    transaction: HeldTransaction,
-}
-
-/// The proposals this client has listed, fetched, signed, created or imported, keyed by account
-/// and proposal id: why each must be executed locally, and its transaction. A proposal id fixes
-/// its transaction, so an entry never goes stale: a proposal executed or deleted since is refused
-/// by GUARDIAN itself.
+/// Why each proposal this client has listed, fetched, signed, created or imported must be
+/// executed locally, keyed by account and proposal id. A proposal id fixes its transaction, so an
+/// entry never goes stale: a proposal executed or deleted since is refused by GUARDIAN itself.
 #[derive(Debug, Default)]
 pub(crate) struct KnownProposals {
-    held: HashMap<(AccountId, String), HeldProposal>,
+    reasons: HashMap<(AccountId, String), Option<LocalExecutionReason>>,
 }
 
 impl KnownProposals {
@@ -98,55 +79,30 @@ impl KnownProposals {
     }
 
     pub(crate) fn record(&mut self, account_id: AccountId, proposal: &Proposal) {
-        self.held.insert(
-            Self::key(account_id, &proposal.id),
-            HeldProposal {
-                local_execution_reason: LocalExecutionReason::of(&proposal.transaction_type),
-                transaction: HeldTransaction {
-                    nonce: proposal.nonce,
-                    tx_summary: proposal.tx_summary.clone(),
-                    metadata_fingerprint: proposal.metadata.fingerprint(),
-                },
-            },
-        );
+        self.insert(account_id, &proposal.id, &proposal.transaction_type);
     }
 
-    /// Holds a proposal that must be executed locally for `local_execution_reason`, if any,
-    /// whose transaction is `transaction`.
-    #[cfg(test)]
-    pub(crate) fn hold(
+    pub(crate) fn insert(
         &mut self,
         account_id: AccountId,
         proposal_id: &str,
-        local_execution_reason: Option<LocalExecutionReason>,
-        transaction: HeldTransaction,
+        transaction_type: &TransactionType,
     ) {
-        self.held.insert(
+        self.reasons.insert(
             Self::key(account_id, proposal_id),
-            HeldProposal {
-                local_execution_reason,
-                transaction,
-            },
+            LocalExecutionReason::of(transaction_type),
         );
     }
 
-    /// Admits a GUARDIAN execution of a proposal this client holds and returns its transaction.
-    /// A proposal it does not hold is refused: the client cannot tell whether GUARDIAN may
-    /// execute it.
-    pub(crate) fn admit(
-        &self,
-        account_id: AccountId,
-        proposal_id: &str,
-    ) -> Result<HeldTransaction> {
-        match self.held.get(&Self::key(account_id, proposal_id)) {
-            Some(HeldProposal {
-                local_execution_reason: Some(reason),
-                ..
-            }) => Err(MultisigError::LocalExecutionRequired {
+    /// Admits a GUARDIAN execution of a proposal this client holds. A proposal it does not hold
+    /// is refused: the client cannot tell whether GUARDIAN may execute it.
+    pub(crate) fn admit(&self, account_id: AccountId, proposal_id: &str) -> Result<()> {
+        match self.reasons.get(&Self::key(account_id, proposal_id)) {
+            Some(Some(reason)) => Err(MultisigError::LocalExecutionRequired {
                 proposal_id: proposal_id.to_string(),
                 reason: *reason,
             }),
-            Some(held) => Ok(held.transaction.clone()),
+            Some(None) => Ok(()),
             None => Err(MultisigError::ProposalNotHeldLocally {
                 proposal_id: proposal_id.to_string(),
             }),

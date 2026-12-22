@@ -112,11 +112,12 @@ pub use prover::{ProverConfig, ProverRetryPolicy};
 pub use rpc::{RpcConfig, RpcRetryPolicy};
 pub use transaction::{
     GUARDIAN_EXECUTABLE_APPROVAL_EXPIRATION_DELTA, GUARDIAN_EXECUTABLE_TX_EXPIRATION_DELTA,
-    MAX_APPROVAL_EXPIRATION_DELTA, ProposalBuilder, ProposalCheck, ProposalExecutionMode,
-    ProposalOptions, TransactionRequestBuilderExt, build_p2id_transaction_request,
-    deserialize_transaction_request, generate_salt, multisig_auth_args, proposal_auth_args,
-    proposer_auth_args, summary_approval_expiration_block_num, summary_expiration_delta,
-    summary_salt, synced_fee_faucet_id,
+    MAX_APPROVAL_EXPIRATION_DELTA, PROPOSAL_FEE_MARGIN_PERCENT, ProposalBuilder, ProposalCheck,
+    ProposalExecutionMode, ProposalOptions, TransactionRequestBuilderExt,
+    build_p2id_transaction_request, deserialize_transaction_request, generate_salt,
+    multisig_auth_args, proposal_auth_args, proposer_auth_args,
+    summary_approval_expiration_block_num, summary_expiration_delta, summary_salt,
+    synced_fee_faucet_id,
 };
 
 // Export/Import
@@ -142,5 +143,5 @@ pub use miden_protocol::Word;
 pub use miden_protocol::account::AccountId;
 pub use miden_protocol::asset::Asset;
 pub use miden_protocol::crypto::dsa::ecdsa_k256_keccak::SigningKey as EcdsaSecretKey;
-pub use miden_protocol::crypto::dsa::falcon512_poseidon2::SecretKey;
+pub use miden_protocol::crypto::dsa::falcon512_eidos::SecretKey;
 pub use miden_protocol::note::{NoteId, NoteType};

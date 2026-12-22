@@ -189,10 +189,11 @@ Execute(d) ==
 (***************************************************************************)
 (* GUARDIAN execution (Rust client/guardian_execution.rs                   *)
 (* request_guardian_execution, TS multisig.ts requestGuardianExecution):   *)
-(* the requesting device records the proposal's transaction as pending     *)
-(* (pending_execution.rs record_pending_execution, multisig/               *)
-(* pendingExecution.ts record) when its local state is the pinned base,    *)
-(* and GUARDIAN submits it. miden-client holds the record but never        *)
+(* GUARDIAN submits the proposal's transaction. The TS device records it   *)
+(* as pending (multisig/pendingExecution.ts record) when its local state   *)
+(* is the pinned base. The Rust device, on the Miden 1.0 line, records     *)
+(* nothing: its local state moves only when a later sync adopts it.        *)
+(* miden-client holds the TS record but never                              *)
 (* undoes it on its own: it never submitted it, and from 0.19.2 never      *)
 (* discards it as stale. A request whose outcome is in doubt keeps the     *)
 (* record; whether to give up on an execution GUARDIAN never started is    *)
@@ -207,17 +208,19 @@ GuardianExecute(d) ==
          /\ cand = 0
          /\ cand' = p.post
          /\ mempool' = mempool \cup {p.post}
-         /\ local' = [local EXCEPT ![d] = p.post]
-         /\ cfg' = [cfg EXCEPT ![d] = Cfg(p.post)]
-    /\ tracked' = [tracked EXCEPT ![d] = TRUE]
-    /\ inserted' = [inserted EXCEPT ![d] = TRUE]
+         /\ IF d = "ts"
+            THEN /\ local' = [local EXCEPT ![d] = p.post]
+                 /\ cfg' = [cfg EXCEPT ![d] = Cfg(p.post)]
+            ELSE UNCHANGED <<local, cfg>>
+    /\ tracked' = [tracked EXCEPT ![d] = (d = "ts") \/ tracked[d]]
+    /\ inserted' = [inserted EXCEPT ![d] = (d = "ts")]
     /\ UNCHANGED <<retained, st, chain, drops, stored, props, staleUse>>
 
 (***************************************************************************)
-(* Settling a superseded pending transaction, part of each sync (Rust      *)
-(* client/account.rs settle_superseded_transaction from                    *)
-(* sync_from_guardian_internal; TS pendingExecution.ts settleSuperseded    *)
-(* from syncState and client.ts load). Once the chain holds GUARDIAN's     *)
+(* Settling a superseded pending transaction, part of each TS sync         *)
+(* (pendingExecution.ts settleSuperseded from syncState and client.ts      *)
+(* load). The Rust device records no GUARDIAN execution on the Miden 1.0   *)
+(* line and has no such step. Once the chain holds GUARDIAN's              *)
 (* canonical state at another commitment and a nonce at or above local's, *)
 (* the pending record that leaves the account at local is settled: ahead   *)
 (* of it the chain is synced first, which commits a record that landed;    *)
@@ -225,6 +228,7 @@ GuardianExecute(d) ==
 (* without the chain sync.                                                 *)
 (***************************************************************************)
 Settle(d) ==
+    /\ d = "ts"
     /\ tracked[d]
     /\ ChainHead = stored
     /\ stored # local[d]
@@ -236,14 +240,15 @@ Settle(d) ==
     /\ inserted' = [inserted EXCEPT ![d] = FALSE]
     /\ UNCHANGED <<retained, st, chain, mempool, drops, stored, cand, props, cfg, staleUse>>
 
-(* waitForGuardianExecution / wait_for_guardian_execution (through        *)
-(* discard_failed_execution / discardFailedExecution) roll back the record *)
+(* waitForGuardianExecution (through discardFailedExecution), TS only: the *)
+(* Rust device has no record to roll back. It rolls back the record        *)
 (* once GUARDIAN reports failed the attempt the request was answered with, *)
 (* or a later one; a request answered with no attempt leaves the record.   *)
 (* GUARDIAN reports an attempt failed only once its transaction can no     *)
 (* longer land (an assumption about the server), and the attempt check     *)
 (* keeps an earlier attempt's failure from standing in for it.             *)
 WaitDiscards(d) ==
+    /\ d = "ts"
     /\ inserted[d]
     /\ local[d] \notin mempool
     /\ ~InChain(local[d])

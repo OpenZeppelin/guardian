@@ -5,7 +5,6 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::pin::Pin;
 
-use miden_client::Serializable;
 use miden_multisig_client::{
     build_p2id_transaction_request, build_transfer_asset, ensure_hex_prefix, generate_salt,
     word_from_hex, Asset, ExecutionFailureCode, ExecutionState, ExecutionWaitOptions,
@@ -786,14 +785,6 @@ fn describe_execution_error(error: MultisigError) -> String {
             };
             format!("{message} ({code}).{hint}")
         }
-        MultisigError::GuardianExecutionInDoubt {
-            pending_transaction_id,
-            cause,
-            ..
-        } => format!(
-            "The request failed ({cause}) and GUARDIAN may have started it; transaction \
-             {pending_transaction_id} stays pending. Check again with option 9, then sync"
-        ),
         MultisigError::GuardianExecutionWaitTimedOut {
             deadline,
             last_observed,
@@ -1313,7 +1304,7 @@ async fn action_create_custom_proposal(
         .multisig_auth_args(salt, None, None)
         .await
         .map_err(|e| format!("failed to build the multisig auth args: {}", e))?;
-    let transaction_request_bytes = build_p2id_transaction_request(
+    let transaction_request = build_p2id_transaction_request(
         account.inner(),
         recipient,
         vec![asset.into()],
@@ -1322,8 +1313,12 @@ async fn action_create_custom_proposal(
         &auth_args,
         std::iter::empty(),
     )
-    .map_err(|e| format!("failed to build transaction: {}", e))?
-    .to_bytes();
+    .map_err(|e| format!("failed to build transaction: {}", e))?;
+    let transaction_request = client
+        .bind_max_fee(transaction_request, &auth_args)
+        .await
+        .map_err(|e| format!("failed to bind the max fee: {}", e))?;
+    let transaction_request_bytes = miden_client_proto::encode(&transaction_request);
 
     print_waiting("Pushing custom proposal to GUARDIAN");
     let proposal = client
@@ -1332,6 +1327,10 @@ async fn action_create_custom_proposal(
         .map_err(|e| format!("propose_custom_transaction failed: {}", e))?;
     let proposal_id = proposal.id.clone();
     let bound_block_num = proposal.tx_summary.block_number();
+    let max_fee = auth_args
+        .with_max_fee_from_summary(&proposal.tx_summary)
+        .map_err(|e| format!("invalid signed max fee: {}", e))?
+        .max_fee();
 
     // The integration owns its recipe (build inputs + salt + bound block), not the
     // serialized transaction; [8] rebuilds the request deterministically from these.
@@ -1345,6 +1344,7 @@ async fn action_create_custom_proposal(
             heights,
             salt,
             bound_block_num,
+            max_fee,
         },
     );
 
@@ -1386,7 +1386,8 @@ async fn action_execute_custom_proposal(
         .get_client()?
         .multisig_auth_args(recipe.salt, Some(recipe.bound_block_num), None)
         .await
-        .map_err(|e| format!("failed to rebuild the multisig auth args: {}", e))?;
+        .map_err(|e| format!("failed to rebuild the multisig auth args: {}", e))?
+        .with_max_fee(recipe.max_fee);
     let mut request = build_p2id_transaction_request(
         account.inner(),
         recipe.recipient,
@@ -1401,7 +1402,7 @@ async fn action_execute_custom_proposal(
     print_waiting("Preparing custom execution (binding + advice)");
     let client = state.get_client_mut()?;
     let advice = client
-        .prepare_custom_execution(&proposal_id, &request.to_bytes())
+        .prepare_custom_execution(&proposal_id, &miden_client_proto::encode(&request))
         .await
         .map_err(|e| format!("prepare_custom_execution failed: {}", e))?;
 
