@@ -164,6 +164,24 @@ async fn a_node_behind_the_bound_block_is_reported_as_chain_behind() {
 }
 
 #[tokio::test]
+async fn the_data_store_offers_no_code_of_its_own_to_register() {
+    let f = fixture(3);
+    let view = build_chain_view(f.rpc.as_ref(), &tracked(&[]))
+        .await
+        .unwrap();
+    let store = ExecutionDataStore::new(f.wallet.clone(), view, f.rpc.clone(), &[]);
+    let absent_root =
+        miden_protocol::code::ProcedureRoot::from_raw(miden_protocol::Word::from([7u32; 4]));
+
+    let code = store
+        .get_code_to_register(BTreeSet::from([absent_root]))
+        .await
+        .unwrap();
+
+    assert!(code.is_empty());
+}
+
+#[tokio::test]
 async fn the_data_store_serves_only_the_attempt_reference_block_and_tracked_blocks() {
     let f = fixture(20);
     let view = build_chain_view(f.rpc.as_ref(), &tracked(&[2, 7]))

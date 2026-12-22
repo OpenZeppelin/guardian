@@ -274,15 +274,13 @@ impl DataStore for ExecutionDataStore {
         }
     }
 
+    /// The executor registers the code of a new public account and the expected scripts of public
+    /// output notes itself. Nothing else this store holds is meant to be published.
     fn get_code_to_register(
         &self,
         _procedure_roots: BTreeSet<ProcedureRoot>,
     ) -> impl FutureMaybeSend<Result<Vec<Arc<MastForest>>, DataStoreError>> {
-        async move {
-            Err(DataStoreError::other(
-                "the transaction executor does not request code to register",
-            ))
-        }
+        async move { Ok(Vec::new()) }
     }
 
     fn get_mast_forest(
